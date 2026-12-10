@@ -221,6 +221,66 @@ class TimerTests(unittest.TestCase):
         self.assertEqual(self.timer.poll(), 1)
         self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:00:40"})
 
+    def replace(self, previous, filter_):
+        buffer = WatchBuffer(KIND)
+        subscription = self.hub.subscribe(KIND, filter_, buffer.on_item, buffer.on_gap, replaces=previous)
+        self.addCleanup(self.hub.unsubscribe, subscription)
+        return subscription, buffer
+
+    def test_a_subscription_that_replaces_another_keeps_its_due_moment(self):
+        # #306 C3: `trigger set` re-makes a trigger's subscription; counting again from then pushed `every` back
+        # by a whole interval each time.
+        old = self.watch({"every": "1m"})
+        (first,) = self.hub.subscriptions(KIND)
+        self.timer.poll()  # adopted at 08:00:00, due at 08:01:00
+        self.clock.advance(50)
+        second, new = self.replace(first, {"every": "1m"})
+        # Both are live until the caller unsubscribes the old one: the due moment is still one.
+        self.assertEqual(self.timer.poll(), 0)
+        self.hub.unsubscribe(first)
+        self.clock.advance(10)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(new), {"kind": KIND, "at": "2026-11-09T08:01:00"})
+        self.empty(old)
+        # A replacement made and replaced again between two passes still continues the first one's countdown.
+        self.clock.advance(30)
+        third, _ = self.replace(second, {"every": "1m"})
+        self.hub.unsubscribe(second)
+        _, newest = self.replace(third, {"every": "1m"})
+        self.hub.unsubscribe(third)
+        self.clock.advance(30)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(newest), {"kind": KIND, "at": "2026-11-09T08:02:00"})
+        self.assertEqual(self.timer.scheduled, 1)
+
+    def test_while_both_are_live_the_changeover_fires_once(self):
+        old = self.watch({"every": "10s", "at": "08:00"})
+        (first,) = self.hub.subscriptions(KIND)
+        self.timer.poll()
+        _, new = self.replace(first, {"every": "10s", "at": "08:00"})
+        self.clock.advance(10)
+        self.assertEqual(self.timer.poll(), 1)
+        self.item(old)
+        self.empty(new)
+        self.hub.unsubscribe(first)
+        self.clock.advance(10)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(new), {"kind": KIND, "at": "2026-11-09T08:00:20"})
+
+    def test_a_replacement_with_another_schedule_counts_from_its_own_start(self):
+        self.watch({"every": "1m"})
+        (first,) = self.hub.subscriptions(KIND)
+        self.timer.poll()
+        self.clock.advance(50)
+        _, other = self.replace(first, {"every": "30s"})
+        self.hub.unsubscribe(first)
+        self.timer.poll()  # adopted at 08:00:50, due at 08:01:20
+        self.clock.advance(10)
+        self.assertEqual(self.timer.poll(), 0)
+        self.clock.advance(20)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(other), {"kind": KIND, "at": "2026-11-09T08:01:20"})
+
 
 if __name__ == "__main__":
     unittest.main()

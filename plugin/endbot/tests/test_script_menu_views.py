@@ -281,6 +281,7 @@ class ScriptMenuViewTests(unittest.TestCase):
             "scriptParameters": self.host.execute(["parameters", "mine"], self.alice),
             "scriptTriggers": self.host.execute(["trigger", "menu"], self.alice),
             "scriptTrigger": self.host.execute(["trigger", "menu", "mine"], self.alice),
+            "scriptTriggerEnable": self.host.execute(["trigger", "menu", "mine", "enable"], self.alice),
             "scriptTriggerScripts": self.host.execute(["trigger", "new"], self.alice),
             "scriptTriggerKinds": self.host.execute(["trigger", "new", "mine"], self.alice),
             "scriptTriggerFilter": self.host.execute(["trigger", "new", "mine", "block.change"], self.alice),

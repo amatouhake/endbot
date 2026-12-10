@@ -1324,6 +1324,9 @@ JA.update({
     "Back to scripts": "スクリプトに戻る",
     "Pick a trigger.": "トリガーを選んでください。",
     "Enable": "有効にする",
+    "Enable trigger": "トリガーを有効にする",
+    "Enable trigger {name}? It runs {script} with: {declaration}":
+        "トリガー {name} を有効にしますか? {script} を次で実行します: {declaration}",
     "Disable": "無効にする",
     "Remove trigger": "トリガーを削除",
     "Remove trigger {name}?": "トリガー {name} を削除しますか?",

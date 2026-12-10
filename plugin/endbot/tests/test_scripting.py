@@ -667,6 +667,72 @@ class LifecycleTests(unittest.TestCase):
         self.wait_finished()
         self.assertTrue(any("Invalid script target" in line for line in self.logs()))
 
+    def results(self):
+        return {reply["id"]: reply["result"] for reply in self.runner.replies if "result" in reply}
+
+    def ended_with(self, text):
+        """Whether the run's end line, which is published just after the run leaves ``active``, has ``text``."""
+        deadline = time.monotonic() + 2
+        while not any("ended" in line for line in self.logs()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return any(text in line for line in self.logs())
+
+    def test_a_group_that_does_not_exist_is_a_not_found_result_like_a_missing_bot(self):
+        # #306 C8: this ended the run, while a Bot that does not exist returned not_found.
+        missing = {"ok": False, "code": "not_found", "reason": "Group nogroup does not exist"}
+        self.start([{**self.op(2, "move", {"direction": "forward"}), "target": "#nogroup"},
+                    {"type": "waitOnline", "id": 3, "target": "#nogroup"},
+                    {"type": "waitOnline", "id": 4, "target": "#NoGroup[2]", "timeout": 40},
+                    {"type": "waitMining", "id": 5, "target": "#nogroup", "timeout": 0},
+                    self.op(6, "jump", {}), {"type": "done"}])
+        self.wait_finished()
+        results = self.results()
+        self.assertEqual((results[2], results[3]), (missing, missing))
+        self.assertEqual(results[4], {**missing, "reason": "Group NoGroup does not exist"})
+        self.assertEqual((results[5]["ok"], results[5]["reason"]), (False, "Group nogroup does not exist"))
+        # The run went on: the script read the code and decided.
+        self.assertTrue(results[6]["ok"])
+        self.assertFalse(any(op == "move" for op, _ in self.raw.calls))
+
+    def test_members_of_a_group_that_does_not_exist_still_ends_the_run(self):
+        # members() returns handles, so it has no result to carry a code.
+        self.start([{"type": "members", "id": 2, "target": "#nogroup"}, self.op(3, "jump", {})])
+        self.wait_finished()
+        self.assertEqual(self.results(), {})
+        self.assertTrue(self.ended_with("Group nogroup does not exist"))
+
+    def test_a_group_deleted_after_the_run_used_it_ends_the_run(self):
+        # SCRIPTING.md: membership is fixed at the first use; a Group replaced (or gone) after that ends the run.
+        self.service.groups.create("miners")
+        self.service.groups.add("miners", "11111111-1111-4111-8111-111111111111")
+        self.runner = FakeRunner([{**self.op(2, "jump", {}), "target": "#miners"},
+                                  {**self.op(3, "jump", {}), "target": "#miners"}])
+        self.runner.after_reply = lambda reply: reply["id"] == 2 and self.service.groups.delete("miners")
+        self.host.start(Script("test", "params {}", "r1"), [], self.source)
+        self.wait_finished()
+        self.assertEqual(list(self.results()), [2])
+        self.assertTrue(self.ended_with("Group miners does not exist"))
+
+    def test_wait_online_returns_a_status_failure_instead_of_ending_the_run_or_waiting_on(self):
+        original = self.raw.request
+
+        def request(method, **params):
+            if method == "status" and params.get("name") == "Nobody":
+                raise RuntimeControlError("not_found", "Bot Nobody does not exist")
+            return original(method, **params)
+
+        with patch.object(self.raw, "request", side_effect=request):
+            # Without a timeout the wait has no end of its own: it must return on the failure.
+            self.start([{"type": "waitOnline", "id": 2, "target": "Nobody"},
+                        {"type": "waitOnline", "id": 3, "target": "Nobody", "timeout": 40},
+                        {"type": "waitOnline", "id": 4, "target": "Alice"}, {"type": "done"}])
+            self.wait_finished()
+        results = self.results()
+        for identity in (2, 3):
+            self.assertEqual((results[identity]["ok"], results[identity]["code"]), (False, "not_found"))
+            self.assertIn("Nobody", results[identity]["reason"])
+        self.assertEqual(results[4], {"ok": True, "code": "ok", "reason": "online"})
+
     def test_inspection_returns_the_requires_declaration_with_the_schema(self):
         self.runner.events.queue[0]["requires"] = ["read.world", "wait"]
         declaration = self.host.inspect(Script("draft", "params {}", "r1"), self.source)

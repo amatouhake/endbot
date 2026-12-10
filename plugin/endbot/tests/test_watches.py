@@ -1,12 +1,21 @@
 """Watches (BOT-022 step 4, EVENTS.md E5): filter validation, buffering, gaps, limits and the script host."""
 
+import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
+
+if "endstone.level" not in sys.modules:
+    endstone = types.ModuleType("endstone")
+    level = types.ModuleType("endstone.level")
+    level.Location = type("Location", (), {})
+    sys.modules["endstone"] = endstone
+    sys.modules["endstone.level"] = level
 
 from endbot_core.events import outcome_text
 from endbot_core.groups import GroupCommandService, GroupStore
@@ -20,6 +29,9 @@ from endbot_core.watches import BUFFER_LIMIT, MAX_WATCHES_PER_RUN, WatchBuffer, 
 from endbotd.occurrences import OccurrenceHub
 from test_command_service import FakeControl
 from test_scripting import FakeRunner
+
+from endstone_endbot.block_source import DIMENSION_VALUES
+from endstone_endbot.world import DIMENSIONS as COMMAND_DIMENSIONS
 
 AREA = "within 0 64 0 1 64 1"
 OBSERVED = {"observe.kind": {
@@ -40,6 +52,26 @@ class FilterTests(unittest.TestCase):
         self.assertEqual((canonical["to"], canonical["from"], canonical["dimension"]),
                          ("minecraft:air", "minecraft:stone", "nether"))
         self.assertEqual(canonical["area"]["within"]["shape"], "box")
+
+    def test_a_dimension_filter_takes_the_names_commands_and_status_use(self):
+        # #306 C4: `status` and script data say Overworld, Nether and TheEnd, and commands take more spellings; the
+        # filter takes them all and keeps the value an occurrence carries.
+        def dimension(value):
+            return validate_filter("block.change", {"area": AREA, "dimension": value}, ())[1]["dimension"]
+
+        for alias, endstone_name in COMMAND_DIMENSIONS.items():
+            with self.subTest(alias=alias):
+                self.assertEqual(dimension(alias), DIMENSION_VALUES[endstone_name])
+                self.assertEqual(dimension(alias.upper()), DIMENSION_VALUES[endstone_name])
+        for endstone_name, value in DIMENSION_VALUES.items():
+            with self.subTest(name=endstone_name):
+                self.assertEqual(dimension(endstone_name), value)
+        # What is stored is already canonical, so a stored filter reads back as itself.
+        for value in ("overworld", "nether", "end"):
+            self.assertEqual(dimension(value), value)
+        for value in ("moon", "", "the end", None, 0, ["nether"]):
+            with self.subTest(value=value), self.assertRaisesRegex(LocalizedError, "overworld, nether, end"):
+                dimension(value)
 
     def test_refusals_name_the_kind_field_or_capability(self):
         for kind, filter_, message in (

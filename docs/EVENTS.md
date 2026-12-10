@@ -63,7 +63,9 @@ field:
   that the registry test rejects for any listed kind, so "other players' positions" and `/tell` cannot be listed by
   mistake.
 - `filters`: field name and type; `require` lists the alternative sets of which one must be given. A filter with a
-  bound (`maxBlocks`) states it here, and every surface enforces it from here.
+  bound (`maxBlocks`) states it here, and every surface enforces it from here. A `bot` or `player` filter compares
+  names without regard to case, as commands do. A `dimension` filter takes the spellings commands take and the names
+  `status` gives (`Overworld`, `Nether`, `TheEnd`), in any case, and is stored as `overworld`, `nether` or `end`.
 - `payload`: the fields a run sees in `r.data` or `a.event`; `?` marks an optional field.
 
 **Versioning.** Kinds are additive: a released kind may gain optional payload fields and optional filters, never lose
@@ -217,6 +219,8 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - Stats reach `triggers.json` at most once a second and on every state change; occurrences waiting for the trigger
   worker are bounded (1024), and those beyond it are counted in `missed`.
 - Each start passes the `missed` count since the previous start in `a.event.missed`.
+- Changing a policy, or enabling a trigger that is already armed, keeps a `schedule` trigger's `every` countdown, as
+  it keeps the start window and the queue.
 - Ordinary run limits (CPU, operation rate, `wall-seconds`) apply to triggered runs unchanged.
 
 ### E9. Restarts
@@ -238,7 +242,9 @@ trigger = { name, owner (identity id), visibility (private|shared),
   `disable`, `remove`, `set <name> <policy>=<value>`, names per the [interface guide](INTERFACE_GUIDE.md#d3-command-roots).
   `enable` is the approval.
 - **Forms**: the script menu has Triggers: a list, and an add form generated from the kind's `filters` and the
-  script's params, the same generator the run form uses. Forms mirror the commands and add no meaning.
+  script's params, the same generator the run form uses. Forms mirror the commands and add no meaning. The trigger
+  screen's Enable first opens a confirmation with the script's current declaration; confirming approves that
+  declaration only, and is refused when the script declares something else by then.
 - **Web**: the web protocol (WEB P2) carries `trigger.list|get|create|update|enable|disable|remove` and
   `event.kinds` (the registry `events` object); `subscribe trigger:<name>` pushes state and
   stats, and `subscribe triggers` the same for every visible trigger, for the list. Each message calls the same endbotd trigger operation as the command, so authorization is identical

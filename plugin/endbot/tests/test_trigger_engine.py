@@ -20,6 +20,7 @@ from endbot_core.scripting import Declaration, ScriptService
 from endbot_core.trigger_store import TriggerStore
 from endbotd import triggers as trigger_module
 from endbotd.occurrences import OccurrenceHub
+from endbotd.schedule import ScheduleTimer
 from endbotd.triggers import TriggerEngine, params_hash
 from test_command_service import FakeControl
 from test_scripting import FakeRunner
@@ -465,6 +466,40 @@ class EngineTests(unittest.TestCase):
         self.hub.raise_occurrence("plugin", change())
         self.assertTrue(self.settle(lambda: self.trigger_store.get(trigger.owner, "guard").stats.get("missed") == 1))
         self.assertEqual(self.trigger_store.get(trigger.owner, "guard").stats["starts"], 1)
+
+    def test_a_policy_change_or_enable_keeps_a_schedules_countdown_and_a_new_arming_restarts_it(self):
+        # #306 C3: `trigger set` (and enabling an armed trigger) re-makes the subscription; `every=` counted again
+        # from then, so a trigger whose policy was touched within each interval never fired.
+        timer = ScheduleTimer(self.hub, clock=lambda: self.clock.wall)
+        self.engine.start()
+        trigger = self.engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"},
+                                     policy={"cooldown": 0})
+
+        def starts():
+            return self.trigger_store.get(trigger.owner, "guard").stats["starts"]
+
+        self.assertEqual(timer.poll(), 0)  # counting from here: due after 60 s
+        self.clock.advance(50)
+        self.engine.set_policy(OWNER, "guard", {"queue": 2})
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(5)
+        self.engine.enable(OWNER, "guard")
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(5)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: starts() == 1))
+        self.assertEqual(timer.scheduled, 1)
+        # Disabled and enabled again is a new arming: nothing was subscribed in between, so it counts from now.
+        self.engine.disable(OWNER, "guard")
+        self.clock.advance(50)
+        self.assertEqual(timer.poll(), 0)
+        self.engine.enable(OWNER, "guard")
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(59)
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(1)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: starts() == 2))
 
     def test_a_limit_of_zero_arms_nothing_and_enable_respects_the_owners_limit(self):
         self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA)

@@ -226,11 +226,15 @@ class TriggerEngine:
             self._policies[key] = policy
             self._generation += 1
             generation = self._generation
+            replaced = self._armed.get(key)
         # Occurrences carry the generation they were subscribed under; one from a replaced subscription is ignored.
+        # The new subscription takes over from the one it replaces, so a `schedule every=` keeps its countdown
+        # across a policy change, as the policy and the queue are kept below.
         subscription = self.hub.subscribe(
             trigger.kind, trigger.filter,
             lambda item, key=key, generation=generation: self._offer(key, item, generation),
-            lambda reason, key=key: self._work.put(("gap", key, reason)), owner=trigger.owner)
+            lambda reason, key=key: self._work.put(("gap", key, reason)), owner=trigger.owner,
+            replaces=None if replaced is None else replaced["subscription"])
         with self._lock:
             previous = self._armed.pop(key, None)
             queued = previous.get("queue", []) if previous is not None else []
@@ -584,11 +588,13 @@ class TriggerEngine:
         self._changed(created)
         return created
 
-    def enable(self, principal: Principal, name: str, owner: str | None = None) -> Trigger:
+    def enable(self, principal: Principal, name: str, owner: str | None = None, *,
+               shown: tuple[str, ...] | None = None) -> Trigger:
         """Arm again; this re-approves the script's current declaration and parameters (E7).
 
         The console may enable someone else's trigger; it is then approved under that owner's current grant and
-        still counts toward the owner's armed limit.
+        still counts toward the owner's armed limit. ``shown`` is the declaration a confirmation showed the
+        person: when the script declares something else by now, nothing is approved and the enable is refused.
         """
         if self.max_triggers == 0:
             raise LocalizedError("Triggers are turned off on this server")
@@ -607,6 +613,8 @@ class TriggerEngine:
             acting = principal
         _, _, _, _, approved = self._approve(acting, trigger.script, trigger.kind, trigger.filter, trigger.arguments,
                                              stored=True)
+        if shown is not None and set(shown) != set(approved["declaration"]):
+            raise LocalizedError("Script changed; reopen the menu")
         with self._admit, self._state:
             current = self.store.get(trigger.owner, name)
             if (current is not None and current.status != "armed" and trigger.owner != "console"

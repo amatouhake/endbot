@@ -2,7 +2,9 @@
 
 A watch or trigger names ``every`` (an integer and ``s``, ``m`` or ``h``, from 10s to 24h,
 counted from the moment the subscription was made) or ``at`` (``HH:MM`` in endbotd's local
-time, fired once a day), or both. Each subscription therefore has its own due moments, while
+time, fired once a day), or both. A subscription that replaces another (a trigger armed again
+while armed: a policy change, or ``enable``) continues that one's due moments instead of
+counting again. Each subscription therefore has its own due moments, while
 its occurrence carries the fired local time in ``at`` rather than any filter value. The hub's
 normal matcher compares an occurrence field with the filter and so cannot select the due
 subscription.
@@ -40,9 +42,12 @@ IDLE_SECONDS = 0.25
 
 @dataclass
 class _Schedule:
-    """One subscription's due moments; ``every`` and ``at`` may both be set."""
+    """One subscription's due moments; ``every`` and ``at`` may both be set.
 
-    subscription: object
+    Kept in ``Subscription.carried`` too, so the subscription that replaces this one shares the same object: while
+    both are live, the one fired first moves the due moment for both and the changeover fires nothing twice.
+    """
+
     every: int | None = None
     next_every: float | None = None
     at: tuple[int, int] | None = None
@@ -125,7 +130,7 @@ class ScheduleTimer:
                 if schedule is None:
                     continue
                 self._schedules[subscription] = schedule
-            delivered += self._fire(schedule, now)
+            delivered += self._fire(subscription, schedule, now)
         return delivered
 
     def _adopt(self, subscription, now: float) -> _Schedule | None:
@@ -145,23 +150,28 @@ class ScheduleTimer:
                                      f"{str(filter_['at'])[:64]!r}")
         if every is None and at is None:
             return None
-        schedule = _Schedule(subscription, every=every, at=at)
+        carried = subscription.carried
+        if isinstance(carried, _Schedule) and (carried.every, carried.at) == (every, at):
+            # It replaces a subscription with the same schedule (#306 C3): `trigger set` must not push the next
+            # `every` back by a whole interval each time.
+            return carried
+        schedule = _Schedule(every=every, at=at)
         if every is not None:
             schedule.next_every = now + every
         if at is not None:
             schedule.next_at = next_time(datetime.fromtimestamp(now), *at)
+        subscription.carried = schedule
         return schedule
 
-    def _fire(self, schedule: _Schedule, now: float) -> int:
+    def _fire(self, subscription, schedule: _Schedule, now: float) -> int:
         delivered = 0
         if schedule.next_every is not None and now >= schedule.next_every:
-            delivered += self._hub.deliver_to(schedule.subscription,
-                                              {"kind": KIND, "at": _iso(schedule.next_every)})
+            delivered += self._hub.deliver_to(subscription, {"kind": KIND, "at": _iso(schedule.next_every)})
             # Skip slots a late pass missed rather than starting a burst of runs.
             while schedule.next_every <= now:
                 schedule.next_every += schedule.every
         if schedule.next_at is not None and now >= schedule.next_at.timestamp():
-            delivered += self._hub.deliver_to(schedule.subscription,
+            delivered += self._hub.deliver_to(subscription,
                                               {"kind": KIND, "at": schedule.next_at.isoformat(timespec="seconds")})
             while schedule.next_at.timestamp() <= now:
                 schedule.next_at += timedelta(days=1)

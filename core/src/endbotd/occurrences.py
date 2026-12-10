@@ -38,10 +38,12 @@ MAX_UNKNOWN_KINDS = 32
 class Subscription:
     """One watch's or trigger's interest in one kind; delivery goes through its callbacks."""
 
-    __slots__ = ("active", "cells", "created", "dimension", "filter", "kind", "on_gap", "on_item", "owner", "source")
+    __slots__ = ("active", "carried", "cells", "created", "dimension", "filter", "kind", "on_gap", "on_item",
+                 "owner", "source")
 
     def __init__(self, kind: str, source: str, filter_: dict, cells: frozenset, dimension: str | None,
-                 on_item: Callable[[dict], None], on_gap: Callable[[str], None], owner: str | None = None) -> None:
+                 on_item: Callable[[dict], None], on_gap: Callable[[str], None], owner: str | None = None,
+                 replaces: Subscription | None = None) -> None:
         self.kind = kind
         self.owner = owner
         self.source = source
@@ -52,6 +54,9 @@ class Subscription:
         self.on_gap = on_gap
         self.active = True
         self.created = time.perf_counter()
+        # What the kind's source keeps for one subscription, shared with the subscription that replaces it: the
+        # schedule timer's due moments, so a trigger armed again keeps its countdown.
+        self.carried = replaces.carried if replaces is not None else None
 
 
 def _area_filters(spec: dict) -> list[str]:
@@ -120,6 +125,11 @@ def matches(spec: dict, subscription: Subscription, item: dict) -> bool:
             if (not all(type(value_) is int and abs(value_) <= WORLD_LIMIT for value_ in position)
                     or not areas.contains(value, position)):
                 return False
+        elif kind in ("bot", "player"):
+            # Names differ only by case for one Bot or player, and commands fold it; so does the filter.
+            found = item.get(name)
+            if not isinstance(found, str) or not isinstance(value, str) or found.casefold() != value.casefold():
+                return False
         elif item.get(name) != value:
             return False
     return True
@@ -156,10 +166,13 @@ class OccurrenceHub:
     # -- subscriptions ---------------------------------------------------
 
     def subscribe(self, kind: str, filter_: dict, on_item: Callable[[dict], None],
-                  on_gap: Callable[[str], None], owner: str | None = None) -> Subscription:
+                  on_gap: Callable[[str], None], owner: str | None = None, *,
+                  replaces: Subscription | None = None) -> Subscription:
         """Start delivering ``kind`` occurrences that pass ``filter_``; filters are validated by the caller.
 
-        ``owner`` is the controller's owner key; its cells count against its share of the watched blocks."""
+        ``owner`` is the controller's owner key; its cells count against its share of the watched blocks.
+        ``replaces`` is the subscription this one takes over from (a trigger armed again): the new one continues
+        what the kind's source kept for it. The caller still unsubscribes the replaced one."""
         spec = self._kinds.get(kind)
         if spec is None:
             raise LocalizedError("Unknown event kind {kind}", kind=kind)
@@ -169,7 +182,8 @@ class OccurrenceHub:
         filter_ = resolve_filter(kind, spec, filter_)
         cells = area_cells(spec, filter_)
         dimension = _dimension(spec, filter_)
-        subscription = Subscription(kind, spec["source"], filter_, cells, dimension, on_item, on_gap, owner)
+        subscription = Subscription(kind, spec["source"], filter_, cells, dimension, on_item, on_gap, owner,
+                                    replaces if replaces is not None and replaces.kind == kind else None)
         with self._lock:
             if cells:
                 added = {(dimension, *cell) for cell in cells}

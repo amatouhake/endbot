@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 9070c7f0a7cf399bd1be15873410e3b3e3d4455a -->
+<!-- source: docs/SCRIPTING.md 5e222ec64b647fedf5c1b6d78c6def1cd000b941 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -347,6 +347,7 @@ assert(r.ok, r.reason)
 - 分岐は `code` で行ってください。`code` はどの言語でも同じです。`reason` は人が読むための文言です。
 - 拒否された呼び出しは、たとえば `assert(r.ok, r.reason)` のように明示的に扱ってください。
 - グループの操作は、`data` に件数を含みます。一部が失敗すると `ok=false` で、グループの `code` は最初に失敗したメンバーのものです。クエリの各行にも、そのメンバーの `code` が入ります。
+- 存在しないグループへの操作や待機は、存在しない Bot のときと同じく `code="not_found"` を返し、実行は続きます。ただし、次の 2 つでは実行が終わります。存在しないグループへの `group:members()` (結果ではなくハンドルを返すためです) と、実行が最初に使った後でグループが削除されたり入れ替わったりしたときです。
 - 権限の取り消し、実行期限、プロトコルのエラー、1 秒間に `4 × operations-per-second` を超えるメッセージ (ログと 0 秒の待機も数えます) は、値を返さずに実行を終わらせます。
 - `operations-per-second` を超えた操作は失敗しません。空きができるまで待ち、最初に待ったことが実行のログに記録されます。
 - コマンド文字列の API はありません。スクリプトから、入力するコマンドを実行することはできません。
@@ -413,7 +414,7 @@ group("#miners"):destroy("stone", {count = 64}).job:wait{timeout = 2400}
 | メンバーがオフライン | `ok=false, code="conflict", reason="offline"` |
 | メンバーがもう動いておらず、その終了が同じ種類の後のジョブで上書きされた | `ended` |
 
-**`waitOnline`。** `bot:waitOnline{timeout=...}` (グループにもあります) は、対象がオンラインになるまで待ち、タイムアウトでは `ok=false, code="timeout"` を返します。`timeout` がなければ、`waitOnline(b)` と同じく待ちます。
+**`waitOnline`。** `bot:waitOnline{timeout=...}` (グループにもあります) は、対象がオンラインになるまで待ち、タイムアウトでは `ok=false, code="timeout"` を返します。`timeout` がなければ、`waitOnline(b)` と同じく待ちます。対象の状態を読めないとき、たとえば Bot やグループが存在しないとき (`code="not_found"`) は、`timeout` の有無にかかわらず、その code とともにすぐ `ok=false` を返します。
 
 **`waitMining`。** `bot:waitMining{timeout=1200}` と `group:waitMining{timeout=1200}` は、破壊と採掘のジョブだけを待ちます。移動などほかの続く入力は、この待機を遅らせません。
 
@@ -633,10 +634,15 @@ local n = watch("world.time", {phase = "night"})   -- 夜になるたび
 | `block.change` | `area` (必須)、`dimension` (既定は `overworld`)、`from`、`to` |
 | `schedule` | `every` (整数と `s`、`m`、`h` のどれか。`10s` から `24h`)、`at` (endbotd のローカル時刻での `HH:MM`。1 日 1 回)、またはその両方 |
 | `world.time` | 省略可能な `phase`: `day`、`sunset`、`night`、`sunrise` のどれか |
-| `player.join`、`player.leave`、`player.chat`、`bot.*`、`job.finished`、`server.started` | なし |
+| `player.join`、`player.leave`、`player.chat` | 省略可能な `player` |
+| `bot.online`、`bot.offline`、`bot.died` | 省略可能な `bot` |
+| `job.finished` | 省略可能な `bot`、`job` |
+| `server.started` | なし |
 
 - `watch(kind, filter)` は、返す前に、種類、すべてのフィルターの名前と値、必須のフィルター、種類の capability を `requires {}` と照らし合わせて確認します。間違いがあると、そのフィールドを示すメッセージで実行が止まります。
 - ブロック名の `minecraft:` は省略できます。
+- `bot` と `player` は名前を取り、コマンドと同じく大文字と小文字を区別しません。`bot = "alice"` は Bot `Alice` に一致します。
+- `dimension` は `overworld`、`nether`、`end` のどれかです。`status()` が返す名前 (`Overworld`、`Nether`、`TheEnd`) や、コマンドが受け付けるほかの書き方 (`the_end` や `minecraft:nether` など) も、大文字と小文字を問わず使えます。発生の `data.dimension` は、常に `overworld`、`nether`、`end` のどれかです。
 - `block.change` は、`area.cell`、`area.box`、`area.sphere` で作った `area` (`:minus` は 16 個まで) を取り、大きさは 512 ブロックまでです。監視には基準になる Bot がないので、`~` と Bot を中心とする球は拒否されます。Bot の `status()` の座標など、位置から範囲を作ってください。
 
 待機:
@@ -714,7 +720,7 @@ end
 - 自分のトリガーは `<name>` で指定します。共有されたものは、`list` と `show` で `<owner>/<name>` と表示されます。
 - コンソールだけ: コンソールは、ほかの持ち主のトリガーを `<owner>/<name>` で指定します。owner は表示名 (大文字と小文字を区別しない) か、持ち主のキーです。
 
-**承認。** トリガーを追加したり有効にしたりするときは、スクリプトの宣言を表示し、それをスクリプトの版と引数とともに記録します。トリガーを有効にできるのは、そのスクリプトを実行できる人だけです。
+**承認。** トリガーを追加したり有効にしたりするときは、スクリプトの宣言を表示し、それをスクリプトの版と引数とともに記録します。トリガーを有効にできるのは、そのスクリプトを実行できる人だけです。メニューの **有効にする** は、何かを承認する前に宣言を表示して確認します。入力した `trigger enable` は 1 回で承認し、返信で宣言を示します。
 
 | スクリプト | トリガーが実行するもの |
 | --- | --- |

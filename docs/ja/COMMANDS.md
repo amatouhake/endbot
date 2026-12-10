@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 24c9172fdbbe057ef395949911878ec7f825652f -->
+<!-- source: docs/COMMANDS.md fc3f0a646a2e3881b10cfba6e63460804c7019aa -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -263,7 +263,7 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 
 フォームは、入力したコマンドとまったく同じことをし、権限チェックも返事も同じです。フォームを開いている間に権限を取り消されると、送信したときにいつもの権限の返事が出ます。
 
-高度な `tp ... facing ...` の引数と、ヘルプの詳細ページはコマンドだけです。座標を指定した spawn、ブロックの操作、名前の変更と forget には、フォームの操作があります。
+`spawn` と `tp` の `facing` 句と、ヘルプの詳細ページはコマンドだけです。座標を指定した spawn、ブロックの操作、名前の変更と forget には、フォームの操作があります。
 
 サーバーコンソールはフォームを開けません。コンソールで `/bot menu` を実行すると `/bot help` を案内する返事が出ます。`/bot Alice` のように対象だけを指定したときは、メニューがプレイヤー専用だという返事になります。
 
@@ -279,8 +279,11 @@ Bot の作成、接続、切断、名前の変更、削除をします。
 
 ```text
 /bot <name> spawn
+/bot <name> spawn at <player>
 /bot <name> spawn at <x> <y> <z>
 /bot <name> spawn at <x> <y> <z> facing <yaw> <pitch>
+/bot <name> spawn at <x> <y> <z> facing <player>
+/bot <name> spawn at <x> <y> <z> facing <x> <y> <z>
 /bot <name> spawn at <x> <y> <z> in <dimension>
 /bot <name> resume
 /bot <name> reconnect
@@ -293,7 +296,7 @@ Bot の作成、接続、切断、名前の変更、削除をします。
 
 | 操作 | すること |
 | --- | --- |
-| `spawn` | 必要ならプロファイルを作り、Bot をあなたの場所に置きます。`at` を付けると座標に置きます。既存のオフラインのプロファイルは、UUID はそのままで、指定した場所に置きます |
+| `spawn` | 必要ならプロファイルを作り、Bot をあなたの場所に置きます。`at` を付けると、プレイヤーの場所か座標に置きます。既存のオフラインのプロファイルは、UUID はそのままで、指定した場所に置きます |
 | `resume` | 既存のプロファイルを移動せずに再接続します。BDS に保存されたプレイヤーの位置が優先されます |
 | `reconnect` | ID も場所も変えずに切断して再接続します |
 | `despawn` | Bot を意図してオフラインにし、自動の再接続を取り消します |
@@ -320,6 +323,7 @@ Bot の作成、接続、切断、名前の変更、削除をします。
 <a id="spawn-notes"></a>
 #### spawn の補足
 
+- `spawn at <player>` は、そのプレイヤーが立っている場所に、同じ向きで Bot を置きます。`tp <player>` の行き先と同じです。`me` はあなたです。プレイヤーはオンラインでなければなりません。`at` の後ろが 1 語なら、それは必ずプレイヤーの名前です。
 - サーバーコンソールから座標なしで `spawn` すると、置く場所は BDS が決めます。新しい Bot はワールドのスポーン地点に、既存の Bot は前回いた場所に現れます。場所を指定するには `spawn at <x> <y> <z> in <dimension>` を使います。
 - 座標とディメンションは、何かを作る前に確かめます。最初の spawn では、オンラインの実プレイヤーの名前を拒否します。既存の Bot は、自分の UUID と名前をそのまま使えます。拒否された spawn は何も変えません。
 - spawn がワールドに届かなかったときは、`resume`、`reconnect`、`despawn`、`forget`、`rename` で保留中の配置が破棄されます。そのため、その配置が後で使われることはありません。
@@ -349,15 +353,19 @@ Bot をプレイヤーのところ、座標、別のディメンションへ移�
 ```text
 /bot <name> tp me
 /bot <name> tp <player>
-/bot <name> tp <x> <y> <z> [<yaw> <pitch>]
+/bot <name> tp <x> <y> <z>
+/bot <name> tp <x> <y> <z> facing <yaw> <pitch>
 /bot <name> tp <x> <y> <z> facing <player>
 /bot <name> tp <x> <y> <z> facing <x> <y> <z>
-/bot <name> tp in <dimension> <x> <y> <z>
+/bot <name> tp <x> <y> <z> in <dimension>
 ```
 
 - ディメンション: `overworld`、`nether`、`end` (Minecraft の名前空間付き ID に対応します)、または名前空間付き ID をそのまま書きます。
+- `in <dimension>` は、`spawn` と同じく最後に書きます。先頭に書くこともできます。`tp in <dimension> <x> <y> <z>` と `spawn in <dimension> at <x> <y> <z>` は同じ意味です。
 - 行き先と `facing` の `~` は、同じ時点から測ります。
-- `facing <x> <y> <z>` は Bot の目をその点に向け、`facing <player>` はそのプレイヤーの目に向けます。
+- `facing <yaw> <pitch>` は角度を指定します ([向きを変える](#looking))。`facing <x> <y> <z>` は Bot の目をその点に向け、`facing <player>` はそのプレイヤーの目に向けます。`facing` の後ろが 1 語なら、それは必ずプレイヤーの名前です。
+- `facing` と `in <dimension>` は、`spawn` でも `tp` でも同じ意味で、組み合わせて使えます。例: `tp 100 64 -20 facing Steve in nether`
+- `tp` は、`facing` を付けずに角度だけを書くこともできます: `tp <x> <y> <z> <yaw> <pitch>`
 - テレポートはバニラの `/tp` を使わず、チートの権限も必要ありません。
 
 例:
@@ -365,7 +373,7 @@ Bot をプレイヤーのところ、座標、別のディメンションへ移�
 ```text
 /bot Alice tp me
 /bot Alice tp 100 64 -20 facing Steve
-/bot Alice tp in nether 100 64 -20
+/bot Alice tp 100 64 -20 in nether
 ```
 
 空中にテレポートされた Bot は、ふつうに落ちて着地します。
@@ -429,11 +437,13 @@ Bot の周りの何チャンクをサーバーが送るかを設定します。
 <a id="looking"></a>
 ### 向きを変える
 
-Bot をある角度、またはある地点のほうへ向けます。
+Bot をある角度に向けるか、ある地点、プレイヤー、エンティティのほうへ向けます。
 
 ```text
 /bot <name> look <yaw> <pitch>
 /bot <name> look at <x> <y> <z>
+/bot <name> look at <player>
+/bot <name> look at @<type|id|nearest>
 ```
 
 | 値 | 意味 |
@@ -443,6 +453,9 @@ Bot をある角度、またはある地点のほうへ向けます。
 
 - `look` は、BDS が新しい向きを報告した時点 (1 度以内) で答えます。そのため、直後に送った `attack`、`use`、`destroy`、`interact` は新しい視界に対して動きます。
 - `look at` は、足元から 1.62 ブロック上にある Bot の目を、その点ちょうどに向けます。そのため、直後の照準への `destroy`、`interact`、`target` は、その点を含むブロックに対して動きます。整数の座標はブロックの角です。`1 64 2` のブロックなら `1.5 64.5 2.5` のように、ブロックの内側の点を指定してください。
+- `look at <player>` は、`tp ... facing <player>` と同じく、そのプレイヤーの目に向きます。プレイヤーはオンラインでなければなりません。`at` の後ろが 1 語なら、`@` で始まらないかぎりプレイヤーの名前です。
+- `look at @<type|id|nearest>` は、[`entity @...`](#looking-around) と同じやり方で 16 ブロック以内のエンティティを選び、足元から半ブロック上を狙います。`attack @...` や `interact @...` が狙う場所と同じです。
+- どちらも、その時点でプレイヤーやエンティティがいる場所に一度だけ向きます。Bot が追いかけ続けることはありません。
 - BDS が約 0.5 秒 (20 TPS で 10 tick) 以内に報告しないと、`look` はタイムアウトで失敗します。それでも Bot は向きを変えていることがあります。
 - `look <yaw> <pitch>` を入力したときの返事は、指定した角度をそのまま返します。向きを変える (look) のフォームのスライダーは -180 から 180 で、どの値も 360 で割った余りとして適用されます。
 
@@ -597,7 +610,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - オフハンドと防具は対象外です。装備する操作はありません。
 - 例: `/bot Alice swap 10 2` はメインとホットバーのスロットを交換し、`/bot Alice swap 1 36` はホットバーのスタックを空のメインスロットに移します。
 
-`hold <item>` は、ID の完全一致で探します (`diamond_pickaxe` または `minecraft:diamond_pickaxe`)。
+`hold <item>` は、ID の完全一致で探します (`diamond_pickaxe` または `minecraft:diamond_pickaxe`)。大文字と小文字は区別しません。`hold Stone` は `hold stone` と同じです。
 
 - ホットバーにあれば、`hotbar <n>` と同じように、一致する最小番号のホットバースロットを選びます。
 - なければ、一致する最小番号のメインスロットを、選択中のホットバースロットと交換します。そのスロットにあったスタックはメインスロットに移ります。
@@ -632,6 +645,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 返事の例: `スロット 12 の stone x5 を落とすよう要求しました`、`41 スロットの drop all を要求しました`。見つかったアイテムが指定より少ないときは、両方を示します。例: `stone x3 を落とすよう要求しました (指定個数 5)`。
 
 - 1-36 の数字と装備の名前はスロット、`all` と `stack` はキーワード、それ以外はアイテムです。キーワードやスロット名と同じ名前のアイテムには、`minecraft:` を付けてください。
+- 大文字と小文字は区別しません。`drop ALL` は `drop all`、`drop Stone` は `drop stone` と同じです。
 - 個数はアイテムにだけ使えます。
 - 返事は「完了した」ではなく「要求した」と伝えます。それぞれの drop は BDS が確かめます。BDS が拒否したときは、表示される持ち物が自動で直ります。これには約 1 秒かかることがあります。
 - フォームでは、**インベントリ... / アイテムを捨てる (drop)...** に、1 個かスタック、スロット、アイテムと任意の個数、すべて落とすがあります。フォームは drop all の前に確認を求めます。入力したコマンドはすぐに実行されます。
@@ -895,7 +909,7 @@ Bot の近くに何があるかを調べます。どれも BDS を読むだけ�
 /bot <name> block <x> <y> <z>
 /bot <name> blocks <type> [limit <1-64>] [within <area>] [except <area>]
 /bot <name> entity [@<type|id|nearest>]
-/bot <name> entities
+/bot <name> entities [@<type>] [limit <1-64>]
 ```
 
 | コマンド | 表示するもの |
@@ -904,13 +918,19 @@ Bot の近くに何があるかを調べます。どれも BDS を読むだけ�
 | `block <x> <y> <z>` | 1 つのブロックの種類と状態、そして Bot が今それを狙えるか (届く、届かない、または何がさえぎっているか) |
 | `blocks <type>` | 見えているその種類のいちばん近いブロックを `x y z (distance)` の形で、近い順に。今狙えるものには `届く` の印が付きます |
 | `entity [@...]` | 16 ブロック以内のエンティティ 1 体の詳細 (id、距離、位置、体力、名札)。引数がなければ、いちばん近いもの |
-| `entities` | 16 ブロック以内のプレイヤー以外のエンティティを、近い順に最大 10 件。`<type> @<id> (<distance>m)` の形 |
+| `entities` | 16 ブロック以内のプレイヤー以外のエンティティを、近い順に `<type> @<id> (<distance>m)` の形で表示します。`limit` を付けなければ 10 件まで、`@<type>` を付けるとその種類だけです |
 
 例:
 
 ```text
 /bot Alice blocks oak_log within 5 of ~ ~8 ~
 ```
+
+`entities` の補足:
+
+- `@<type>` を付けると 1 つの種類だけを表示します。例: `entities @zombie`。エンティティを指定するほかの場所と同じく、`@` は必須です。
+- `limit` は表示する件数で、1 から 64 です。チャットの返事には最初の 10 件を表示し、残りは `(+N)` と件数だけを示します。スクリプトにはすべての項目が渡ります。
+- 1 体だけを見るには [`entity @<type|id|nearest>`](#entities-and-vehicles) を使います。`entities` には id も `nearest` も指定できません。
 
 `blocks` の補足:
 
@@ -1121,6 +1141,8 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice move forward|backward|left|right|stop
 /bot Alice look <yaw> <pitch>
 /bot Alice look at <x> <y> <z>
+/bot Alice look at <player>
+/bot Alice look at @<type|id|nearest>
 /bot Alice move forward|backward|left|right for <ticks>
 /bot Alice jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot Alice jump|attack|use [continuous|interval <ticks>] for <ticks>
@@ -1141,7 +1163,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
-/bot Alice entities
+/bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target
 /bot Alice block <x> <y> <z>

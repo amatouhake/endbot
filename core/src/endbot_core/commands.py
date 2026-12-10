@@ -233,11 +233,13 @@ HELP_TOPICS: dict[str, HelpTopic] = {
     "spawn": HelpTopic(
         "spawn",
         "create or connect a Bot",
-        ("spawn", "spawn at <x> <y> <z> [facing <yaw> <pitch>] [in <dimension>]"),
+        ("spawn", "spawn at <player>",
+         "spawn at <x> <y> <z> [facing <yaw> <pitch>|<player>|<x> <y> <z>] [in <dimension>]"),
         (
             "First spawn creates a profile and places the arriving Bot at its caller.",
             "From the server console, spawn without coordinates uses the world spawn.",
             "Spawning an offline profile reuses its identity with the new placement.",
+            "facing takes angles, a player or a point; in names the dimension.",
         ),
     ),
     "resume": HelpTopic(
@@ -300,13 +302,12 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         "teleport a Bot",
         (
             "tp <player>",
-            "tp <x> <y> <z> [yaw pitch]",
-            "tp <x> <y> <z> facing <player|x y z>",
-            "tp in <dimension> <x> <y> <z>",
+            "tp <x> <y> <z> [facing <yaw> <pitch>|<player>|<x> <y> <z>] [in <dimension>]",
         ),
         (
             "Uses the server teleport; never dispatches vanilla /tp.",
             "~ coordinates are relative to the command source.",
+            "facing takes angles, a player or a point; in names the dimension.",
         ),
     ),
     "move": HelpTopic(
@@ -318,8 +319,9 @@ HELP_TOPICS: dict[str, HelpTopic] = {
     "look": HelpTopic(
         "look",
         "turn a Bot's head",
-        ("look <yaw> <pitch>", "look at <x> <y> <z>"),
-        ("look at turns toward world coordinates.",),
+        ("look <yaw> <pitch>", "look at <x> <y> <z>", "look at <player>", "look at @<type|id|nearest>"),
+        ("look at turns toward world coordinates.",
+         "look at <player> or @<entity> turns once toward where it is now; it does not follow."),
     ),
     "jump": HelpTopic(
         "jump",
@@ -420,8 +422,10 @@ HELP_TOPICS: dict[str, HelpTopic] = {
     "entities": HelpTopic(
         "entities",
         "list nearby entities",
-        ("entities",),
-        ("Shows up to 10 non-player entities within 16 blocks with their id and distance.",),
+        ("entities [@<type>] [limit <1-64>]",),
+        ("Lists non-player entities within 16 blocks, nearest first, with their id and distance.",
+         "@<type> lists that type alone; limit sets how many, 10 without it.",
+         "Chat names the first 10 and counts the rest; a script gets them all."),
     ),
     "entity": HelpTopic(
         "entity",
@@ -689,14 +693,6 @@ MINING_REASONS = {
     "stopped": "stopped",
     "target changed": "replaced by a new target",
     "continuous mining restarted": "replaced by destroy continuous",
-    "movement changed": "canceled by move",
-    "look changed": "canceled by look",
-    "attack started": "canceled by attack",
-    "use started": "canceled by use",
-    "hotbar changed": "canceled by hotbar change",
-    "held item changed": "held item changed",
-    "block interaction started": "canceled by interact",
-    "item dropped": "canceled by drop",
     "teleported": "canceled by teleport",
     "dimension changed": "canceled by dimension change",
     "respawning": "canceled by death",
@@ -898,6 +894,27 @@ def _entity_selector(raw: str) -> dict[str, object]:
     return {"entity": "type", "type": entity_type}
 
 
+# How many entities `entities` lists and a chat reply names; `limit` raises the first, up to ENTITY_LIST_MAX.
+ENTITY_REPLY_LIMIT, ENTITY_LIST_MAX = 10, 64
+
+
+def _entity_listing(tokens: list[str]) -> dict[str, object]:
+    """``entities [@<type>] [limit <1-64>]``: a type to list alone, and how many."""
+    found: dict[str, object] = {}
+    remaining = list(tokens)
+    if remaining and remaining[0].startswith("@"):
+        selector = _entity_selector(remaining.pop(0)[1:])
+        if selector["entity"] != "type":
+            raise CommandSyntaxError("entities lists a type: @<type>; entity @<id|nearest> shows one entity")
+        found["type"] = selector["type"]
+    if remaining:
+        if len(remaining) != 2 or remaining[0].lower() != "limit" or not remaining[1].isascii() \
+                or not remaining[1].isdecimal() or not 1 <= int(remaining[1]) <= ENTITY_LIST_MAX:
+            raise CommandSyntaxError("Use entities [@<type>] [limit <1-64>]")
+        found["limit"] = int(remaining[1])
+    return found
+
+
 def _item_text(item: dict) -> str:
     text = f"{item['name'].removeprefix('minecraft:')} x{item['count']}"
     durability = item.get("durability")
@@ -914,17 +931,49 @@ def _position(tokens: list[str]) -> tuple[dict[str, object], list[str]]:
     return {"coordinates": [_coordinate(value) for value in tokens[:3]]}, tokens[3:]
 
 
-def _placement(tokens: list[str]) -> dict[str, object]:
-    position, remaining = _position(tokens)
+PLACEMENT_CLAUSES = {"facing", "in"}
+# What `facing` sets; the three ways to say where a placed Bot looks exclude each other.
+FACING_KEYS = ("rotation", "facingTarget", "facingCoordinates")
+SPAWN_USAGE = "Spawn syntax: at <x> <y> <z> [facing <yaw> <pitch>|<player>|<x> <y> <z>] [in <dimension>]"
+
+
+def _placement_clauses(tokens: list[str], usage: str, once: bool = False) -> dict[str, object]:
+    """`[facing <yaw> <pitch>|<player>|<x> <y> <z>] [in <dimension>]` after a place, for spawn and tp alike.
+
+    The token after `facing` always belongs to it, so a player may be called `in` or `facing`; what it
+    aims at then runs to the next clause word. One token is a player, two are angles and three a point.
+    Clauses come in any order. A repeated clause replaces the earlier one, as spawn has always read it,
+    unless ``once`` refuses it.
+    """
+    found: dict[str, object] = {}
+    remaining, seen = list(tokens), set()
     while remaining:
         clause = remaining.pop(0).lower()
-        if clause == "facing" and len(remaining) >= 2:
-            position["rotation"] = [_number(remaining.pop(0), "yaw"), _number(remaining.pop(0), "pitch")]
-        elif clause == "in" and remaining:
-            position["dimension"] = remaining.pop(0)
+        if clause not in PLACEMENT_CLAUSES or not remaining or (once and clause in seen):
+            raise CommandSyntaxError(usage)
+        seen.add(clause)
+        if clause == "in":
+            found["dimension"] = remaining.pop(0)
+            continue
+        end = next((index for index in range(1, len(remaining)) if remaining[index].lower() in PLACEMENT_CLAUSES),
+                   len(remaining))
+        aim, remaining = remaining[:end], remaining[end:]
+        for key in FACING_KEYS:
+            found.pop(key, None)
+        if len(aim) == 1:
+            found["facingTarget"] = aim[0]
+        elif len(aim) == 2:
+            found["rotation"] = [_number(aim[0], "yaw"), _number(aim[1], "pitch")]
+        elif len(aim) == 3:
+            found["facingCoordinates"] = [_coordinate(value) for value in aim]
         else:
-            raise CommandSyntaxError("Spawn syntax: at <x> <y> <z> [facing <yaw> <pitch>] [in <dimension>]")
-    return position
+            raise CommandSyntaxError("facing takes <yaw> <pitch>, a player or <x> <y> <z>")
+    return found
+
+
+def _placement(tokens: list[str]) -> dict[str, object]:
+    position, remaining = _position(tokens)
+    return {**position, **_placement_clauses(remaining, SPAWN_USAGE)}
 
 
 def _ticks(value: str, label: str) -> int:
@@ -1013,21 +1062,22 @@ def _teleport(name: str, tokens: list[str]) -> BotCommand:
     if len(tokens) == 1:
         return BotCommand("teleport", name, {"target": tokens[0]})
     destination, remaining = _position(tokens)
+    bare = bool(remaining) and remaining[0].lower() not in PLACEMENT_CLAUSES
+    if bare:
+        # The angles tp has always taken without a word; `facing <yaw> <pitch>` says the same, as in spawn.
+        if len(remaining) < 2:
+            raise CommandSyntaxError("Invalid teleport suffix")
+        destination["rotation"] = [_number(remaining[0], "yaw"), _number(remaining[1], "pitch")]
+        remaining = remaining[2:]
+    # The same clauses as spawn, so the dimension may also follow the destination.
+    clauses = _placement_clauses(remaining, "Invalid teleport suffix", once=True)
+    if bare and any(key in clauses for key in FACING_KEYS):
+        raise CommandSyntaxError("Invalid teleport suffix")
+    if dimension and "dimension" in clauses:
+        raise CommandSyntaxError("Give the dimension once: in <dimension>")
     if dimension:
         destination["dimension"] = dimension
-    if len(remaining) == 2 and remaining[0].lower() != "facing":
-        destination["rotation"] = [_number(remaining[0], "yaw"), _number(remaining[1], "pitch")]
-    elif remaining and remaining[0].lower() == "facing":
-        facing = remaining[1:]
-        if len(facing) == 1:
-            destination["facingTarget"] = facing[0]
-        elif len(facing) == 3:
-            destination["facingCoordinates"] = [_coordinate(value) for value in facing]
-        else:
-            raise CommandSyntaxError("facing requires a player or x y z")
-    elif remaining:
-        raise CommandSyntaxError("Invalid teleport suffix")
-    return BotCommand("teleport", name, destination)
+    return BotCommand("teleport", name, {**destination, **clauses})
 
 
 def _help_topic(raw: str) -> BotCommand:
@@ -1078,12 +1128,23 @@ def parse_command(arguments: list[str]) -> BotCommand:
         "menu", "dismount",
     } and not remaining:
         return BotCommand(operation, name)
+    if operation == "entities":
+        return BotCommand(operation, name, _entity_listing(remaining))
     if operation == "spawn":
         if not remaining:
             return BotCommand(operation, name)
         if remaining[0].lower() == "at":
+            if len(remaining) == 2:
+                # One word after `at` is a player, as in `tp <player>`.
+                return BotCommand(operation, name, {"target": remaining[1]})
             return BotCommand(operation, name, _placement(remaining[1:]))
-        raise CommandSyntaxError("Spawn accepts no arguments or: at <x> <y> <z> ...")
+        if remaining[0].lower() == "in" and len(remaining) > 2 and remaining[2].lower() == "at":
+            # The dimension may also lead, as in tp.
+            placement = _placement(remaining[3:])
+            if "dimension" in placement:
+                raise CommandSyntaxError("Give the dimension once: in <dimension>")
+            return BotCommand(operation, name, {**placement, "dimension": remaining[1]})
+        raise CommandSyntaxError("Spawn accepts no arguments or: at <player>, at <x> <y> <z> ...")
     if operation == "rename" and len(remaining) == 1:
         return BotCommand(operation, name, {"newName": remaining[0]})
     if operation == "owner" and len(remaining) == 1:
@@ -1102,6 +1163,11 @@ def parse_command(arguments: list[str]) -> BotCommand:
             duration = _ticks(remaining[2], Text("Duration"))
             return BotCommand(operation, name, {"direction": direction, "durationTicks": duration})
         raise CommandSyntaxError("move accepts forward|backward|left|right [for <ticks>], or stop")
+    if operation == "look" and len(remaining) == 2 and remaining[0].lower() == "at":
+        # One word after `at` is who to look at: `@<type|id|nearest>` an entity, anything else a player.
+        if remaining[1].startswith("@"):
+            return BotCommand(operation, name, _entity_selector(remaining[1][1:]))
+        return BotCommand(operation, name, {"targetPlayer": remaining[1]})
     if operation == "look" and len(remaining) == 2:
         return BotCommand(
             operation,
@@ -1122,7 +1188,7 @@ def parse_command(arguments: list[str]) -> BotCommand:
     if operation == "hold":
         if len(remaining) != 1:
             raise CommandSyntaxError("Use hold <item>")
-        item = remaining[0]
+        item = remaining[0].lower()  # identifiers fold case, as block and entity types do
         if not re.fullmatch(r"(?:minecraft:)?[a-z0-9_./-]+", item):
             raise CommandSyntaxError("Invalid hold item identifier")
         return BotCommand(operation, name, {"item": item})
@@ -1252,11 +1318,12 @@ def parse_command(arguments: list[str]) -> BotCommand:
             raise CommandSyntaxError(DESTROY_SINGLE_BLOCK)
         raise CommandSyntaxError(DESTROY_USAGE)
     if operation == "drop":
-        if not remaining or remaining == ["stack"]:
+        # stack, all, slot names and item identifiers fold case, as block and entity types do.
+        selector = remaining[0].lower() if remaining else ""
+        if not remaining or (selector == "stack" and len(remaining) == 1):
             return BotCommand(operation, name, {"stack": bool(remaining)})
         if len(remaining) > 2:
             raise CommandSyntaxError("Use drop [stack|all|<slot>|<item> [count]]")
-        selector = remaining[0]
         slots = {str(slot) for slot in range(1, 37)} | {"offhand", "head", "chest", "legs", "feet"}
         if selector in slots or selector == "all":
             if len(remaining) != 1:
@@ -2197,7 +2264,7 @@ class BotCommandService:
                 position=position,
             )
         if command.operation == "entities":
-            result = control.request("entities", name=command.name)
+            result = control.request("entities", name=command.name, **command.parameters)
             entities = result["entities"]
             if entities and self.world is not None:
                 ids = [entity["runtimeId"] for entity in entities]
@@ -2210,8 +2277,11 @@ class BotCommandService:
             listed = ", ".join(
                 f"{entity['type'].removeprefix('minecraft:')} @{entity['runtimeId']} "
                 f"{DIM}({entity['distance']}m){RESET}"
-                for entity in entities
+                for entity in entities[:ENTITY_REPLY_LIMIT]
             )
+            if len(entities) > ENTITY_REPLY_LIMIT:
+                # A longer list is for scripts; chat names the nearest and counts the rest.
+                listed += f" {DIM}(+{len(entities) - ENTITY_REPLY_LIMIT}){RESET}"
             return CommandResult(True, (reply(tr(lang, "nearby: {entities}", entities=listed), result["name"]),),
                                  data=data)
         if command.operation == "entity":
@@ -2385,11 +2455,11 @@ class BotCommandService:
                 "drop stack requested" if command.parameters["stack"] else "drop one item requested", result["name"]
             )
         elif command.operation == "look":
-            if "targetCoordinates" in command.parameters:
-                status = control.request("status", name=command.name)
-                yaw, pitch = self.world.look_at(status["identityId"], command.parameters["targetCoordinates"])
-            else:
+            if "yaw" in command.parameters:
                 yaw, pitch = command.parameters["yaw"], command.parameters["pitch"]
+            else:
+                status = control.request("status", name=command.name)
+                yaw, pitch = self._look_angles(control, status["identityId"], command.name, command.parameters)
             result = control.request("look", name=command.name, yaw=yaw, pitch=pitch)
             observed = self._await_look(result, yaw, pitch)
             if observed is not None:
@@ -2589,6 +2659,23 @@ class BotCommandService:
             parts.append(" ".join(words))
         parts.extend(flag for flag in ("sprint", "sneak") if inputs.get(flag))
         return tr(lang, "inputs: {inputs}", inputs=", ".join(parts)) if parts else None
+
+    def _look_angles(self, control, identity_id: str, name: str, parameters: dict) -> tuple[float, float]:
+        """The yaw and pitch a `look at ...` form means, from where the Bot and what it names are now."""
+        if "targetCoordinates" in parameters:
+            return self.world.look_at(identity_id, parameters["targetCoordinates"])
+        if "targetPlayer" in parameters:
+            # In place of coordinates, a name is that player's eyes, as `tp ... facing <player>` turns.
+            return self.world.look_at(identity_id, {"player": parameters["targetPlayer"]})
+        # An entity: the runtime picks it as `entity @...` does, and BDS knows where it is.
+        selector = {key: parameters[key] for key in ("runtimeId", "type") if key in parameters}
+        entities = control.request("entities", name=name, **selector)["entities"]
+        runtime_id = entities[0]["runtimeId"] if entities else None
+        position = self.world.describe_entities(identity_id, [runtime_id]).get(runtime_id, {}).get("position")
+        if not position:
+            raise LocalizedError("No matching entity within 16 blocks")
+        # Half a block above its feet, where `attack @...` and `interact @...` aim.
+        return self.world.look_at(identity_id, [position["x"], position["y"] + 0.5, position["z"]])
 
     def _await_look(self, status, yaw, pitch):
         """Wait until BDS reports the rotation ``look`` asked for (BOT-029); return the observed ``(yaw, pitch)``.

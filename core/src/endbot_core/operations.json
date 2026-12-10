@@ -17,7 +17,15 @@
     "entities": [
       {
         "positional": [],
-        "options": {},
+        "options": {
+          "type": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "clause": "limit"
+          }
+        },
         "prefix": []
       }
     ],
@@ -197,11 +205,39 @@
           "pitch": {
             "type": "number"
           },
+          "facing": {
+            "type": "player",
+            "clause": "facing"
+          },
+          "facingX": {
+            "type": "coordinate",
+            "clause": "facing"
+          },
+          "facingY": {
+            "type": "coordinate"
+          },
+          "facingZ": {
+            "type": "coordinate"
+          },
           "dimension": {
             "type": "string",
             "clause": "in"
           }
         },
+        "prefix": [
+          "at"
+        ]
+      },
+      {
+        "positional": [
+          [
+            "target",
+            {
+              "type": "player"
+            }
+          ]
+        ],
+        "options": {},
         "prefix": [
           "at"
         ]
@@ -368,6 +404,20 @@
         "prefix": [
           "at"
         ]
+      },
+      {
+        "positional": [
+          [
+            "target",
+            {
+              "type": "player"
+            }
+          ]
+        ],
+        "options": {},
+        "prefix": [
+          "at"
+        ]
       }
     ],
     "swap": [
@@ -491,6 +541,17 @@
           ]
         ],
         "options": {
+          "face": {
+            "type": "string",
+            "choices": [
+              "down",
+              "up",
+              "north",
+              "south",
+              "west",
+              "east"
+            ]
+          },
           "mode": {
             "type": "string",
             "choices": [
@@ -670,6 +731,44 @@
             ]
           }
         },
+        "prefix": []
+      },
+      {
+        "positional": [
+          [
+            "x",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "y",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "z",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "face",
+            {
+              "type": "string",
+              "choices": [
+                "down",
+                "up",
+                "north",
+                "south",
+                "west",
+                "east"
+              ]
+            }
+          ]
+        ],
+        "options": {},
         "prefix": []
       },
       {

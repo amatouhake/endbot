@@ -314,6 +314,69 @@ b:use({interval = 40, hold = 30, count = 3})`;
   ]);
 });
 
+test('spawn, look and entities take the new shapes and options from the registry', async () => {
+  const events = [];
+  const source = `params{}
+local b = bot("Alice")
+b:spawn(1, 64, 2, {facing = "Steve"})
+b:spawn(vector.create(1, 64, 2), {facingX = 4, facingY = "~1", facingZ = 6, dimension = "nether"})
+b:spawn(1, 64, 2, {yaw = 90, pitch = 0})
+b:tp(1, 64, 2, {facing = "Steve"})
+b:spawn("Steve")
+b:spawn()
+b:look("Steve")
+b:look("@cow")
+b:look(90, 0)
+b:look(1, 64, 2)
+b:entities()
+b:entities({type = "@zombie", limit = 64})`;
+  const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(events.map(e => [e.operation, e.params]), [
+    ['spawn', { x: 1, y: 64, z: 2, facing: 'Steve' }],
+    ['spawn', { x: 1, y: 64, z: 2, facingX: 4, facingY: '~1', facingZ: 6, dimension: 'nether' }],
+    ['spawn', { x: 1, y: 64, z: 2, yaw: 90, pitch: 0 }],
+    ['tp', { x: 1, y: 64, z: 2, facing: 'Steve' }],
+    ['spawn', { target: 'Steve' }],
+    ['spawn', {}],
+    ['look', { target: 'Steve' }],
+    ['look', { target: '@cow' }],
+    ['look', { yaw: 90, pitch: 0 }],
+    ['look', { x: 1, y: 64, z: 2 }],
+    ['entities', {}],
+    ['entities', { type: '@zombie', limit: 64 }],
+  ]);
+});
+
+test('a block face is a fourth argument or an option in both interact and destroy', async () => {
+  const events = [];
+  const source = `params{}
+local b = bot("Alice")
+b:interact(1, 64, 2, "up")
+b:interact(1, 64, 2, {face = "up"})
+b:interact(1, 64, 2, {face = "up", interval = 20})
+b:interact(vector.create(1, 64, 2), "up", {interval = 20})
+b:destroy(1, 64, 2, "up")
+b:destroy(1, 64, 2, {face = "up"})
+b:destroy(vector.create(1, 64, 2), "down")`;
+  const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(events.map(e => [e.operation, e.params]), [
+    ['interact', { x: 1, y: 64, z: 2, face: 'up' }],
+    ['interact', { x: 1, y: 64, z: 2, face: 'up' }],
+    ['interact', { x: 1, y: 64, z: 2, face: 'up', interval: 20 }],
+    ['interact', { x: 1, y: 64, z: 2, face: 'up', interval: 20 }],
+    ['destroy', { x: 1, y: 64, z: 2, face: 'up' }],
+    ['destroy', { x: 1, y: 64, z: 2, face: 'up' }],
+    ['destroy', { x: 1, y: 64, z: 2, face: 'down' }],
+  ]);
+  for (const call of ['b:destroy(1, 64, 2, "sideways")', 'b:interact(1, 64, 2, {face = "sideways"})',
+    'b:destroy(1, 64, 2, "up", {face = "down"})']) {
+    const refused = startRun('params{}\nlocal b = bot("Alice")\n' + call, {}, { onOperation: () => ({ ok: true }) });
+    assert.equal((await refused.done).type, 'error', call);
+  }
+});
+
 test('typed API rejects surplus options, bad types and command-string escape attempts before IPC', async () => {
   for (const call of ['bot("A"):move("forward",{raw="stop"})', 'bot("A"):look(true,0)',
     'bot("A"):tp("Player",{raw="stop"})', 'bot("A"):command("stop")']) {

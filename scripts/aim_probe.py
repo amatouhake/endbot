@@ -330,3 +330,36 @@ def exercise_aim(output: Path, console, control, wait, report, log):
         jumps[label] = {"reply": started, "ended": ended("jump")}
         time.sleep(1)
     results["jump_count"] = jumps
+
+    # Section E: the placement, look and entity-list grammar, old forms and new, as BDS applies them.
+    prepare("grammar", cow=3.0, column=True, items=[["minecraft:cobblestone", 3], ["minecraft:stone", 2]])
+    ox, oz = state()["origin"]
+    place, point = f"{ox + 0.5} 200 {oz + 0.5}", f"{ox + 2.5} 201.5 {oz + 0.5}"
+    grammar = {"placement": []}
+    for line in (f"tp {place} 90 0", f"tp {place} facing 180 10", f"tp {place} facing {point}",
+                 f"tp in overworld {place}", f"tp {place} in overworld",
+                 f"tp {place} facing 270 0 in overworld"):
+        answered = reply(line)
+        time.sleep(1.0)
+        grammar["placement"].append({"command": line, "reply": answered, "bds_rotation": state()["rotation"]})
+    cow = cows()[0]["position"]
+    looked = reply("look at @cow")
+    time.sleep(0.5)
+    grammar["look_at_entity"] = {"reply": looked, "bds_rotation": state()["rotation"],
+                                 "expected": list(angles([cow[0], cow[1] + 0.5, cow[2]]))}
+    grammar["look_at_missing_entity"] = reply("look at @zombie")
+    grammar["entities"] = {line: reply(line) for line in ("entities", "entities @cow limit 1", "entities @zombie")}
+    grammar["case"] = {line: reply(line) for line in ("hold Stone", "drop STACK")}
+    grammar["items_after_case"] = state()["items"][:2]
+    # A face as the fourth value in chat, for both; the registry now writes it the same way for both.
+    grammar["face"] = {line: reply(line) for line in (f"destroy {ox} 200 {oz + 4} up",
+                                                        f"interact {ox} 200 {oz + 4} north")}
+    control("stop")
+    # Last, since it reconnects the Bot: spawn with the dimension first and a point to face.
+    reply("despawn")
+    wait("the Bot is offline", lambda: control("status")["connectionState"] == "offline", 20)
+    spawned = reply(f"spawn in overworld at {place} facing {point}")
+    wait("the Bot is online again", lambda: control("status")["connectionState"] == "online", 60)
+    time.sleep(2.0)
+    grammar["spawn"] = {"reply": spawned, "bds_position": state()["player"], "bds_rotation": state()["rotation"]}
+    results["grammar"] = grammar

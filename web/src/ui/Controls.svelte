@@ -4,7 +4,9 @@
   import registry from "../../../core/src/endbot_core/operations.json";
   import type { Connection } from "./api";
   import { confirmDialog } from "./dialogs.svelte";
-  import { modesOf, operationFields, operationParams, shownOptions, type Field, type Mode, type Variant } from "./fields";
+  import {
+    formShapes, modesOf, operationFields, operationParams, shownOptions, type Field, type Mode, type Variant,
+  } from "./fields";
   import FieldInput from "./FieldInput.svelte";
   import { fieldLabel, opLabel, refusalText, t } from "./i18n";
 
@@ -85,7 +87,7 @@
   // A section of one operation has nothing to choose between.
   const active = $derived(section?.operations.includes(operation) ? operation
     : section?.operations.length === 1 ? section.operations[0] : "");
-  const shapes = $derived(OPERATIONS[active] ?? []);
+  const shapes = $derived(formShapes(OPERATIONS[active] ?? []));
   const shape = $derived(variant !== null ? shapes[variant] : shapes[0] && hasFields(shapes[0]) ? shapes[0] : undefined);
   const toggle = $derived(shapes.length === 1 && shapes[0].positional.length === 1 && shapes[0].positional[0][1].type === "boolean");
   const inputs = $derived(toggle || !shape ? [] : inputsOf(shape));

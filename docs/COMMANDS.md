@@ -265,7 +265,7 @@ Example: three charged bow shots are Use item, `interval...`, with interval 30, 
 A form does exactly what the typed command does, with the same permission check and replies. If your permission is
 revoked while a form is open, submitting it gets the usual permission reply.
 
-These stay command-only: advanced `tp ... facing ...` arguments and the help detail pages. Coordinate spawn, block
+These stay command-only: the `facing` clause of `spawn` and `tp`, and the help detail pages. Coordinate spawn, block
 interaction and rename/forget do have form controls.
 
 The server console cannot open forms: `/bot menu` there replies with a pointer to `/bot help`, and a bare target such
@@ -281,8 +281,11 @@ Create, connect, disconnect, rename and remove a Bot.
 
 ```text
 /bot <name> spawn
+/bot <name> spawn at <player>
 /bot <name> spawn at <x> <y> <z>
 /bot <name> spawn at <x> <y> <z> facing <yaw> <pitch>
+/bot <name> spawn at <x> <y> <z> facing <player>
+/bot <name> spawn at <x> <y> <z> facing <x> <y> <z>
 /bot <name> spawn at <x> <y> <z> in <dimension>
 /bot <name> resume
 /bot <name> reconnect
@@ -295,7 +298,7 @@ Create, connect, disconnect, rename and remove a Bot.
 
 | Operation | What it does |
 | --- | --- |
-| `spawn` | Creates the profile if needed and places the Bot at you; `at` places it at coordinates. An existing offline profile keeps its UUID but goes to the requested place |
+| `spawn` | Creates the profile if needed and places the Bot at you; `at` places it at a player or at coordinates. An existing offline profile keeps its UUID but goes to the requested place |
 | `resume` | Reconnects an existing profile without moving it, so BDS's saved player position wins |
 | `reconnect` | Disconnects and reconnects without changing identity or location |
 | `despawn` | Takes the Bot offline on purpose and cancels automatic reconnect |
@@ -323,6 +326,8 @@ Example:
 
 #### Spawn notes
 
+- `spawn at <player>` places the Bot where that player stands, looking the same way, as `tp <player>` sends it
+  there. `me` is you. The player must be online, and one word after `at` is always a player's name.
 - From the server console, `spawn` without coordinates leaves placement to BDS: a new Bot appears at the world spawn
   point, a known Bot where it last was. Use `spawn at <x> <y> <z> in <dimension>` to place it.
 - Coordinates and the dimension are checked before anything is created, and a first spawn refuses an active real
@@ -354,15 +359,22 @@ Move a Bot to a player, coordinates, or another dimension.
 ```text
 /bot <name> tp me
 /bot <name> tp <player>
-/bot <name> tp <x> <y> <z> [<yaw> <pitch>]
+/bot <name> tp <x> <y> <z>
+/bot <name> tp <x> <y> <z> facing <yaw> <pitch>
 /bot <name> tp <x> <y> <z> facing <player>
 /bot <name> tp <x> <y> <z> facing <x> <y> <z>
-/bot <name> tp in <dimension> <x> <y> <z>
+/bot <name> tp <x> <y> <z> in <dimension>
 ```
 
 - Dimensions: `overworld`, `nether` and `end` (their Minecraft namespaced IDs), or a raw namespaced ID.
+- `in <dimension>` comes last, as in `spawn`. The dimension may also lead: `tp in <dimension> <x> <y> <z>` and
+  `spawn in <dimension> at <x> <y> <z>` mean the same.
 - `~` in the destination and in `facing` are measured from the same moment.
-- `facing <x> <y> <z>` turns the Bot's eyes to that point, and `facing <player>` to that player's eyes.
+- `facing <yaw> <pitch>` sets the angles ([Looking](#looking)). `facing <x> <y> <z>` turns the Bot's eyes to that
+  point, and `facing <player>` to that player's eyes. One word after `facing` is always a player's name.
+- `facing` and `in <dimension>` mean the same in `spawn` and `tp`, and go together:
+  `tp 100 64 -20 facing Steve in nether`.
+- `tp` also takes the angles without the word: `tp <x> <y> <z> <yaw> <pitch>`.
 - Teleport does not use vanilla `/tp` and does not need cheat permissions.
 
 Example:
@@ -370,7 +382,7 @@ Example:
 ```text
 /bot Alice tp me
 /bot Alice tp 100 64 -20 facing Steve
-/bot Alice tp in nether 100 64 -20
+/bot Alice tp 100 64 -20 in nether
 ```
 
 A Bot teleported into the air falls and lands normally.
@@ -433,11 +445,13 @@ Movement acts as a held key until stopped.
 
 ### Looking
 
-Turn the Bot to an angle or toward a point.
+Turn the Bot to an angle, or toward a point, a player or an entity.
 
 ```text
 /bot <name> look <yaw> <pitch>
 /bot <name> look at <x> <y> <z>
+/bot <name> look at <player>
+/bot <name> look at @<type|id|nearest>
 ```
 
 | Value | Meaning |
@@ -450,6 +464,11 @@ Turn the Bot to an angle or toward a point.
 - `look at` turns the Bot's eyes, 1.62 blocks above its feet, to that exact point. A crosshair `destroy`, `interact`
   or `target` after it therefore acts on the block that holds the point. Whole numbers are a block's corner: name a
   point inside the block, such as `1.5 64.5 2.5` for the block at `1 64 2`.
+- `look at <player>` turns to that player's eyes, as `tp ... facing <player>` does; the player must be online. One
+  word after `at` is a player's name unless it starts with `@`.
+- `look at @<type|id|nearest>` picks an entity the way [`entity @...`](#looking-around) does, within 16 blocks, and
+  aims half a block above its feet, where `attack @...` and `interact @...` aim.
+- Both turn once, toward where the player or entity is at that moment. The Bot does not keep following.
 - If BDS does not report it within about 0.5 s (10 ticks at 20 TPS), `look` fails with a timeout; the Bot may still
   turn.
 - A typed `look <yaw> <pitch>` reply echoes the angles as you gave them. The Look form's slider runs from -180 to
@@ -618,7 +637,8 @@ Rearrange stacks or bring an item into the hand.
 - Examples: `/bot Alice swap 10 2` exchanges a main and a hotbar slot; `/bot Alice swap 1 36` moves a hotbar stack
   into an empty main slot.
 
-`hold <item>` takes an exact identifier, `diamond_pickaxe` or `minecraft:diamond_pickaxe`.
+`hold <item>` takes an exact identifier, `diamond_pickaxe` or `minecraft:diamond_pickaxe`. Upper and lower case are the
+same: `hold Stone` is `hold stone`.
 
 - If the item is on the hotbar, it selects the lowest matching hotbar slot, like `hotbar <n>`.
 - Otherwise it swaps the lowest matching main slot into the selected hotbar slot, sending that slot's stack back.
@@ -656,6 +676,7 @@ asked for, the reply gives both, for example `drop stone x3 requested (asked for
 
 - Numbers 1-36 and the equipment names are slots; `all` and `stack` are keywords; anything else is an item. Use the
   `minecraft:` prefix for an item named like a keyword or slot.
+- Upper and lower case are the same: `drop ALL` is `drop all`, and `drop Stone` is `drop stone`.
 - Counts apply only to items.
 - Replies say requested, not completed; BDS checks each drop. If BDS refuses one, the inventory shown corrects itself,
   which can take about one second.
@@ -955,7 +976,7 @@ Ask what is near the Bot. These read BDS and never change anything.
 /bot <name> block <x> <y> <z>
 /bot <name> blocks <type> [limit <1-64>] [within <area>] [except <area>]
 /bot <name> entity [@<type|id|nearest>]
-/bot <name> entities
+/bot <name> entities [@<type>] [limit <1-64>]
 ```
 
 | Command | Shows |
@@ -964,13 +985,20 @@ Ask what is near the Bot. These read BDS and never change anything.
 | `block <x> <y> <z>` | One block's type and states, and whether the Bot can target it now (in reach, out of reach, or what is in the way) |
 | `blocks <type>` | The nearest visible blocks of that type, as `x y z (distance)`, nearest first; those the Bot can target now are marked `in reach` |
 | `entity [@...]` | One entity within 16 blocks in detail (id, distance, position, health, name tag); without an argument, the nearest |
-| `entities` | Up to 10 non-player entities within 16 blocks, nearest first, as `<type> @<id> (<distance>m)` |
+| `entities` | Non-player entities within 16 blocks, nearest first, as `<type> @<id> (<distance>m)`: 10 unless `limit` says otherwise, and with `@<type>` only that type |
 
 Example:
 
 ```text
 /bot Alice blocks oak_log within 5 of ~ ~8 ~
 ```
+
+Notes on `entities`:
+
+- `@<type>` lists one type, such as `entities @zombie`. The `@` is required, as everywhere an entity is named.
+- `limit` is how many to list, from 1 to 64. A chat reply names the first 10 and counts the rest as `(+N)`; a
+  script gets every entry.
+- One entity is [`entity @<type|id|nearest>`](#entities-and-vehicles); `entities` takes no id and no `nearest`.
 
 Notes on `blocks`:
 
@@ -1189,6 +1217,8 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice move forward|backward|left|right|stop
 /bot Alice look <yaw> <pitch>
 /bot Alice look at <x> <y> <z>
+/bot Alice look at <player>
+/bot Alice look at @<type|id|nearest>
 /bot Alice move forward|backward|left|right for <ticks>
 /bot Alice jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot Alice jump|attack|use [continuous|interval <ticks>] for <ticks>
@@ -1209,7 +1239,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
-/bot Alice entities
+/bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target
 /bot Alice block <x> <y> <z>

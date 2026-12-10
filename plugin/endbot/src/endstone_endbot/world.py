@@ -272,10 +272,26 @@ class EndstoneWorld:
         return self._snapshot(sender.location)
 
     def resolve_spawn_placement(self, placement: dict[str, object], sender) -> dict[str, object]:
+        if placement.get("target"):
+            # `spawn at <player>`: where that player stands and looks, as `tp <player>` goes there.
+            return self._snapshot(self._target_player(
+                placement["target"], sender, "spawn at me requires a player command source").location)
         reference = self._snapshot(sender.location) if self._is_player(sender) else None
         resolved = self._resolve_destination(placement, reference)
+        self._aim(resolved, placement, reference)
         self._location(resolved)
         return resolved
+
+    def _target_player(self, name, sender, refusal: str):
+        """The player `tp <player>` and `spawn at <player>` name; `me` is whoever sent the command."""
+        if str(name).lower() == "me":
+            if not self._is_player(sender):
+                raise ValueError(refusal)
+            return sender
+        target = self.server.get_player(str(name))
+        if target is None:
+            raise LocalizedError("Player {name} is not online", name=name)
+        return target
 
     def queue_spawn_placement(self, identity_id: str, placement: dict[str, object]) -> bool:
         """Queue placement, or apply it if the Bot won the join race already.
@@ -372,14 +388,7 @@ class EndstoneWorld:
             raise ValueError("Bot is not present in the world")
         target_name = parameters.get("target")
         if target_name:
-            if str(target_name).lower() == "me":
-                if not self._is_player(sender):
-                    raise ValueError("tp me requires a player command source")
-                target = sender
-            else:
-                target = self.server.get_player(str(target_name))
-                if target is None:
-                    raise LocalizedError("Player {name} is not online", name=target_name)
+            target = self._target_player(target_name, sender, "tp me requires a player command source")
             if not bot.teleport(target):
                 raise RuntimeError("Endstone rejected the teleport")
             location = target.location
@@ -390,25 +399,36 @@ class EndstoneWorld:
                 reference,
                 default_dimension=bot.location.dimension.name,
             )
-            if "facingTarget" in parameters:
-                target = self.server.get_player(str(parameters["facingTarget"]))
-                if target is None:
-                    raise LocalizedError("Player {name} is not online", name=parameters["facingTarget"])
-                destination["rotation"] = self._facing(destination["coordinates"], self._coordinates(target.location))
-            elif "facingCoordinates" in parameters:
-                facing = self._resolve_coordinates(parameters["facingCoordinates"], reference)
-                destination["rotation"] = self._facing(self._eye(destination["coordinates"]), facing)
+            self._aim(destination, parameters, reference)
             location = self._location(destination)
             if not bot.teleport(location):
                 raise RuntimeError("Endstone rejected the teleport")
         return f"{location.dimension.name} {location.x:.2f} {location.y:.2f} {location.z:.2f}"
 
-    def look_at(self, identity_id: str, coordinates: list[object]) -> tuple[float, float]:
+    def _aim(self, destination: dict[str, object], parameters: dict[str, object], reference) -> None:
+        """Turn a place toward `facing <player>` or `facing <x> <y> <z>`; tp and spawn aim the same way."""
+        if "facingTarget" in parameters:
+            target = self.server.get_player(str(parameters["facingTarget"]))
+            if target is None:
+                raise LocalizedError("Player {name} is not online", name=parameters["facingTarget"])
+            # Feet to feet is eyes to eyes: both stand 1.62 above.
+            destination["rotation"] = self._facing(destination["coordinates"], self._coordinates(target.location))
+        elif "facingCoordinates" in parameters:
+            facing = self._resolve_coordinates(parameters["facingCoordinates"], reference)
+            destination["rotation"] = self._facing(self._eye(destination["coordinates"]), facing)
+
+    def look_at(self, identity_id: str, coordinates: list[object] | dict[str, object]) -> tuple[float, float]:
+        """Yaw and pitch from the Bot's eyes to a point, or to the eyes of ``{"player": name}``."""
         bot = self.server.get_player(UUID(identity_id))
         if bot is None:
             raise ValueError("Bot is not present in the world")
-        target = self._resolve_coordinates(coordinates, bot.location)
-        return self._facing(self._eye(self._coordinates(bot.location)), target)
+        eyes = self._eye(self._coordinates(bot.location))
+        if isinstance(coordinates, dict):
+            player = self.server.get_player(str(coordinates["player"]))
+            if player is None:
+                raise LocalizedError("Player {name} is not online", name=coordinates["player"])
+            return self._facing(eyes, self._eye(self._coordinates(player.location)))
+        return self._facing(eyes, self._resolve_coordinates(coordinates, bot.location))
 
     def resolve_interaction(self, identity_id: str, parameters: dict[str, object], sender) -> dict[str, object]:
         """Resolve a client block click without changing the world in the plugin.

@@ -113,6 +113,19 @@ export function operationFields(item: Variant, mode: Mode | null, entityTarget =
   ];
 }
 
+/**
+ * The shapes an operation form offers. A shape that only moves an option another shape's form already asks for into
+ * a required place (`destroy x y z face`, beside `destroy x y z` with its `face` input) is a second spelling for
+ * scripts, not another form.
+ */
+export function formShapes(shapes: Variant[]): Variant[] {
+  const words = (item: Variant, names: string[]) => [...item.prefix, ...names].join(" ");
+  const asked = (item: Variant) => words(item, operationFields(item, null).map((field) => field.name));
+  const named = (item: Variant) => words(item, item.positional.map(([name]) => name));
+  return shapes.filter((item) => !shapes.some((other) => other !== item
+    && other.positional.length < item.positional.length && asked(other) === named(item)));
+}
+
 /** The params of the typed operation a form sends. `interval` is said by its own clause, so it is no mode word. */
 export function operationParams(fields: Field[], mode: Mode | null, values: Record<string, any>): Record<string, unknown> {
   const given: Record<string, unknown> = mode && mode !== "interval" ? { mode } : {};

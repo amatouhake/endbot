@@ -1,4 +1,4 @@
-<!-- source: docs/GROUPS.md a1567681a632d7e76e716c2b76012a927694065e -->
+<!-- source: docs/GROUPS.md ee99f214fadabf120b9495c97ea46f56b8047962 -->
 
 <a id="shared-bot-groups"></a>
 # 共有の Bot グループ
@@ -140,7 +140,7 @@
 - 失敗したメンバーがいても、ほかのメンバーは止まりません。
 - グループ全体への `rename` と `forget` は受け付けません。1 体のメンバー (`#miners[1]`) か Bot の名前を使ってください。
 - ほかの人が持ち主で、非公開にしているメンバーは、1 体ずつ拒否されます。グループの残りはそのまま実行されます ([PERMISSIONS.md](../PERMISSIONS.md))。
-- メニューからの操作は 1 体の Bot と同じで、`~` の決まりも同じです。テレポート、spawn、ブロックの操作の座標はあなたからの相対、look at と採掘の座標は各 Bot からの相対です。
+- メニューからの操作は 1 体の Bot と同じで、`~` の決まりも同じです。テレポートと spawn の座標はあなたからの相対、look at、ブロックの操作、採掘の座標は各 Bot からの相対です。
 
 <a id="which-operations-reach-members-together"></a>
 ### メンバーに一斉に届く操作

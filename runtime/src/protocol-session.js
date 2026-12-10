@@ -449,7 +449,7 @@ export class BedrockSession extends EventEmitter {
     }
   }
 
-  nearbyEntities ({ runtimeId, type } = {}) {
+  nearbyEntities ({ runtimeId, type, limit = ENTITY_LIST_LIMIT } = {}) {
     if (!this.position) return []
     const wanted = type === undefined ? undefined : (String(type).includes(':') ? String(type) : `minecraft:${type}`)
     return [...this.entities.values()]
@@ -459,7 +459,7 @@ export class BedrockSession extends EventEmitter {
       .map(entity => ({ entity, distance: this.#eyeDistance(entity) }))
       .filter(({ distance }) => distance <= ENTITY_LIST_RADIUS)
       .sort((a, b) => a.distance - b.distance)
-      .slice(0, ENTITY_LIST_LIMIT)
+      .slice(0, limit)
       .map(({ entity, distance }) => this.#describeEntity(entity, distance))
   }
 

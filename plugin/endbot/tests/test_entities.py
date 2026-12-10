@@ -131,8 +131,12 @@ class EntityFormTests(unittest.TestCase):
         self.assertEqual(texts[4:7], ["Interact with entity...", "Dismount", "Look around..."])
         self.assertEqual(gameplay.items[5].action.commands, (("Alice", "dismount"),))
         around = gameplay.items[6].action.screen
-        self.assertEqual([item.action.commands for item in around.items[:2]],
-                         [(("Alice", "target"),), (("Alice", "entities"),)])
+        self.assertEqual(around.items[0].action.commands, (("Alice", "target"),))
+        # The list asks a type and how many first; left blank it is the plain command.
+        self.assertEqual(around.items[1].text, "List nearby entities...")
+        self.assertEqual(modal_commands(around.items[1].action.screen, '["", ""]'), (("Alice", "entities"),))
+        self.assertEqual(modal_commands(around.items[1].action.screen, '["zombie", "20"]'),
+                         (("Alice", "entities", "@zombie", "limit", "20"),))
         self.assertEqual(modal_commands(around.items[2].action.screen, '["Sheep"]'), (("Alice", "entity", "@sheep"),))
         # The form's argv must parse; `@` typed by the player is accepted too.
         self.assertEqual(modal_commands(around.items[2].action.screen, '["@cow"]'), (("Alice", "entity", "@cow"),))

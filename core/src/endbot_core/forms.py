@@ -262,7 +262,8 @@ def bot_screen(
     lifecycle = [
         Button(label("Resume (where it was)"), run((name, "resume"))),
         Button(label("Spawn here"), run((name, "spawn"))),
-        Button(label("Spawn at coordinates..."), Show(spawn_at_modal(name, lang))),
+        Button(label("Spawn at coordinates..."),
+               Show(spawn_at_modal(name, lang, tuple(p for p in players if p != name)))),
         Button(label("Reconnect"), run((name, "reconnect"))),
         Button(label("Despawn..."), Show(despawn_confirm(name, lang))),
         Button(label("Chunk radius..."), Show(radius_modal(name, view.status, lang))),
@@ -306,7 +307,7 @@ def bot_screen(
                     Button(label("Look around..."), category(
                         "look around",
                         Button(label("Looking at"), run((name, "target"))),
-                        Button(label("List nearby entities"), run((name, "entities"))),
+                        Button(label("List nearby entities..."), Show(entities_modal(name, lang))),
                         Button(label("Entity details..."), Show(entity_details_modal(name, lang))),
                         Button(label("Block info..."), Show(block_modal(name, lang))),
                         Button(label("Find blocks..."), Show(find_blocks_modal(name, lang))),
@@ -378,12 +379,21 @@ def spawn_modal(lang: str = "en") -> ModalScreen:
     )
 
 
-def spawn_at_modal(name: str, lang: str = "en") -> ModalScreen:
-    def build(values):
-        return ((name, "spawn", "at", *_coordinates(_text(values[0]))),)
+def spawn_at_modal(name: str, lang: str = "en", players: tuple[str, ...] = ()) -> ModalScreen:
+    """``/bot <name> spawn at <x> <y> <z>``, or ``at <player>`` when there are players to pick from."""
+    place = TextInput(tr(lang, "x y z (coordinates only; ~ is relative to you)"), "~ ~ ~")
+    options = (*players, TELEPORT_COORDINATES)
 
+    def build(values):
+        if players and _option(options, values[0]) != TELEPORT_COORDINATES:
+            return ((name, "spawn", "at", shlex.quote(_option(options, values[0]))),)
+        return ((name, "spawn", "at", *_coordinates(_text(values[-1]))),)
+
+    if not players:
+        return ModalScreen(f"{name}: spawn at", (place,), build, tr(lang, "Spawn"))
+    # The same picker as Teleport, opening on the coordinates this form has always asked for.
     return ModalScreen(f"{name}: spawn at", (
-        TextInput(tr(lang, "x y z (coordinates only; ~ is relative to you)"), "~ ~ ~"),
+        Dropdown(tr(lang, "Destination"), (*players, tr(lang, TELEPORT_COORDINATES)), len(players)), place,
     ), build, tr(lang, "Spawn"))
 
 
@@ -460,6 +470,24 @@ def block_type_modal(name: str, action: str, lang: str = "en") -> ModalScreen:
     ), build, tr(lang, "Run"))
 
 
+def entities_modal(name: str, lang: str = "en") -> ModalScreen:
+    """``/bot <name> entities [@<type>] [limit <n>]``; left blank, it is the plain list."""
+
+    def build(values):
+        kind, limit = _text(values[0]), _text(values[1])
+        selector = _selector(kind) if kind else ""
+        if re.fullmatch(r"@(?:nearest|[0-9]+)", selector):
+            raise FormResponseError("Enter one entity type")
+        if limit and not re.fullmatch(r"[1-9]|[1-5][0-9]|6[0-4]", limit):
+            raise FormResponseError("Enter how many to list, from 1 to 64")
+        return ((name, "entities", *((selector,) if selector else ()), *(("limit", limit) if limit else ())),)
+
+    return ModalScreen(f"{name}: entities", (
+        TextInput(tr(lang, "Entity type (blank lists every type)"), "zombie"),
+        TextInput(tr(lang, "How many to list, 1-64 (blank is 10)"), "10"),
+    ), build, tr(lang, "Run"))
+
+
 def entity_details_modal(name: str, lang: str = "en") -> ModalScreen:
     def build(values):
         return ((name, "entity", _selector(values[0])),)
@@ -503,6 +531,12 @@ def look_modal(name: str, observed: dict | None, lang: str = "en") -> ModalScree
     def build(values):
         yaw_value, pitch_value, target = values
         target = _text(target)
+        words = target.split()
+        if target.startswith("@"):
+            return ((name, "look", "at", _selector(target)),)
+        if words and not all(re.fullmatch(r"[-+~.0-9]+", word) for word in words):
+            # Not coordinates: a player's name, which may hold spaces.
+            return ((name, "look", "at", shlex.quote(target)),)
         if target:
             return ((name, "look", "at", *_coordinates(target)),)
         return ((name, "look", _number(yaw_value), _number(pitch_value)),)
@@ -512,7 +546,8 @@ def look_modal(name: str, observed: dict | None, lang: str = "en") -> ModalScree
         (
             Slider("Yaw", -180, 180, 5, max(-180, min(180, yaw))),
             Slider("Pitch", -90, 90, 5, max(-90, min(90, pitch))),
-            TextInput(tr(lang, "Or look at x y z (overrides the sliders; ~ is relative to the Bot)"), "~ ~-1 ~2"),
+            TextInput(tr(lang, "Or look at x y z, a player or @entity (overrides the sliders; ~ is relative to "
+                               "the Bot)"), "~ ~-1 ~2"),
         ),
         build,
         tr(lang, "Look"),
@@ -756,7 +791,7 @@ def hotbar_modal(name: str, status: dict | None = None, lang: str = "en") -> Mod
 
 def hold_modal(name: str, lang: str = "en") -> ModalScreen:
     def build(values):
-        item = _text(values[0])
+        item = _text(values[0]).lower()  # identifiers fold case, as in the typed command
         if not re.fullmatch(r"(?:minecraft:)?[a-z0-9_./-]+", item):
             raise FormResponseError("Enter one item identifier")
         return ((name, "hold", item),)
@@ -784,6 +819,7 @@ def drop_screen(name: str, lang: str = "en") -> ActionScreen:
 
     def item_command(values):
         item, count = (_text(value) for value in values)
+        item = item.lower()  # before the reserved-word check below: `ALL` is `all` to the parser
         if not re.fullmatch(r"(?:minecraft:)?[a-z0-9_./-]+", item):
             raise FormResponseError("Enter one item identifier")
         # This form always selects an item. Bare reserved tokens must never

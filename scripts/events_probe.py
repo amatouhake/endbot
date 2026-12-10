@@ -183,17 +183,22 @@ log("more " .. w:wait{{timeout = 40}}.code)
 def exercise_jobs(output: Path, console, wait, log, report) -> dict:
     """job.finished for jobs other than mining (issue 306 C1): each ends by itself and is delivered once; a
     job a command stopped is not."""
+    from mining_probe import mining_state
     from scripting_probe import save_script, start_script_run
 
     results = report.setdefault("events", {}).setdefault("job_finished", [])
+    # Back to where the fixture stood the Bot: the console has no position for `~`.
+    home = " ".join(f"{value:.2f}" for value in mining_state(output)["position"])
     steps = (
         ("move forward for 10", "move duration elapsed"),
-        ("tp ~ ~ ~", "tp arrived"),
         ("jump count 2", "jump count reached"),
+        (f"tp {home}", "tp arrived"),
         # A commanded stop in between must not be delivered, or the next line would name it.
         ("move forward", None),
         ("move stop", None),
         ("jump for 10", "jump duration elapsed"),
+        # After a teleport the runtime must find the ground again before a jump counts.
+        ("jump count 1", "jump count reached"),
     )
     expected = [step for step in steps if step[1]]
     save_script(output, wait, log, "eventjobs", JOBS_SOURCE.format(bot=BOT, count=len(expected)))

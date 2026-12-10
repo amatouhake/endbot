@@ -2,6 +2,7 @@
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { WEB_PROTOCOL } from "../generated/protocol-version";
 import { errorText, language } from "./i18n";
+import { askAgainWhenRateLimited } from "./rate";
 
 const REQUEST_MS = 45_000;
 
@@ -112,7 +113,12 @@ export class Connection {
     }
   }
 
+  /** Ask endbotd and wait for its answer; a request refused for the session's rate is asked again by itself. */
   request(type: string, fields: Record<string, unknown> = {}): Promise<any> {
+    return askAgainWhenRateLimited(() => this.once(type, fields));
+  }
+
+  private once(type: string, fields: Record<string, unknown>): Promise<any> {
     const id = this.next++;
     return new Promise((resolve) => {
       if (this.socket.readyState !== WebSocket.OPEN) {

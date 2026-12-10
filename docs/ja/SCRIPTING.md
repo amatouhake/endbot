@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 455a786b56a25601782a89f13bae3e713b65ea52 -->
+<!-- source: docs/SCRIPTING.md 45c8372a061ca39305a6feef43507d9c86117d0e -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス

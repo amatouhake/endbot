@@ -695,13 +695,18 @@ Filters by kind:
 | `world.time` | optional `phase`: `day`, `sunset`, `night` or `sunrise` |
 | `player.join`, `player.leave`, `player.chat` | optional `player` |
 | `bot.online`, `bot.offline`, `bot.died` | optional `bot` |
-| `job.finished` | optional `bot`, `job` |
+| `job.finished` | optional `bot`, `job` (`move`, `jump`, `attack`, `use`, `interact`, `tp` or `mining`) |
 | `server.started` | none |
 
 - `watch(kind, filter)` checks the kind, every filter name and value, the required filters, and the kind's capability
   against `requires {}` before it returns. A mistake stops the run with a message naming the field.
 - Block names may omit `minecraft:`.
 - `bot` and `player` take a name and ignore its case, as commands do: `bot = "alice"` matches the Bot `Alice`.
+- `job.finished` is delivered once when a job ends by itself (`duration elapsed`, `count reached`, `arrived`,
+  `completed`, `died`, `disconnected`, ...) or is ended by endbotd (`control permission revoked`, ...). A job that a
+  command stopped or replaced is not delivered. `data.job` is the job's kind, the same word as `r.job.kind`, and
+  `data.reason` the reason `job:wait` would return. Any other `job` value is refused when the watch or trigger is
+  made.
 - `dimension` is `overworld`, `nether` or `end`. The names `status()` gives (`Overworld`, `Nether`, `TheEnd`) and
   the other spellings commands take (such as `the_end` or `minecraft:nether`) work too, in any case. An occurrence's
   `data.dimension` is always `overworld`, `nether` or `end`.

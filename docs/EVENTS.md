@@ -133,6 +133,11 @@ events     plugin → endbotd   {revision, epoch, tick, items: [{kind, ...payloa
 - Runtime-sourced kinds (`bot.online`, `bot.offline`) come from the runtime status endbotd already receives (a
   sample, S11). `bot.died` is plugin-sourced: the plugin reports a Bot's death event over the link like
   `block.change`. endbotd-sourced kinds (`server.started`, `schedule`, `job.finished`) are raised inside endbotd.
+- `job.finished` covers every job: `move`, `jump`, `attack`, `use`, `interact`, `tp` and `mining`. It is raised
+  when a job ends by itself or endbotd ends it, not when a command stopped or replaced it. Input jobs are a
+  sample of the runtime status, like the runtime-sourced kinds
+  ([how it is measured](EVENT_MEASUREMENTS.md#runtime-and-server-kinds)). The `job` filter takes only those seven
+  words; a stored trigger with another word still loads and simply never fires.
 
 ### E5. Watches
 

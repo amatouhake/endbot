@@ -424,6 +424,23 @@ class EngineTests(unittest.TestCase):
         self.hub.raise_occurrence("plugin", change())  # within the restored 10 s cooldown: missed
         self.assertTrue(self.settle(lambda: self.trigger_store.get(trigger.owner, "guard").stats["missed"] == 1))
 
+    def test_a_stored_job_filter_that_is_no_longer_a_job_kind_still_loads(self):
+        self.engine.start()
+        trigger = self.engine.create(OWNER, script="guard", kind="job.finished", filter_={"job": "mining"})
+        with self.assertRaisesRegex(LocalizedError, "job"):
+            self.engine.create(OWNER, script="guard", kind="job.finished", filter_={"job": "zzz"}, name="other")
+        # A trigger stored before the job kinds were listed may hold any word.
+        self.trigger_store.update(trigger.owner, "guard", filter={"job": "zzz"})
+        self.engine.close()
+        restarted = self.make_engine()
+        restarted.start()
+        stored = self.trigger_store.get(trigger.owner, "guard")
+        self.assertEqual((stored.status, stored.filter), ("armed", {"job": "zzz"}))
+        self.assertEqual(restarted.enable(OWNER, "guard").status, "armed")
+        self.hub.raise_occurrence("endbotd", {"kind": "job.finished", "bot": "Miner", "job": "move",
+                                              "reason": "duration elapsed"})
+        self.assertEqual(self.trigger_store.get(trigger.owner, "guard").stats["starts"], 0)
+
     def test_a_player_trigger_starts_as_a_run_of_its_owner_and_survives_a_reload(self):
         seen = []
         self.engine = self.make_engine(authorize=lambda source: seen.append(source) or self.allowed(source))

@@ -80,6 +80,8 @@ def _exit_cells(forward: tuple[int, int], vehicle_type: str) -> list[tuple[int, 
 
 # Read-only queries (BOT-014). One reach for every block and entity a Bot targets: destroy, interact, `target`,
 # `block`'s and `blocks`' `reachable` (BOT-028); the runtime holds a mining job to the same distance.
+# A standing player's view starts this far above the feet.
+EYE_HEIGHT = 1.62
 REACH = 6.0
 SEARCH_LIMIT_MAX = 64
 # blocks scans a sphere of this radius around the Bot without an area, and never past BLOCKS_RANGE with one.
@@ -395,7 +397,7 @@ class EndstoneWorld:
                 destination["rotation"] = self._facing(destination["coordinates"], self._coordinates(target.location))
             elif "facingCoordinates" in parameters:
                 facing = self._resolve_coordinates(parameters["facingCoordinates"], reference)
-                destination["rotation"] = self._facing(destination["coordinates"], facing)
+                destination["rotation"] = self._facing(self._eye(destination["coordinates"]), facing)
             location = self._location(destination)
             if not bot.teleport(location):
                 raise RuntimeError("Endstone rejected the teleport")
@@ -406,7 +408,7 @@ class EndstoneWorld:
         if bot is None:
             raise ValueError("Bot is not present in the world")
         target = self._resolve_coordinates(coordinates, bot.location)
-        return self._facing(self._coordinates(bot.location), target)
+        return self._facing(self._eye(self._coordinates(bot.location)), target)
 
     def resolve_interaction(self, identity_id: str, parameters: dict[str, object], sender) -> dict[str, object]:
         """Resolve a client block click without changing the world in the plugin.
@@ -421,7 +423,7 @@ class EndstoneWorld:
         block_position = [math.floor(value) for value in coordinates]
         location = bot.location
         block = location.dimension.get_block_at(*block_position)
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         face = parameters.get("face")
         reach = self._reach(location.dimension, eye, block_position, None if face is None else (int(face),))
         if not reach["reachable"]:
@@ -436,7 +438,7 @@ class EndstoneWorld:
 
     @staticmethod
     def _face_toward(location, cell) -> int:
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         offsets = [eye[index] - (cell[index] + 0.5) for index in range(3)]
         axis = max(range(3), key=lambda index: abs(offsets[index]))
         # Face numbering uses Y, Z, X order; parity is down/north/west versus up/south/east.
@@ -450,7 +452,7 @@ class EndstoneWorld:
         bot = self._bot(identity_id)
         self._known_block(block_type)
         location = bot.location
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX,
                                 self._area(area, location))
         candidates.sort(key=lambda entry: math.dist(eye, (entry["x"] + 0.5, entry["y"] + 0.5, entry["z"] + 0.5)))
@@ -634,7 +636,7 @@ class EndstoneWorld:
         """What the Bot's crosshair hits within reach: the nearer of a block and a non-player entity."""
         bot = self._bot(identity_id)
         location = bot.location
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         yaw, pitch = math.radians(float(location.yaw)), math.radians(float(location.pitch))
         direction = [-math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)]
         dimension = location.dimension
@@ -671,7 +673,7 @@ class EndstoneWorld:
         location = bot.location
         block = location.dimension.get_block_at(*position)
         states = getattr(block.data, "block_states", None) or {}
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         return {"x": position[0], "y": position[1], "z": position[2], "type": str(block.type),
                 "states": {str(key): _state_value(value) for key, value in dict(states).items()},
                 **self._public_reach(self._reach(location.dimension, eye, position))}
@@ -734,7 +736,7 @@ class EndstoneWorld:
             if distance <= radius and _exposed(dimension, x, y, z):
                 found.append({"x": x, "y": y, "z": z, "distance": round(distance, 1), "exact": distance})
                 found.sort(key=lambda entry: entry["exact"])
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         return [{**{key: value for key, value in entry.items() if key != "exact"},
                  "reachable": self._reach(dimension, eye, [entry["x"], entry["y"], entry["z"]])["reachable"]}
                 for entry in found[:limit]]
@@ -812,7 +814,7 @@ class EndstoneWorld:
         if bot is None:
             raise ValueError("Bot is not present in the world")
         location = bot.location
-        eye = [float(location.x), float(location.y) + 1.62, float(location.z)]
+        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         dimension = location.dimension
         if "coordinates" in parameters:
             target = [math.floor(value) for value in self._resolve_coordinates(parameters["coordinates"], location)]
@@ -888,6 +890,11 @@ class EndstoneWorld:
     @staticmethod
     def _coordinates(location):
         return [float(location.x), float(location.y), float(location.z)]
+
+    @staticmethod
+    def _eye(feet):
+        """Where a player standing at ``feet`` looks from. The view starts there, so angles do too."""
+        return [feet[0], feet[1] + EYE_HEIGHT, feet[2]]
 
     @staticmethod
     def _facing(origin, target):

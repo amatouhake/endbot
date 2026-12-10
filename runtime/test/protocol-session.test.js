@@ -595,7 +595,8 @@ test('move-entity delta coordinates update the target used by attack', async t =
     runtime_id: 99n,
     unique_id: 100n,
     entity_type: 'minecraft:zombie',
-    position: { x: 0, y: 64.62, z: 20 }
+    // On the Bot's floor: the Bot's position is its eye, a mob's is its feet.
+    position: { x: 0, y: 62.38, z: 20 }
   })
   client.emit('move_entity_delta', {
     runtime_entity_id: 99n,
@@ -614,6 +615,20 @@ test('move-entity delta coordinates update the target used by attack', async t =
 
   assert.equal(await attacked, 99n)
   await session.disconnect('test complete')
+})
+
+test('a crosshair attack measures from the eye, so a mob on the same floor is hit and one overhead is not', async t => {
+  const queued = []
+  const { session, inputs, add } = await entitySession(t, queued)
+  // Overhead: its feet two blocks above the Bot's eye, where the old double eye offset looked.
+  add(80n, 'minecraft:zombie', { x: 0, y: 66, z: 2 })
+  inputs.setAction('attack', 'interval', 2)
+  session.applyInputs(inputs)
+  await until(() => queued.filter(entry => entry.name === 'animate').length >= 2)
+  assert.deepEqual(entityClicks(queued), [])
+  add(81n, 'minecraft:zombie', { x: 0, y: 62.38, z: 2 })
+  await until(() => entityClicks(queued).length >= 1)
+  assert.equal(entityClicks(queued)[0], '81')
 })
 
 test('jump once taps and releases instead of holding through the flight', async t => {
@@ -1193,7 +1208,7 @@ test('count ends a crosshair attack after that many hits', async t => {
   // Swings at nothing do not count.
   await until(() => queued.filter(entry => entry.name === 'animate').length >= 2)
   assert.equal(inputs.snapshot().actions.attack.remainingCount, 2)
-  add(71n, 'minecraft:zombie', { x: 0, y: 64.62, z: 2 })
+  add(71n, 'minecraft:zombie', { x: 0, y: 62.38, z: 2 })
   await until(() => inputs.snapshot().ended.attack?.reason === 'count reached')
   assert.deepEqual(inputs.snapshot().ended.attack, { job: attack, reason: 'count reached' })
   assert.deepEqual(entityClicks(queued), ['71', '71'])

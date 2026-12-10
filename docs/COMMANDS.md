@@ -360,6 +360,7 @@ Move a Bot to a player, coordinates, or another dimension.
 
 - Dimensions: `overworld`, `nether` and `end` (their Minecraft namespaced IDs), or a raw namespaced ID.
 - `~` in the destination and in `facing` are measured from the same moment.
+- `facing <x> <y> <z>` turns the Bot's eyes to that point, and `facing <player>` to that player's eyes.
 - Teleport does not use vanilla `/tp` and does not need cheat permissions.
 
 Example:
@@ -444,6 +445,9 @@ Turn the Bot to an angle or toward a point.
 
 - `look` answers once BDS reports the new rotation (within 1 degree), so an `attack`, `use`, `destroy` or `interact`
   sent right after it acts on the new view.
+- `look at` turns the Bot's eyes, 1.62 blocks above its feet, to that exact point. A crosshair `destroy`, `interact`
+  or `target` after it therefore acts on the block that holds the point. Whole numbers are a block's corner: name a
+  point inside the block, such as `1.5 64.5 2.5` for the block at `1 64 2`.
 - If BDS does not report it within about 0.5 s (10 ticks at 20 TPS), `look` fails with a timeout; the Bot may still
   turn.
 - A typed `look <yaw> <pitch>` reply echoes the angles as you gave them. The Look form's slider runs from -180 to
@@ -674,6 +678,18 @@ Left- and right-click verbs stay separate (`attack`/`destroy`, `use`/`interact`)
 
 `@` follows vanilla's entity-selector sign and is required for every entity, including `entity @cow` and ids
 (`interact @9`). Listings show ids that way (`cow @9 (3.4m)`), and script data carries it as `selector`.
+
+How the target is picked differs, and so does what stands in the way:
+
+| Command | Picked by | A wall in between | Players |
+| --- | --- | --- | --- |
+| `interact`, `destroy` and `target` without a target | A ray from the Bot's eyes, in the plugin: the first block or entity within 6 blocks | Is hit first | Never picked |
+| `attack` without a target | The entity nearest the look direction, within about 20 degrees and 4.5 blocks, in the Bot itself on every input tick | Is not checked | Can be picked |
+| `attack @...`, `interact @...` | The nearest match in reach | Is not checked | Never picked |
+
+BDS itself does not check the line of sight: on BDS 1.26.65.1 it applied an attack and fed a cow through a stone
+wall, with or without `@`. A Bot can therefore reach an entity that a player's crosshair cannot. `attack` without a
+target is picked in the Bot because a ray in the plugin would slow it to one swing every 4 ticks.
 
 Every target takes the same repeat clauses: `continuous` or `interval <ticks>`, then `for <ticks>` and
 `count <n>` (1–72000) in any order. `count` alone means `continuous`. `once`, the default, is a single click. After a

@@ -12,7 +12,7 @@ if "endstone.level" not in sys.modules:
     sys.modules["endstone.level"] = level
 
 import endstone_endbot.world as world_module
-from endstone_endbot.world import EndstoneWorld
+from endstone_endbot.world import EYE_HEIGHT, EndstoneWorld
 
 
 class FakeLocation:
@@ -264,7 +264,8 @@ class WorldTests(unittest.TestCase):
             self.steve,
         )
         location = self.alice.teleports[-1]
-        expected = self.world._facing([100.0, 64.0, 100.0], [9.0, 70.0, 9.0])
+        # From the eyes at the destination, as the view will start there.
+        expected = self.world._facing([100.0, 64.0 + EYE_HEIGHT, 100.0], [9.0, 70.0, 9.0])
         self.assertAlmostEqual(location.yaw, expected[0])
         self.assertAlmostEqual(location.pitch, expected[1])
 
@@ -292,7 +293,7 @@ class WorldTests(unittest.TestCase):
 
         yaw, pitch = self.world.look_at(str(self.alice.unique_id), [8.0, 70.0, 9.0])
 
-        expected = self.world._facing([0.0, 64.0, 0.0], [8.0, 70.0, 9.0])
+        expected = self.world._facing([0.0, 64.0 + EYE_HEIGHT, 0.0], [8.0, 70.0, 9.0])
         self.assertAlmostEqual(yaw, expected[0])
         self.assertAlmostEqual(pitch, expected[1])
         ghost_facing = self.world._facing([500.0, 1.0, -500.0], [8.0, 70.0, 9.0])
@@ -300,9 +301,23 @@ class WorldTests(unittest.TestCase):
 
     def test_look_at_keeps_relative_coordinates_relative_to_the_bot(self):
         yaw, pitch = self.world.look_at(str(self.steve.unique_id), [("relative", 1), 64.0, ("relative", -1)])
-        expected = self.world._facing([8.0, 70.0, 9.0], [9.0, 64.0, 8.0])
+        expected = self.world._facing([8.0, 70.0 + EYE_HEIGHT, 9.0], [9.0, 64.0, 8.0])
         self.assertAlmostEqual(yaw, expected[0])
         self.assertAlmostEqual(pitch, expected[1])
+
+    def test_look_at_and_facing_coordinates_aim_from_the_eyes(self):
+        # A point level with the eyes is straight ahead; the same destroy and interact measure from.
+        _, pitch = self.world.look_at(str(self.steve.unique_id), [("relative", 0), 70.0 + EYE_HEIGHT, ("relative", 4)])
+        self.assertAlmostEqual(pitch, 0.0)
+        self.world.teleport(str(self.alice.unique_id), {
+            "coordinates": [100.0, 64.0, 100.0], "facingCoordinates": [100.0, 64.0 + EYE_HEIGHT, 104.0]}, self.steve)
+        self.assertAlmostEqual(self.alice.teleports[-1].pitch, 0.0)
+
+    def test_facing_a_player_looks_at_their_eyes(self):
+        # Both stand, so feet to feet is the same angle as eyes to eyes.
+        self.world.teleport(str(self.alice.unique_id), {"coordinates": [8.0, 70.0, 5.0], "facingTarget": "Steve"},
+                            self.steve)
+        self.assertAlmostEqual(self.alice.teleports[-1].pitch, 0.0)
 
     def test_look_at_reports_a_bot_missing_from_the_world(self):
         with self.assertRaisesRegex(ValueError, "Bot is not present in the world"):

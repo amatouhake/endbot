@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import registry from "../../core/src/endbot_core/operations.json";
 import {
   areaClause, choicesOf, defaultValues, filterFields, filterValues, formShapes, modesOf, operationFields,
-  operationParams, SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode, type Variant,
+  operationParams, runsAtOnce, SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode,
+  type Variant,
 } from "../src/ui/fields";
 
 const EVENTS = (registry as any).events as Record<string, { filters: Record<string, any>; require: string[][] }>;
@@ -183,6 +184,28 @@ describe("the operation forms", () => {
       if (op !== "destroy") expect(formShapes(shapes), op).toEqual(shapes);
       expect(new Set(offered(op)).size, op).toBe(offered(op).length);
     }
+  });
+
+  it("runs at once what needs nothing typed, and entities is one of those with its form kept", () => {
+    const names = Object.keys(OPERATIONS);
+    // An operation with nothing to ask at all, such as status, has always run from its button.
+    const nothingToAsk = names.filter((op) => OPERATIONS[op]!.length === 1
+      && OPERATIONS[op]![0]!.positional.length === 0 && Object.keys(OPERATIONS[op]![0]!.options).length === 0);
+    expect(nothingToAsk).toContain("status");
+    // `entities` gained a type and a limit, which only narrow the list: one click still lists (#306 Q-E2c).
+    expect(names.filter((op) => runsAtOnce(OPERATIONS[op]!)).sort()).toEqual([...nothingToAsk, "entities"].sort());
+    // What it may be asked is still a form, sent only when it is filled in and run.
+    const entities = shapeOf("entities");
+    expect(operationFields(entities, null).map((field) => [field.name, field.required]))
+      .toEqual([["type", false], ["limit", false]]);
+    expect(operationParams(operationFields(entities, null), null, {})).toEqual({});
+    expect(operationParams(operationFields(entities, null), null, { type: "@zombie", limit: "5" }))
+      .toEqual({ type: "@zombie", limit: 5 });
+    // A mode is a choice to make first, a required value is typed first, and several shapes are chosen between.
+    for (const op of ["jump", "use", "attack", "block", "blocks", "hold", "spawn", "tp", "entity", "drop"]) {
+      expect(runsAtOnce(OPERATIONS[op]!), op).toBe(false);
+    }
+    expect(runsAtOnce([])).toBe(false);
   });
 
   it("offers an area with a block type or continuous destroying, and never with an entity or stop", () => {

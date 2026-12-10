@@ -5,7 +5,8 @@
   import type { Connection } from "./api";
   import { confirmDialog } from "./dialogs.svelte";
   import {
-    formShapes, modesOf, operationFields, operationParams, shownOptions, type Field, type Mode, type Variant,
+    formShapes, modesOf, operationFields, operationParams, runsAtOnce, shownOptions, type Field, type Mode,
+    type Variant,
   } from "./fields";
   import FieldInput from "./FieldInput.svelte";
   import { fieldLabel, opLabel, refusalText, t } from "./i18n";
@@ -192,8 +193,8 @@
   function choose(op: string): void {
     operation = op;
     reset();
-    const only = OPERATIONS[op];
-    if (only.length === 1 && !hasFields(only[0])) void run(op);
+    // Also an operation whose inputs may all be left out (`entities`): its form stays open for a narrower ask.
+    if (runsAtOnce(OPERATIONS[op])) void run(op);
   }
 
   function chooseRecent(op: string): void {

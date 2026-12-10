@@ -318,7 +318,9 @@ def bot_screen(
                     Button(label("Look around..."), category(
                         "look around",
                         Button(label("Looking at"), run((name, "target"))),
-                        Button(label("List nearby entities..."), Show(entities_modal(name, lang))),
+                        # One tap lists them all; a type or another limit is the second button's form to ask.
+                        Button(label("List nearby entities"), run((name, "entities"))),
+                        Button(label("List entities by type..."), Show(entities_modal(name, lang))),
                         Button(label("Entity details..."), Show(entity_details_modal(name, lang))),
                         Button(label("Block info..."), Show(block_modal(name, lang))),
                         Button(label("Find blocks..."), Show(find_blocks_modal(name, lang))),

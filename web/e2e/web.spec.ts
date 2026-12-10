@@ -474,6 +474,33 @@ test("a Bot's state is laid out, and operations ask only what the command needs"
   await ask("state Miner_01 online");
 });
 
+test("the entity list is one click, and its type and limit are a form under it", async ({ page, context }) => {
+  await start(page, context);
+  await page.getByRole("link", { name: /Miner_01/ }).click();
+  const panel = page.locator(".op-panel");
+  // What the runtime was asked to list: the type and the limit of each `entities` request, in order.
+  const listed = async (): Promise<unknown[]> => ((await ask("calls")) as [string, Record<string, unknown>][])
+    .filter(([method]) => method === "entities")
+    .map(([, params]) => [params.type ?? null, params.limit ?? null]);
+  const before = (await listed()).length;
+  await page.getByRole("group", { name: "Categories" }).getByRole("button", { name: "Info", exact: true }).click();
+  // The plain list needs nothing typed, so its button runs it, as it did before it gained a type and a limit.
+  await page.locator(".choices.operations").getByRole("button", { name: "entities", exact: true }).click();
+  await expect(page.locator(".results li").first()).toContainText("no entities nearby");
+  expect((await listed()).slice(before)).toEqual([[null, null]]);
+  // The type and the limit stay on screen for a narrower list, sent only when they are run.
+  await expect(panel.getByLabel(/^type/)).not.toHaveAttribute("required");
+  await expect(panel.getByLabel(/^limit/)).not.toHaveAttribute("required");
+  await panel.getByLabel(/^type/).fill("@zombie");
+  await panel.getByLabel(/^limit/).fill("5");
+  await panel.getByRole("button", { name: "Run entities" }).click();
+  await expect.poll(async () => (await listed()).slice(before)).toEqual([[null, null], ["minecraft:zombie", 5]]);
+  // It comes back under Recent like any other, and from there it is one click too.
+  await page.getByRole("group", { name: "Recent" }).getByRole("button", { name: "entities", exact: true }).click();
+  await expect.poll(async () => (await listed()).slice(before))
+    .toEqual([[null, null], ["minecraft:zombie", 5], [null, null]]);
+});
+
 test("what was used comes back under Recent, the category is remembered, and an offline Bot offers what it can do", async ({ page, context }) => {
   await start(page, context);
   await page.getByRole("link", { name: /Miner_01/ }).click();

@@ -1375,7 +1375,7 @@ JA.update({
         "@<type> を付けるとその種類だけを表示します。limit で件数を指定します (省略すると 10 件)。",
     "Chat names the first 10 and counts the rest; a script gets them all.":
         "チャットには最初の 10 件を表示し、残りは件数だけを示します。スクリプトにはすべて渡します。",
-    "List nearby entities...": "近くのエンティティを一覧表示...",
+    "List entities by type...": "種類を指定してエンティティを一覧表示...",
     "Entity type (blank lists every type)": "エンティティの種類 (空欄ならすべての種類)",
     "How many to list, 1-64 (blank is 10)": "表示する件数、1-64 (空欄なら 10)",
     "Enter one entity type": "エンティティの種類を1つ入力してください",

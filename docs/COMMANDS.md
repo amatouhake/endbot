@@ -1005,6 +1005,8 @@ Notes on `entities`:
 - `limit` is how many to list, from 1 to 64. A chat reply names the first 10 and counts the rest as `(+N)`; a
   script gets every entry.
 - One entity is [`entity @<type|id|nearest>`](#entities-and-vehicles); `entities` takes no id and no `nearest`.
+- In the menu, **List nearby entities** is the plain `entities` in one tap, and **List entities by type...** asks
+  the type and the limit. On the web, the `entities` button lists at once and leaves both inputs open under it.
 
 Notes on `blocks`:
 

@@ -319,3 +319,14 @@ def exercise_aim(output: Path, console, control, wait, report, log):
                             "arrows_left": (state()["items"][1] or {}).get("count"),
                             "arrows": [actor["type"] for actor in state()["actors"]]}
     control("stop")
+
+    # Section A: a held jump counts every jump. BDS reports no landing while the key is down, so this ends
+    # only if the runtime follows the hops by itself.
+    prepare("jump-count")
+    jumps = {}
+    for label, line in (("held", "jump count 3"), ("interval", "jump interval 20 count 3")):
+        started = reply(line)
+        wait(f"the counted jump ends ({label})", lambda: job("jump") is None, 20)
+        jumps[label] = {"reply": started, "ended": ended("jump")}
+        time.sleep(1)
+    results["jump_count"] = jumps

@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import registry from "../../core/src/endbot_core/operations.json";
 import {
-  areaClause, choicesOf, filterFields, filterValues, modesOf, operationFields, operationParams, scriptFields, splitArea,
-  triggerArguments, type Mode, type Variant,
+  areaClause, choicesOf, defaultValues, filterFields, filterValues, modesOf, operationFields, operationParams,
+  SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode, type Variant,
 } from "../src/ui/fields";
 
 const EVENTS = (registry as any).events as Record<string, { filters: Record<string, any>; require: string[][] }>;
@@ -77,6 +77,62 @@ describe("the shared field generator", () => {
     expect(scriptFields(schema).map((field) => field.name)).toEqual(["count", "loud"]);
     expect(triggerArguments(schema, { count: 7, loud: false })).toEqual(["7", "false"]);
     expect(triggerArguments(schema, {})).toEqual(["2", "false"]);
+  });
+
+  it("reads a trigger's stored arguments by name or by position, as the server does", () => {
+    const schema = [
+      { name: "name", type: "choice", choices: ["Miner", "Other"] },
+      { name: "start", type: "pos", default: "~ ~ ~" },
+      { name: "spots", type: "number", default: 2 },
+      { name: "loud", type: "boolean", default: false },
+      { name: "note", type: "string", default: "" },
+      { name: "event", type: "event" },
+    ];
+    const shown = { name: "Miner", start: "1.5 64.0 -3.0", spots: 3, loud: true, note: "hello world" };
+    // What the in-game trigger form stored for this schema (script_forms.trigger_filter_screen).
+    expect(storedArguments(schema, ["name=Miner", "start=1.5 64.0 -3.0", "spots=3", "loud=true", "note=hello world"]))
+      .toEqual(shown);
+    // What this page stores, and a typed command that mixes the two in another order.
+    expect(storedArguments(schema, ["Miner", "1.5 64.0 -3.0", "3", "true", "hello world"])).toEqual(shown);
+    expect(storedArguments(schema, ["Miner", "note=hello world", "loud=true", "spots=3", "start=1.5 64.0 -3.0"]))
+      .toEqual(shown);
+    // Only a declared name makes `name=value`; anything else is the value itself, and a value may hold `=`.
+    expect(storedArguments(schema, ["Miner", "0 64 0", "3", "false", "other=1"]).note).toBe("other=1");
+    expect(storedArguments(schema, ["note=a=b c"]).note).toBe("a=b c");
+    // A parameter left out shows its default, except a relative position, which means nothing on a page.
+    expect(storedArguments(schema, ["name=Other"])).toEqual({ name: "Other", spots: 2, loud: false, note: "" });
+  });
+
+  it("shows a list the server would refuse as far as it makes sense, and never throws", () => {
+    const schema = [{ name: "count", type: "number" }, { name: "loud", type: "boolean" }];
+    expect(storedArguments(schema, ["count=1", "count=2", "stray"])).toEqual({ count: 1 });
+    expect(storedArguments(schema, ["1", "true", "extra"])).toEqual({ count: 1, loud: true });
+    expect(storedArguments(schema, undefined as any)).toEqual({});
+    expect(storedArguments(schema, [3, null] as any)).toEqual({});
+  });
+
+  it("asks for a place instead of a relative default, which a page has no position to count from", () => {
+    const schema = [
+      { name: "start", type: "pos", default: "~ ~ ~" },
+      { name: "offset", type: "pos", default: "0 64 ~2" },
+      { name: "home", type: "pos", default: "0 64 0" },
+      { name: "anywhere", type: "pos" },
+    ];
+    const fields = scriptFields(schema);
+    expect(fields.map((field) => [field.name, field.required, field.spec.default])).toEqual([
+      ["start", true, undefined], ["offset", true, undefined], ["home", false, "0 64 0"], ["anywhere", false, undefined],
+    ]);
+    expect(defaultValues(fields)).toEqual({ home: "0 64 0" });
+    // The declaration the server sent is left as it was.
+    expect(schema[0]!.default).toBe("~ ~ ~");
+    expect(triggerArguments(schema, { start: "1 64 2", offset: "3 64 4" })).toEqual(["1 64 2", "3 64 4", "0 64 0", ""]);
+  });
+
+  it("takes the script names the store takes: 1 to 16 letters, digits or _, not starting with a digit", () => {
+    for (const name of ["a", "_", "my_script", "Row2", "a234567890123456"]) expect(SCRIPT_NAME.test(name)).toBe(true);
+    for (const name of ["", "2b", "my-script", "a b", "a2345678901234567", "x".repeat(64), "日本"]) {
+      expect(SCRIPT_NAME.test(name)).toBe(false);
+    }
   });
 });
 

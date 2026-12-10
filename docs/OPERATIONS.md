@@ -191,6 +191,9 @@ gamertags = ["ExampleTag"]
    takes the old GamerTag gets nothing.
 
 - Players with an empty XUID, including every local Bot, can never bind.
+- **Role.** A GamerTag in this list has no stored role, and a grant with no stored role is a **scripter**. This
+  differs from `endbot controllers add`, where a new grant is a **controller**. `endbot controllers list` shows each
+  person's role, and [PERMISSIONS.md](PERMISSIONS.md#roles) says what each role may do and how to change it.
 - Removing a GamerTag from the list removes its bootstrap grant on the next start. Runtime grants are separate.
 - `endbot controllers reset <GamerTag>` returns one bootstrap binding to pending. It needs the instance stopped and
   does not change runtime grants or revocations.
@@ -222,7 +225,7 @@ endbot controllers list
 
 | Command | Effect |
 | --- | --- |
-| `add <GamerTag>` | Grants control. A new grant is a **controller**; an existing grant keeps its role. |
+| `add <GamerTag>` | Grants control. A new grant is a **controller**; an existing grant keeps its role. A GamerTag from `endbot.toml` that was never given a role is a **scripter**. |
 | `add <GamerTag> --role scripter\|controller` | Grants control with that role, or changes the role of an existing grant |
 | `remove <GamerTag>` | Revokes control |
 | `remove xuid:<id>`, `remove uuid:<id>` | Revokes a legacy identity entry |
@@ -406,7 +409,7 @@ chat = false
 
 | Setting | Default | Effect | Applies |
 | --- | --- | --- | --- |
-| `gamertags` | none (required; `[]` allowed) | GamerTags allowed to control Bots, bound to an XUID on first join ([granting access](#controllers-in-endbottoml)) | Next start |
+| `gamertags` | none (required; `[]` allowed) | GamerTags allowed to control Bots, bound to an XUID on first join. Each is a scripter unless it is given a role ([granting access](#controllers-in-endbottoml)) | Next start |
 
 **`[runtime]`**
 

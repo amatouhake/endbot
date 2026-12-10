@@ -326,7 +326,7 @@ declared parameter, so earlier defaults can be skipped.
 | Type | Accepts |
 | --- | --- |
 | Group, Bot | An existing Group or Bot |
-| Position | `x y z`; quote it when it has spaces. `~` resolves from your position when you submit; console positions must be absolute |
+| Position | `x y z`; quote it when it has spaces. `~` resolves from your position when you submit. The console, the web and a trigger have no position, so there a position must be absolute, and a `~` default must be replaced with one |
 | Number | A finite number |
 | Boolean | `true` or `false` |
 | Choice | One of its options |
@@ -496,6 +496,7 @@ if s.mining.active then log("still mining " .. s.mining.blocksBroken) end
 | `data.name` | Current Bot name |
 | `data.identityId` | Bot UUID |
 | `data.connectionState` | Runtime connection state; `online` means connected |
+| `data.owner`, `data.visibility` | The owner's display name (nil with no owner) and `shared` or `private` |
 | `data.vehicle` | `{type, runtimeId}` while riding, else nil |
 | `data.position` | Feet position `{x, y, z}` |
 | `data.dimension` | `Overworld`, `Nether` or `TheEnd` |
@@ -840,6 +841,8 @@ concurrent-run limit.
 - A pause, a disable by the server, and a start refused at the owner's run limit (once until a start succeeds) are
   also told to the owner in chat.
 - A triggered run that ends cleanly is only logged, not shown in chat.
+- When a start fails, `trigger show`, the trigger screen and the web show the reason as `Last error` until a start
+  works again.
 - A disabled trigger keeps its state and can be enabled again.
 
 **Restarts.**

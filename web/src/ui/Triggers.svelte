@@ -547,7 +547,7 @@
               {#if newParamFields.length}
                 <div class="form-grid">
                   {#each newParamFields as field (field.name)}
-                    <FieldInput {field} value={newArguments[field.name]} showOptional={false}
+                    <FieldInput {field} value={newArguments[field.name]} showOptional={false} required={field.required}
                                 onchange={(next) => { newArguments[field.name] = next; }} />
                   {/each}
                 </div>

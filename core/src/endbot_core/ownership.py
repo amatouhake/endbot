@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
-from endbot_core.i18n import LocalizedError
+from endbot_core.i18n import LocalizedError, Text, tr
 
 FILE_NAME = "ownership.json"
 VISIBILITIES = ("shared", "private")
@@ -57,6 +57,22 @@ def owner_for_gamertag(resolver, gamertag: str) -> tuple[str, str]:
             "{gamertag} is not a known player; they must have joined or be a controller", gamertag=gamertag
         )
     return resolved
+
+
+def ownership_label(shown: dict, lang: str = "en") -> str:
+    """``owner, visibility`` as a list shows it, like a script's: ``yours`` for the reader's own item."""
+    owner = tr(lang, "yours") if shown["own"] else shown["owner"] or tr(lang, "unowned")
+    return f"{owner}, {tr(lang, shown['visibility'])}"
+
+
+def ownership_text(shown: dict, lang: str = "en") -> str:
+    """Whose an item is and who sees it, as a status line or a screen states it."""
+    visibility = Text(shown["visibility"])
+    if shown["own"]:
+        return tr(lang, "yours ({visibility})", visibility=visibility)
+    if shown["owner"] is None:
+        return tr(lang, "no owner ({visibility})", visibility=visibility)
+    return tr(lang, "owner {owner} ({visibility})", owner=shown["owner"], visibility=visibility)
 
 
 def _kind(kind: str) -> str:
@@ -225,6 +241,20 @@ class OwnershipStore:
             return True
         key = owner_key(principal)
         return key is None or entry.owner == key
+
+    def shown(self, kind: str, identity, principal=None) -> dict:
+        """What a surface shows of an item's ownership: the owner's display name, never the owner key.
+
+        ``own`` says whether ``principal`` is the recorded owner. An item with no entry has no owner and is shared.
+        """
+        try:
+            entry = self.get(kind, identity) if identity else None
+        except ValueError:
+            entry = None  # Not a profile UUID, so nothing can own it.
+        if entry is None:
+            return {"owner": None, "visibility": "shared", "own": False}
+        return {"owner": entry.owner_name or "?", "visibility": entry.visibility,
+                "own": entry.owner == owner_key(principal)}
 
     def _save(self) -> None:
         if self.path.is_symlink():

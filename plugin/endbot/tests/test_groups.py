@@ -8,6 +8,7 @@ from unittest.mock import patch
 from endbot_core.commands import strip_colors
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import render
+from endbot_core.group_forms import group_screen
 from endbot_core.groups import GroupCommandService, GroupStore
 from endbot_core.ownership import Ownership, OwnershipStore
 from endbot_core.principal import Principal
@@ -265,6 +266,71 @@ class GroupOwnerCommandTests(unittest.TestCase):
                       messages(result))
         self.assertEqual(self.ownership.get("groups", self.identity).owner, "xuid:2535400000000001")
 
+    def test_the_group_list_and_screen_show_the_owner_and_visibility(self):
+        self.service.execute_group(["create", "#open"])
+        self.assertEqual(messages(self.service.execute_group(["list"], self.alice)),
+                         "Endbot: #crew (1; yours, shared), #open (0; unowned, shared)")
+        theirs = messages(self.service.execute_group(["list"], self.bob))
+        self.assertIn("#crew (1; Alice, shared)", theirs)
+        self.assertNotIn("2535400000000001", theirs)
+        self.service.execute_group(["visibility", "#crew", "private"], self.alice)
+        self.assertIn("#crew (1; yours, private)", messages(self.service.execute_group(["list"], self.alice)))
+        screen = group_screen(self.service.execute_group(["menu", "#crew"], self.alice).view)
+        self.assertIn("Group: yours (private)", screen.content)
+        self.service.execute_group(["visibility", "#crew", "shared"], self.alice)
+        screen = group_screen(self.service.execute_group(["menu", "#crew"], self.bob).view, "ja")
+        self.assertIn("グループ: 持ち主 Alice (共有)", screen.content)
+
+    def test_only_the_owner_or_the_console_deletes_a_shared_group(self):
+        refused = self.service.execute_group(["delete", "#crew"], self.bob)
+        self.assertEqual((refused.accepted, refused.code), (False, "unauthorized"))
+        self.assertIn("Only Alice or the console can delete Group crew", messages(refused))
+        self.assertEqual(self.store.get("crew").members, (self.control.bots["Mine"]["identityId"],))
+        self.assertEqual(self.ownership.get("groups", self.identity).owner, "xuid:2535400000000001")
+        self.assertTrue(self.service.execute_group(["delete", "#crew"], self.alice).accepted)
+        self.service.execute_group(["create", "#crew"], self.alice)
+        self.assertTrue(self.service.execute_group(["delete", "#crew"]).accepted)
+        self.assertEqual(self.store.groups, ())
+
+    def test_only_the_owner_or_the_console_takes_out_the_last_member(self):
+        for target in ("Mine", "#crew[1]"):
+            with self.subTest(target=target):
+                refused = self.service.execute_group(["remove", "#crew", target], self.bob)
+                self.assertEqual((refused.accepted, refused.code), (False, "unauthorized"))
+                self.assertIn("Only Alice or the console can remove the last member of Group crew",
+                              messages(refused))
+        self.assertEqual(len(self.store.get("crew").members), 1)
+        # A Bot that is not the member gets the ordinary answer, not the owner's.
+        self.service.execute(["Other", "spawn"], self.bob)
+        self.assertIn("Bot is not a group member",
+                      messages(self.service.execute_group(["remove", "#crew", "Other"], self.bob)))
+        # Operating the Group, adding to it and taking out one of several members stay as they were.
+        self.assertTrue(self.service.execute_group(["add", "#crew", "Other"], self.bob).accepted)
+        self.assertTrue(self.service.execute_group(["remove", "#crew", "Mine"], self.bob).accepted)
+        self.assertFalse(self.service.execute_group(["remove", "#crew", "Other"], self.bob).accepted)
+        self.assertTrue(self.service.execute_group(["remove", "#crew", "Other"], self.alice).accepted)
+        self.assertEqual(self.store.get("crew").members, ())
+
+    def test_a_group_with_no_owner_is_deleted_or_emptied_by_any_controller(self):
+        self.service.execute_group(["create", "#open"])
+        self.service.execute_group(["add", "#open", "Mine"])
+        self.assertTrue(self.service.execute_group(["remove", "#open", "Mine"], self.bob).accepted)
+        self.assertTrue(self.service.execute_group(["delete", "#open"], self.bob).accepted)
+
+    def test_the_group_screen_offers_delete_and_the_last_removal_to_its_owner_only(self):
+        def buttons(sender):
+            view = self.service.execute_group(["menu", "#crew"], sender).view
+            return [item.text for item in group_screen(view).items if hasattr(item, "action")]
+
+        self.assertIn("Delete group...", buttons(self.alice))
+        self.assertIn("Remove member...", buttons(self.alice))
+        self.assertNotIn("Delete group...", buttons(self.bob))
+        self.assertNotIn("Remove member...", buttons(self.bob))
+        self.service.execute(["Other", "spawn"], self.bob)
+        self.service.execute_group(["add", "#crew", "Other"], self.bob)
+        self.assertIn("Remove member...", buttons(self.bob))
+        self.assertIn("Group operations...", buttons(self.bob))
+
     def test_a_private_group_disappears_from_another_players_list(self):
         self.assertTrue(self.service.execute_group(["visibility", "#crew", "private"], self.alice).accepted)
         self.assertNotIn("#crew", messages(self.service.execute_group(["list"], self.bob)))
@@ -387,6 +453,16 @@ class GroupServiceTests(unittest.TestCase):
         detail = messages(self.manage("result", "#miners"))
         self.assertIn("Alice: failed - Bot is offline", detail)
         self.assertIn("Bob: accepted - movement and actions stopped", detail)
+        # The same rows as fields, for the web page to lay out.
+        data = self.manage("result", "#miners").data
+        self.assertEqual((data["target"], data["operation"], data["history"], data["total"]),
+                         ("#miners", "stop", 1, 1))
+        self.assertEqual(data["rows"], [
+            {"index": 1, "name": "Alice", "outcome": "failed", "code": "conflict", "status": "failed",
+             "detail": "Bot is offline"},
+            {"index": 2, "name": "Bob", "outcome": "accepted", "code": "ok", "status": "accepted",
+             "detail": "movement and actions stopped (sprint/sneak off)"},
+        ])
 
     def test_revocation_cancels_rest_of_batch_and_keeps_already_completed_result(self):
         original = self.control.request

@@ -210,16 +210,58 @@ export function scriptFields(schema: any[], groups: any[] = [], bots: any[] = []
       field.options = (spec.choices ?? []).map((choice: string) => ({ value: choice, label: choice }));
     } else if (spec.type === "pos") {
       field.placeholder = "x y z";
+      // `~` counts from where a player stands, and a page stands nowhere: a relative default cannot stand in
+      // for a value here, so the place is asked for. In game the form fills in the player's own position.
+      if (relativePosition(spec.default)) {
+        const { default: _relative, ...absolute } = spec;
+        field.spec = absolute;
+        field.required = true;
+      }
     }
     return field;
   });
 }
 
+/** The name of a stored script, as the script store takes it (`script_name` in endbot_core/script_store.py). */
+export const SCRIPT_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,15}$/;
+
+function relativePosition(value: unknown): boolean {
+  return typeof value === "string" && value.trim().split(/\s+/).some((token) => token.startsWith("~"));
+}
+
+// `name=value`, as the server's `split_named` reads a stored argument (core/src/endbot_core/script_params.py).
+const NAMED = /^([A-Za-z_][A-Za-z0-9_]{0,31})=([\s\S]*)$/;
+
+/**
+ * Stored arguments by parameter name, read as the server reads them: positional values first, then `name=value`
+ * for declared parameters in any order. The in-game form stores every argument by name and this page by
+ * position. This only shows them, so a list the server would refuse is read as far as it makes sense.
+ */
+function namedArguments(names: string[], arguments_: unknown): Record<string, string> {
+  const values: Record<string, string> = {};
+  let position = 0;
+  let named = false;
+  for (const text of Array.isArray(arguments_) ? arguments_ : []) {
+    if (typeof text !== "string") continue;
+    const match = NAMED.exec(text);
+    if (match && names.includes(match[1]!)) {
+      named = true;
+      if (!(match[1]! in values)) values[match[1]!] = match[2]!;
+    } else if (!named && position < names.length) {
+      values[names[position]!] = text;
+      position += 1;
+    }
+  }
+  return values;
+}
+
 /** A stored argument list as the values the read-only script parameter fields show. */
 export function storedArguments(schema: any[], arguments_: string[]): Record<string, any> {
   const values: Record<string, any> = {};
-  scriptFields(schema).forEach((field, index) => {
-    const text = arguments_[index];
+  const fields = scriptFields(schema);
+  const stored = namedArguments(fields.map((field) => field.name), arguments_);
+  fields.forEach((field) => {
+    const text = stored[field.name];
     if (text === undefined) {
       if (field.spec.default !== undefined) values[field.name] = field.spec.default;
       return;

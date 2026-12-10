@@ -74,11 +74,13 @@ the page reloads. Every request is authorized again at execution time with the `
 | `unsubscribe` | `topic` | `{id, type: "result", code}` |
 | `op` | `operation`: `{op, target, params}`, one registry operation | `{id, type: "result", code, messages, data}` |
 | `group.create`, `group.delete` | `name`, without `#` | `code`, `messages` |
-| `group.add`, `group.remove` | `name`, `bot` | `code`, `messages` |
+| `group.add`, `group.remove` | `name`, `bot`; `group.remove` takes `index` (1 = first) in place of `bot` for a member whose Bot no longer exists | `code`, `messages` |
+| `group.result` | `name`, optional `history` (1 = the latest, the default; at most 20) | `code`, `messages`, `data`: `{target, operation, history, total, rows}` |
+| `group.visibility` | `name`, `visibility` (`shared` or `private`): the Group's own visibility, for its owner | `code`, `messages` |
 | `script.list`, `script.templates` | none | `{id, type: "result", code, data}` |
 | `script.get`, `script.declaration`, `script.delete` | `name` (`revision` on delete) | as above |
 | `script.compile` | `name`, `source` | `code`, and `line` when an error names one |
-| `script.save` | `name`, `source`, `revision` (null for new) | `code`, `data`; `conflict` carries `current` |
+| `script.save` | `name`, `source`, `revision` (null for new) | `code`, `data`, `messages`; `conflict` carries `current` |
 | `script.run` | `name`, `revision`, `requires`, `values` | `code`, `messages` |
 | `script.stop` | `run` | `code`, `messages` |
 | `script.copy`, `script.rename` | `name`, `new`, `revision` | `code`, `messages` |
@@ -107,6 +109,27 @@ always answer the current state.
 
 endbotd also pushes `{type: "event", topic: "account", data: {kind: "passkey_added"}}` to every open page of an account
 that subscribed to anything, so a passkey added elsewhere is seen at once.
+
+In the `status` data, a Bot in `bots` is `{name, state, owner, visibility, own, controllable}` and a Group in `groups` is
+`{name, members, owner, visibility, own}`. `owner` is the owner's display name, or null with no owner; the owner key is
+never sent. `own` says whether the principal is that owner. `bots` holds every Bot, as `/bot list` does: `controllable`
+is false for another person's private Bot, and an operation on it is refused. A Group the principal may not see is left
+out. An older endbotd sends only `name` and `state`, or `name` and `members`, and leaves private Bots out.
+
+`group.result` is what `/botgroup result` shows: how each member answered one of this person's own operations on the
+Group. A row is `{index, name, outcome, code, status, detail}`: `outcome` is `accepted`, `failed`, `skipped` or
+`unknown`, `status` is that word in the page's language, and `detail` is the member's own answer. Results are kept in
+memory per person and are gone after a restart. Reading one is not recorded in the history. With none kept, the answer
+is `invalid_argument` with the reason in `messages`.
+
+`group.remove` with `index` takes out only a member that has no Bot: such a member has no name. If a Bot stands at
+that place, the list the page showed is out of date and the answer is `conflict`. An older endbotd answers
+`invalid_argument`.
+
+A script request made from a revision that is no longer current answers `conflict`, whichever check finds it: saving,
+renaming, copying, deleting, changing visibility, restoring or running. Only `script.save` adds `current`. A name the
+page API refuses before any command runs (an operation, a Bot, a Group or a script name) answers `invalid_argument`
+with `messages` in the words the command uses.
 
 A `status` event carries the same `data` as `query status` and is sent when that data changes, wherever the change came
 from. A `log` event carries one entry: `{time, kind, level, lines}`, with `run` and `script` for a script, or `command` and

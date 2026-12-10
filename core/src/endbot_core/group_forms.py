@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from endbot_core import forms as f
 from endbot_core.group_results import PAGE_SIZE, GroupResult
 from endbot_core.i18n import tr
+from endbot_core.ownership import ownership_text
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,10 @@ class GroupView:
     members: tuple[dict, ...]
     available: tuple[dict, ...]
     page: int = 1
+    # Whether this player may delete or empty the Group: its owner, or anyone for a Group with no owner.
+    manageable: bool = True
+    # OwnershipStore.shown for this player, or None while ownership is not kept.
+    owned: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -86,7 +91,8 @@ def group_screen(view, lang="en"):
                             lambda values, choices=choices: (("add", name, f._option(choices, values[0])),),
                             tr(lang, "Add"), command="botgroup")
         items.append(f.Button(tr(lang, "Add member..."), f.Show(add)))
-    if view.members:
+    # Taking out the last member is refused for anyone but the owner, so it is not offered either.
+    if view.members and (view.manageable or len(view.members) > 1):
         choices = tuple(f"{row['index']}: {row['name']}" for row in view.members)
         remove = f.ModalScreen(tr(lang, "Remove a member from {name}", name=name),
                                (f.Dropdown(tr(lang, "Member"), choices),),
@@ -101,13 +107,16 @@ def group_screen(view, lang="en"):
                                 f.Button(tr(lang, "Delete {name}", name=name), run("delete", name)),
                                 f.Button(tr(lang, "Cancel"), run("menu", name)),
                             ))
-    items.extend((f.Button(tr(lang, "Delete group..."), f.Show(delete)),
-                  f.Button(tr(lang, "Group operations..."), f.Run((f.menu_argv(name),),
+    if view.manageable:
+        items.append(f.Button(tr(lang, "Delete group..."), f.Show(delete)))
+    items.extend((f.Button(tr(lang, "Group operations..."), f.Run((f.menu_argv(name),),
                            guard=replace(guard, operation_menu=True))),
                   f.Button(tr(lang, "Recent operation result..."), run("menu", name, "result")),
                   f.Button(tr(lang, "Back to groups"), run("menu"))))
     content = tr(lang, "Members {count} - page {page}/{pages}. Open a member for individual operations.",
                  count=len(view.members), page=view.page, pages=pages)
+    if view.owned is not None:
+        content += "\n" + tr(lang, "Group: {ownership}", ownership=ownership_text(view.owned, lang))
     return f.ActionScreen(name, content, tuple(items), guard=guard)
 
 

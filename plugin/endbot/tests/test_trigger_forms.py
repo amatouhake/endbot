@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from endbot_core import areas, forms
+from endbot_core.commands import strip_colors
 from endbot_core.groups import GroupCommandService, GroupStore
 from endbot_core.menu_views import menu_view, script_view
 from endbot_core.operations import EVENTS
@@ -84,6 +85,27 @@ class TriggerFormTests(unittest.TestCase):
         self.assertIn("Owner: Alice", screen.content)
         self.assertIn("Filter: area within 0 64 0", screen.content)
         self.assertEqual([item.text for item in screen.items], ["Enable", "Disable", "Remove", "Back to triggers"])
+
+    def test_the_trigger_screen_and_show_say_why_the_last_start_failed(self):
+        def shown(lang="en"):
+            source = replace(ALICE, language=lang)
+            screen = self.screen(self.host.execute(["trigger", "menu", "watch"], source), source)
+            lines = [strip_colors(line) for line in self.host.execute(["trigger", "show", "watch"], source).messages]
+            return screen.content, lines
+
+        content, lines = shown()
+        self.assertNotIn("Last error", content)
+        self.assertFalse([line for line in lines if "Last error" in line])
+        trigger = self.engine.list(ALICE)[0]
+        self.engine._stat((trigger.owner, trigger.name), lastError="Script guard was not found")
+        content, lines = shown()
+        self.assertEqual(content.splitlines()[-1], "Last error: Script guard was not found")
+        self.assertEqual(lines[-1], "Endbot: Last error: Script guard was not found")
+        content, lines = shown("ja")
+        self.assertEqual(content.splitlines()[-1], "最後のエラー: Script guard was not found")
+        # A start that works clears it, and the line goes with it.
+        self.engine._stat((trigger.owner, trigger.name), lastError=None)
+        self.assertNotIn("Last error", shown()[0])
 
     def enable_confirmation(self, source=None):
         """The screen the trigger screen's Enable button opens, as the form adapter would reach it."""

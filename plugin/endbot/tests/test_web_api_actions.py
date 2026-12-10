@@ -1,15 +1,19 @@
 """Bot operations and scripts from the web, through the real command path (docs/WEB.md P11, steps 6 and 7)."""
 
 import importlib.util
+import os
 import unittest
 from unittest.mock import patch
 
+from endbot_core.i18n import tr
 from endbot_core.principal import Principal
 from test_endbotd_service import OWNER, ServiceHarness
 from test_link import ALICE, FakePlayer, wait_for
 
 HAS_LIBRARIES = importlib.util.find_spec("webauthn") is not None
 if HAS_LIBRARIES:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
     from endbotd.web_api import WebApi
 
 ORIGIN = "https://endbot.example"
@@ -43,6 +47,21 @@ class WebActionCase(ServiceHarness):
         return self.api.handle(self.token, "c1", message, lambda _: None)
 
 
+def group_runtime(control):
+    """Make the fake runtime one that Groups work with: it pins identities and answers a batch member by member."""
+    answer = control.request
+
+    def request(method, **params):
+        if method == "capabilities":
+            return {"identityPinnedRequests": True, "groupInputBatch": True}
+        if method == "groupInputBatch":
+            return {"results": [{"ok": True, "result": answer(entry["method"], **entry["params"])}
+                                for entry in params["requests"]]}
+        return answer(method, **params)
+
+    control.request = request
+
+
 class OperationTests(WebActionCase):
     def test_an_operation_reaches_the_runtime_as_this_player(self):
         answer = self.ask(type="op", operation={"op": "spawn", "target": "Steve", "params": {}})
@@ -59,6 +78,28 @@ class OperationTests(WebActionCase):
             with self.subTest(operation=operation):
                 self.assertEqual(self.ask(type="op", operation=operation)["code"], "invalid_argument")
         self.assertEqual(self.control.calls, before)
+
+    def test_a_name_the_page_api_refuses_itself_is_refused_in_the_commands_words(self):
+        group = "Group names must start with a letter/underscore and contain 1-16 letters, digits or underscores"
+        script = "Script names must start with a letter/underscore and contain 1-16 letters, digits or underscores"
+        for message, text in (
+                ({"type": "op", "operation": {"op": "nonsense", "target": "Steve"}},
+                 "Unknown or invalid Bot action: nonsense"),
+                ({"type": "op", "operation": {"op": "menu", "target": "Steve"}}, "Unknown or invalid Bot action: menu"),
+                ({"type": "op", "operation": {"op": "status", "target": "help"}}, "Invalid Bot or Group name"),
+                ({"type": "group.create", "name": "9 miners"}, group),
+                ({"type": "group.add", "name": "miners", "bot": "Steve stop"}, "Invalid Bot or Group name"),
+                ({"type": "script.get", "name": "a b"}, script),
+                ({"type": "query", "what": "bot", "name": "Steve stop"}, "Invalid Bot or Group name"),
+                ({"type": "query", "what": "bot", "name": "help"}, "Invalid Bot or Group name")):
+            with self.subTest(message=message):
+                answer = self.ask(**message)
+                self.assertEqual((answer["code"], answer["messages"]), ("invalid_argument", [text]))
+        answer = self.ask(type="group.create", name="9 miners", lang="ja")
+        self.assertEqual(answer["messages"], [tr("ja", group)])
+        self.assertNotEqual(answer["messages"], [group])
+        long = self.ask(type="op", operation={"op": "x" * 500, "target": "Steve"})
+        self.assertEqual(long["messages"], ["Unknown or invalid Bot action: " + "x" * 32])
 
     def test_arguments_are_typed_and_cannot_smuggle_another_command(self):
         before = list(self.control.calls)
@@ -91,9 +132,202 @@ class OperationTests(WebActionCase):
 class GroupTests(WebActionCase):
     def test_a_group_is_created_and_deleted_through_the_in_game_commands(self):
         self.assertEqual(self.ask(type="group.create", name="miners")["code"], "ok")
-        self.assertEqual(self.ask(type="query", what="groups")["data"], [{"name": "miners", "members": []}])
+        self.assertEqual(self.ask(type="query", what="groups")["data"], [
+            {"name": "miners", "members": [], "owner": "Alice", "visibility": "shared", "own": True}])
         self.assertEqual(self.ask(type="group.delete", name="miners")["code"], "ok")
         self.assertEqual(self.ask(type="query", what="groups")["data"], [])
+
+
+class GroupVisibilityTests(WebActionCase):
+    def setUp(self):
+        super().setUp()
+        self.assertEqual(self.ask(type="group.create", name="miners")["code"], "ok")
+
+    def shown(self):
+        return self.ask(type="query", what="groups")["data"][0]["visibility"]
+
+    def test_the_owner_makes_their_group_private_and_shared_again(self):
+        answer = self.ask(type="group.visibility", name="miners", visibility="private")
+        self.assertEqual((answer["code"], answer["messages"]), ("ok", ["#miners: Group miners is now private"]))
+        self.assertEqual(self.shown(), "private")
+        self.assertEqual(self.ask(type="group.visibility", name="miners", visibility="shared")["code"], "ok")
+        self.assertEqual(self.shown(), "shared")
+        # It is the Group's own setting, through `/botgroup visibility`, and it is in the history.
+        commands = [entry["command"] for entry in self.ask(type="query", what="log")["data"]]
+        self.assertIn("/botgroup visibility #miners private", commands)
+
+    def test_only_the_owner_changes_it_and_the_refusal_is_in_the_games_words(self):
+        group = self.service.commands.groups.get("miners")
+        self.service.commands.ownership.set_owner("groups", group.identity, "xuid:2535400000000009", "Bob")
+        answer = self.ask(type="group.visibility", name="miners", visibility="private")
+        self.assertEqual(answer["code"], "unauthorized")
+        self.assertIn("Only Bob or the console can change the visibility of Group miners", answer["messages"][0])
+        self.assertEqual(self.shown(), "shared")
+
+    def test_someone_elses_group_is_not_deleted_or_emptied_from_the_web(self):
+        group_runtime(self.control)
+        self.assertEqual(self.ask(type="op", operation={"op": "spawn", "target": "Steve", "params": {}})["code"], "ok")
+        group = self.service.commands.groups.get("miners")
+        self.service.commands.ownership.set_owner("groups", group.identity, "xuid:2535400000000009", "Bob")
+        listed = self.ask(type="query", what="groups")["data"][0]
+        self.assertEqual((listed["owner"], listed["own"]), ("Bob", False))
+        # Adding a member stays open to every controller who sees the Group.
+        self.assertEqual(self.ask(type="group.add", name="miners", bot="Steve")["code"], "ok")
+        for message in ({"type": "group.remove", "name": "miners", "bot": "Steve"},
+                        {"type": "group.delete", "name": "miners"}):
+            with self.subTest(type=message["type"]):
+                answer = self.ask(**message)
+                self.assertEqual(answer["code"], "unauthorized")
+                self.assertIn("Only Bob or the console can", answer["messages"][0])
+        self.assertEqual(self.ask(type="query", what="groups")["data"][0]["members"], ["Steve"])
+
+    def test_anything_but_shared_or_private_is_refused(self):
+        for value in ("public", "", None, 1, ["private"]):
+            with self.subTest(value=value):
+                answer = self.ask(type="group.visibility", name="miners", visibility=value)
+                self.assertEqual(answer["code"], "invalid_argument")
+        self.assertEqual(self.shown(), "shared")
+
+
+class MissingMemberTests(WebActionCase):
+    """A member whose Bot is gone has no name to remove it by: the page names its place instead."""
+
+    def setUp(self):
+        super().setUp()
+        group_runtime(self.control)
+        self.assertEqual(self.ask(type="group.create", name="miners")["code"], "ok")
+        for bot in ("Steve", "Alex"):
+            self.assertEqual(self.ask(type="op", operation={"op": "spawn", "target": bot, "params": {}})["code"], "ok")
+            self.assertEqual(self.ask(type="group.add", name="miners", bot=bot)["code"], "ok")
+        del self.control.bots["Steve"]
+
+    def members(self):
+        return self.ask(type="query", what="groups")["data"][0]["members"]
+
+    def test_a_missing_member_is_taken_out_by_its_place(self):
+        self.assertEqual(self.members(), [None, "Alex"])
+        answer = self.ask(type="group.remove", name="miners", index=1)
+        self.assertEqual(answer["code"], "ok", answer)
+        self.assertEqual(self.members(), ["Alex"])
+        commands = [entry["command"] for entry in self.ask(type="query", what="log")["data"]]
+        self.assertIn("/botgroup remove #miners #miners[1]", commands)
+
+    def test_a_place_that_holds_a_living_bot_is_refused_as_a_changed_list(self):
+        answer = self.ask(type="group.remove", name="miners", index=2)
+        self.assertEqual((answer["code"], answer["messages"]),
+                         ("conflict", ["Group changed while the menu was open; reopen the menu"]))
+        self.assertEqual(self.members(), [None, "Alex"])
+
+    def test_a_place_outside_the_group_is_refused_in_the_commands_words(self):
+        answer = self.ask(type="group.remove", name="miners", index=3)
+        self.assertEqual(answer["code"], "invalid_argument")
+        self.assertTrue(answer["messages"])
+        self.assertEqual(self.ask(type="group.remove", name="nobody", index=1)["code"], "invalid_argument")
+        for index in (0, -1, "1", True, 1.0, None, 1000, [1]):
+            with self.subTest(index=index):
+                self.assertEqual(self.ask(type="group.remove", name="miners", index=index)["code"], "invalid_argument")
+        self.assertEqual(self.members(), [None, "Alex"])
+
+    def test_a_name_still_removes_a_living_member_and_wins_over_a_place(self):
+        self.assertEqual(self.ask(type="group.remove", name="miners", bot="Alex", index=1)["code"], "ok")
+        self.assertEqual(self.members(), [None])
+
+    def test_the_last_member_of_someone_elses_group_stays_theirs_to_remove(self):
+        self.assertEqual(self.ask(type="group.remove", name="miners", bot="Alex")["code"], "ok")
+        group = self.service.commands.groups.get("miners")
+        self.service.commands.ownership.set_owner("groups", group.identity, "xuid:2535400000000009", "Bob")
+        answer = self.ask(type="group.remove", name="miners", index=1)
+        self.assertEqual(answer["code"], "unauthorized")
+        self.assertIn("Only Bob or the console can remove the last member of Group miners", answer["messages"][0])
+        self.assertEqual(self.members(), [None])
+
+
+class GroupResultTests(WebActionCase):
+    """How each member answered a Group operation: the web got the summary and the counts only."""
+
+    def setUp(self):
+        super().setUp()
+        group_runtime(self.control)
+        self.assertEqual(self.ask(type="group.create", name="miners")["code"], "ok")
+        for bot in ("Steve", "Alex"):
+            self.assertEqual(self.ask(type="op", operation={"op": "spawn", "target": bot, "params": {}})["code"], "ok")
+            self.assertEqual(self.ask(type="group.add", name="miners", bot=bot)["code"], "ok")
+
+    def operate(self, op, **params):
+        return self.ask(type="op", operation={"op": op, "target": "#miners", "params": params})
+
+    def test_the_rows_of_the_latest_operation_are_read_as_fields(self):
+        operated = self.operate("hotbar", slot=3)
+        self.assertEqual(operated["data"]["accepted"], 2, operated)
+        del self.control.bots["Alex"]
+        operated = self.operate("hotbar", slot=3)
+        self.assertEqual((operated["data"]["accepted"], operated["data"]["failed"]), (1, 1), operated)
+        before = self.ask(type="query", what="log")["data"]
+        answer = self.ask(type="group.result", name="miners")
+        self.assertEqual(answer["code"], "ok", answer)
+        data = answer["data"]
+        self.assertEqual((data["target"], data["operation"], data["history"], data["total"]),
+                         ("#miners", "hotbar 3", 1, 2))
+        self.assertEqual([(row["index"], row["name"], row["outcome"], row["code"], row["status"])
+                          for row in data["rows"]],
+                         [(1, "Steve", "accepted", "ok", "accepted"), (2, "?", "failed", "not_found", "failed")])
+        self.assertEqual([row["detail"] for row in data["rows"]],
+                         ["hotbar slot 3 selected", "missing Bot profile; membership retained"])
+        # The same text `/botgroup result #miners` gives, and reading it is not an entry in the history.
+        self.assertIn("#miners hotbar 3 - history 1/2 (1 = latest)", answer["messages"][0])
+        self.assertEqual(self.ask(type="query", what="log")["data"], before)
+
+    def test_an_earlier_operation_is_read_by_its_place_in_the_history(self):
+        self.operate("hotbar", slot=3)
+        self.operate("hotbar", slot=4)
+        latest = self.ask(type="group.result", name="miners", history=1)["data"]
+        earlier = self.ask(type="group.result", name="miners", history=2)["data"]
+        self.assertEqual((latest["operation"], latest["total"]), ("hotbar 4", 2))
+        self.assertEqual((earlier["operation"], earlier["history"]), ("hotbar 3", 2))
+        self.assertEqual(self.ask(type="group.result", name="miners", history=3)["code"], "invalid_argument")
+
+    def test_the_words_follow_the_language_the_page_asks_for(self):
+        self.operate("hotbar", slot=3)
+        rows = self.ask(type="group.result", name="miners", lang="ja")["data"]["rows"]
+        self.assertEqual({row["status"] for row in rows}, {tr("ja", "accepted")})
+        self.assertNotEqual(tr("ja", "accepted"), "accepted")
+
+    def test_with_nothing_run_yet_it_says_so_and_junk_is_refused(self):
+        answer = self.ask(type="group.result", name="miners")
+        self.assertEqual(answer["code"], "invalid_argument")
+        self.assertIn("No recent group result", answer["messages"][0])
+        self.assertNotIn("data", answer)
+        for history in (0, -1, "1", True, 1.5, None, 21, [1]):
+            with self.subTest(history=history):
+                self.assertEqual(self.ask(type="group.result", name="miners", history=history)["code"],
+                                 "invalid_argument")
+
+    def test_results_are_this_persons_own(self):
+        self.operate("hotbar", slot=3)
+        with self.assertRaisesRegex(ValueError, "No recent group result"):
+            self.service.commands.results.history(Principal("console"), self.service.commands.groups.get("miners"))
+
+
+class ServerLogTests(WebActionCase):
+    def test_an_operation_from_the_web_leaves_its_line_in_the_server_log(self):
+        self.assertEqual(self.ask(type="op", operation={"op": "spawn", "target": "Steve", "params": {}})["code"], "ok")
+        with self.assertLogs("endbotd", "INFO") as caught:
+            answer = self.ask(type="op", operation={"op": "destroy", "target": "Steve", "params": {"mode": "stop"}})
+            self.assertEqual(answer["code"], "ok", answer)
+            # The line a typed `/bot Steve destroy stop` leaves.
+            self.assertTrue(wait_for(lambda: any("Steve: destroy stopped" in line for line in caught.output)))
+        self.assertEqual(len([line for line in caught.output if "destroy stopped" in line]), 1)
+
+    def test_the_services_own_page_api_writes_trigger_changes_to_the_server_log(self):
+        key = self.root / "web-link.key"
+        key.write_bytes(Ed25519PrivateKey.generate().private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        os.chmod(key, 0o600)
+        object.__setattr__(self.service.config, "web_link_key_file", key)
+        with patch("endbotd.web_link.WebLink"):
+            self.service._start_web_link()
+        principal = self.service.web.auth.principal(self.token)
+        self.service.web_api._audit(principal, "guard", "disabled")
+        self.assertIn(("info", "Trigger guard of Alice disabled"), self.logs)
 
 
 class BotQueryTests(WebActionCase):
@@ -228,6 +462,28 @@ class ScriptTests(WebActionCase):
             self.ask(type="script.save", name="line", source=GOOD + "-- two\n", revision=first["revision"])
         self.assertNotEqual(self.ask(type="script.delete", name="line", revision=first["revision"])["code"], "ok")
         self.assertEqual(self.ask(type="script.get", name="line")["code"], "ok")
+
+    def test_a_stale_revision_is_a_conflict_whichever_check_finds_it(self):
+        with self.declared():
+            first = self.ask(type="script.save", name="line", source=GOOD, revision=None)["data"]
+            self.ask(type="script.save", name="line", source=GOOD + "-- two\n", revision=first["revision"])
+            stale = {"name": "line", "revision": first["revision"]}
+            for message in ({"type": "script.delete"}, {"type": "script.rename", "new": "next"},
+                            {"type": "script.visibility", "visibility": "shared"},
+                            {"type": "script.copy", "new": "other"},
+                            {"type": "script.run", "values": {}, "requires": []}):
+                with self.subTest(type=message["type"]):
+                    answer = self.ask(**stale, **message)
+                    self.assertEqual((answer["code"], answer["messages"]),
+                                     ("conflict", ["Script changed; reopen the menu"]))
+            # A save that gets past the page API's own check is stopped by the store, and answers the same way.
+            current = self.api._scripts.detail("line", self.service.web.auth.principal(self.token))
+            with patch.object(self.api._scripts, "detail", side_effect=[{"revision": first["revision"]}, current]):
+                raced = self.ask(type="script.save", name="line", source=GOOD + "-- three\n",
+                                 revision=first["revision"])
+        self.assertEqual((raced["code"], raced["messages"]), ("conflict", ["Script changed; reopen the menu"]))
+        self.assertEqual(raced["current"]["source"], GOOD + "-- two\n")
+        self.assertEqual(self.ask(type="script.get", name="line")["data"]["source"], GOOD + "-- two\n")
 
     def test_a_private_script_and_a_missing_one_answer_alike(self):
         store = self.service.scripts.store

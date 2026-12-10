@@ -22,11 +22,13 @@ from endbot_core import areas
 from endbot_core.commands import error_code, strip_colors
 from endbot_core.control import RuntimeControlError, bot_profiles
 from endbot_core.events import Event, render
+from endbot_core.group_forms import GroupGuard
+from endbot_core.group_results import HISTORY_SIZE
 from endbot_core.i18n import localize_error, tr
 from endbot_core.operations import EVENTS, OPERATIONS, RESERVED_BOT_NAMES, Operation
-from endbot_core.ownership import owner_key
+from endbot_core.ownership import VISIBILITIES, owner_key
 from endbot_core.principal import Principal
-from endbot_core.script_forms import TEMPLATES, ScriptGuard
+from endbot_core.script_forms import TEMPLATES, ScriptGuard, policy_text
 
 LOG_LINES = 200
 POLL_SECONDS = 2.0
@@ -47,6 +49,12 @@ MAX_FILTER_TEXT = 1024  # endbot_core.watches.MAX_AREA_TEXT: the longest area cl
 MAX_TOPIC = 200
 # Not for the web: an in-game screen, chat help, and what stays with the console.
 WEB_REFUSED_OPERATIONS = frozenset({"menu", "help", "owner"})
+# What the commands say about a name the patterns above refuse, so the page has words for it too.
+BAD_TARGET = "Invalid Bot or Group name"
+BAD_GROUP_NAME = "Group names must start with a letter/underscore and contain 1-16 letters, digits or underscores"
+BAD_SCRIPT_NAME = "Script names must start with a letter/underscore and contain 1-16 letters, digits or underscores"
+MAX_NAME = 32
+MAX_MEMBER_INDEX = 999
 _LINE = re.compile(r"(?:^|\s)script:(\d+):")
 LANGUAGES = {"en", "ja"}
 
@@ -70,7 +78,7 @@ class _Subscriber:
 class WebApi:
     def __init__(self, auth, *, commands, scripts, control, bds_up: Callable[[], bool],
                  display_name: Callable[[], str], clock: Callable[[], float] = time.time, runner=None,
-                 triggers=None) -> None:
+                 triggers=None, log: Callable[[str, str], None] | None = None) -> None:
         self._auth = auth
         self._runner = runner
         self._commands = commands
@@ -80,6 +88,8 @@ class WebApi:
         self._display_name = display_name
         self._clock = clock
         self._triggers = triggers
+        # The server log. Commands reach it through the runner; a trigger is changed here, so it is written here.
+        self._server_log = log
         self._lock = threading.Lock()
         self._logs: dict[str, deque] = {}
         # conn -> what a push needs: dropped when the connection closes, or when its session has ended.
@@ -134,20 +144,22 @@ class WebApi:
         if not isinstance(operation, dict) or not isinstance(operation.get("op"), str):
             return {"type": "result", "code": "invalid_argument"}
         name, target, params = operation["op"], operation.get("target"), operation.get("params", {})
-        if name in WEB_REFUSED_OPERATIONS or name not in OPERATIONS or not isinstance(params, dict):
+        if not isinstance(params, dict):
             return {"type": "result", "code": "invalid_argument"}
+        if name in WEB_REFUSED_OPERATIONS or name not in OPERATIONS:
+            return self._invalid(principal, "Unknown or invalid Bot action: {operation}", operation=name[:MAX_NAME])
         # A reserved word as the target would be read as that root command instead ("help status").
         if isinstance(target, str) and target.casefold() in RESERVED_BOT_NAMES:
-            return {"type": "result", "code": "invalid_argument"}
+            return self._invalid(principal, BAD_TARGET)
         try:
             argv = Operation(name, target if isinstance(target, str) else None, params).argv()
         except (ValueError, TypeError) as error:
             return self._refused(error, principal, "invalid_argument")
         return self._command(principal, argv, "bot")
 
-    def _command(self, principal: Principal, argv: list[str], root: str) -> dict:
+    def _command(self, principal: Principal, argv: list[str], root: str, record: bool = True) -> dict:
         try:
-            result = self._runner.call(argv, principal, command=root)
+            result = self._runner.call(argv, principal, command=root, record=record)
         except TimeoutError:
             return {"type": "result", "code": "timeout"}
         answer = {"type": "result", "code": result.code, "messages": [_plain(line) for line in result.messages]}
@@ -158,6 +170,12 @@ class WebApi:
         if result.data is not None:
             answer["data"] = result.data
         return answer
+
+    @staticmethod
+    def _invalid(principal: Principal, template: str, **params: object) -> dict:
+        """A name refused before it reaches a command, in the words the command would have used."""
+        return {"type": "result", "code": "invalid_argument",
+                "messages": [tr(principal.language, template, **params)]}
 
     @staticmethod
     def _refused(error: BaseException, principal: Principal, code: str | None = None) -> dict:
@@ -175,7 +193,7 @@ class WebApi:
         name = message.get("name")
         if action != "list" and action != "templates" and action != "stop" and (
                 not isinstance(name, str) or not SCRIPT_NAME.fullmatch(name)):
-            return {"type": "result", "code": "invalid_argument"}
+            return self._invalid(principal, BAD_SCRIPT_NAME)
         try:
             return self._script_action(principal, action, name, message)
         except (ValueError, RuntimeError, OSError) as error:
@@ -246,6 +264,9 @@ class WebApi:
         answer.pop("data", None)
         if answer["code"] == "ok":
             answer["data"] = self._scripts.detail(name, principal)
+        elif answer["code"] == "conflict" and revision is not None:
+            # The save that raced past the check above: the page compares against what is there now.
+            answer["current"] = self._scripts.detail(name, principal)
         return answer
 
     def _script_run(self, principal: Principal, name: str, message: dict) -> dict:
@@ -311,10 +332,12 @@ class WebApi:
                 return self._trigger_update(principal, name, owner, message)
             if action in {"enable", "disable"}:
                 trigger = getattr(triggers, action)(principal, name, owner)
+                self._audit(principal, trigger.name, "armed" if action == "enable" else "disabled")
                 return self._changed_answer(trigger, principal)
             if action == "remove":
                 trigger = triggers.get(owner, name, principal)
                 triggers.remove(principal, name, owner)
+                self._audit(principal, trigger.name, "removed")
                 return {"type": "result", "code": "ok",
                         "data": {"name": trigger.name, "owner": trigger.owner}, "messages": []}
         except (ValueError, RuntimeError, OSError) as error:
@@ -349,6 +372,7 @@ class WebApi:
                                             arguments=arguments, name=name, visibility=visibility, policy=policy)
         except (ValueError, RuntimeError, OSError) as error:
             return self._refused(error, principal)
+        self._audit(principal, trigger.name, f"armed for {trigger.kind}")
         return self._changed_answer(trigger, principal)
 
     def _trigger_update(self, principal: Principal, name: str, owner: str | None, message: dict) -> dict:
@@ -363,11 +387,19 @@ class WebApi:
         try:
             if policy is not None:
                 trigger = self._triggers.set_policy(principal, name, policy, owner)
+                self._audit(principal, trigger.name, policy_text(trigger.policy), separator=": ")
             if visibility is not None:
                 trigger = self._triggers.set_visibility(principal, name, visibility, owner)
+                self._audit(principal, trigger.name, f"is now {visibility}")
         except (ValueError, RuntimeError, OSError) as error:
             return self._refused(error, principal)
         return self._changed_answer(trigger, principal)
+
+    def _audit(self, principal: Principal, name: str, what: str, separator: str = " ") -> None:
+        """The server log line `/botscript trigger` leaves for the same change, naming who made it."""
+        if self._server_log is not None:
+            who = principal.name or principal.player_id
+            self._server_log("info", f"Trigger {name} of {who}{separator}{what}")
 
     @staticmethod
     def _changed_answer(trigger, principal: Principal) -> dict:
@@ -483,20 +515,55 @@ class WebApi:
         """Group management through /botgroup: the same rules, wording and history as in game."""
         name, bot = message.get("name"), message.get("bot")
         if not isinstance(name, str) or not GROUP_NAME.fullmatch(name):
-            return {"type": "result", "code": "invalid_argument"}
+            return self._invalid(principal, BAD_GROUP_NAME)
         if action in {"create", "delete"}:
             return self._command(principal, [action, f"#{name}"], "botgroup")
+        if action == "remove" and bot is None and "index" in message:
+            return self._group_remove_gone(principal, name, message["index"])
         if action in {"add", "remove"}:
             if not isinstance(bot, str) or not BOT_NAME.fullmatch(bot):
-                return {"type": "result", "code": "invalid_argument"}
+                return self._invalid(principal, BAD_TARGET)
             return self._command(principal, [action, f"#{name}", bot], "botgroup")
+        if action == "result":
+            # How each member answered this person's operation on the Group, 1 = the latest. The page reads it
+            # for itself, so it stays out of the history, as the status it reads does.
+            history = message.get("history", 1)
+            if type(history) is not int or not 1 <= history <= HISTORY_SIZE:
+                return {"type": "result", "code": "invalid_argument"}
+            return self._command(principal, ["result", f"#{name}", str(history)], "botgroup", record=False)
+        if action == "visibility":
+            # The Group's own visibility. `visibility` as an operation on a Group changes its member Bots instead.
+            value = message.get("visibility")
+            if not isinstance(value, str) or value not in VISIBILITIES:
+                return {"type": "result", "code": "invalid_argument"}
+            return self._command(principal, ["visibility", f"#{name}", value], "botgroup")
         return {"type": "result", "code": "unsupported"}
+
+    def _group_remove_gone(self, principal: Principal, name: str, index: object) -> dict:
+        """Take out the member at ``index`` (1 = first) whose Bot no longer exists: it has no name to remove it by.
+
+        An index means whatever stands there now, so it is taken for a missing Bot only, and the removal is pinned
+        to the members read here: a list that changed under the page is refused, not acted on.
+        """
+        if type(index) is not int or not 1 <= index <= MAX_MEMBER_INDEX:
+            return {"type": "result", "code": "invalid_argument"}
+        argv = ["remove", f"#{name}", f"#{name}[{index}]"]
+        group = next((group for group in self._commands.visible_groups(principal)
+                      if group.name.casefold() == name.casefold()), None)
+        if group is None or index > len(group.members):
+            return self._command(principal, argv, "botgroup")  # refused in the command's own words
+        profiles = self._profiles()
+        if profiles is None or group.members[index - 1] in {bot.get("identityId") for bot in profiles}:
+            return {"type": "result", "code": "conflict",
+                    "messages": [tr(principal.language, "Group changed while the menu was open; reopen the menu")]}
+        guard = GroupGuard(group.identity, group.name, members=group.members)
+        return self._command(replace(principal, group_guard=guard), argv, "botgroup")
 
     def _bot(self, principal: Principal, message: dict) -> dict:
         """One Bot's status as fields, for the page to lay out; it reads this itself, so history stays quiet."""
         name = message.get("name")
         if not isinstance(name, str) or not BOT_NAME.fullmatch(name) or name.casefold() in RESERVED_BOT_NAMES:
-            return {"type": "result", "code": "invalid_argument"}
+            return self._invalid(principal, BAD_TARGET)
         try:
             result = self._runner.call([name, "status"], principal, record=False)
         except TimeoutError:
@@ -546,21 +613,34 @@ class WebApi:
         return hashlib.sha256(json.dumps(listing, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
     def _bots(self, principal, profiles: object = ...) -> list[dict] | None:
-        """The Bots this principal may see, unknown while the runtime is down."""
+        """Every Bot, as `/bot list` gives them, unknown while the runtime is down.
+
+        Someone else's private Bot is listed and not ``controllable``: an operation on it is refused, as in game.
+        """
         profiles = self._profiles() if profiles is ... else profiles
         if profiles is None:
             return None
         ownership = self._commands.ownership
-        return [{"name": bot["name"], "state": bot["connectionState"]}
-                for bot in profiles
-                if ownership is None or ownership.visible_to("bots", bot["identityId"], principal)]
+        return [{"name": bot["name"], "state": bot["connectionState"],
+                 **self._owned(ownership, "bots", bot.get("identityId"), principal),
+                 "controllable": ownership is None or ownership.visible_to("bots", bot["identityId"], principal)}
+                for bot in profiles]
 
     def _groups(self, principal, profiles: object = ...) -> list[dict]:
         profiles = self._profiles() if profiles is ... else profiles
         names = {bot.get("identityId"): bot["name"] for bot in profiles or ()}
+        ownership = self._commands.ownership
         # A member that is gone keeps its place: in-game indexes count it too.
-        return [{"name": group.name, "members": [names.get(member) for member in group.members]}
+        return [{"name": group.name, "members": [names.get(member) for member in group.members],
+                 **self._owned(ownership, "groups", group.identity, principal)}
                 for group in self._commands.visible_groups(principal)]
+
+    @staticmethod
+    def _owned(ownership, kind: str, identity, principal) -> dict:
+        """``owner`` (the display name, never the owner key), ``visibility`` and ``own`` of a Bot or Group."""
+        if ownership is None:
+            return {"owner": None, "visibility": "shared", "own": False}
+        return ownership.shown(kind, identity, principal)
 
     def _runs(self, principal) -> list[dict]:
         return [{"id": run.identity, "name": run.name} for run in self._scripts.active(principal)]

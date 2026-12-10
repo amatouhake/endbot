@@ -33,7 +33,7 @@ from endbot_core.i18n import LocalizedError
 from endbot_core.ownership import owner_key
 from endbot_core.principal import Principal
 from endbot_core.script_params import declarations, event_parameter, inputs
-from endbot_core.script_store import FILE_OWNER
+from endbot_core.script_store import FILE_OWNER, ScriptChanged
 from endbot_core.trigger_policy import TriggerPolicy
 from endbot_core.trigger_store import Trigger, policy_from
 from endbot_core.watches import check_kind, validate_filter
@@ -614,7 +614,7 @@ class TriggerEngine:
         _, _, _, _, approved = self._approve(acting, trigger.script, trigger.kind, trigger.filter, trigger.arguments,
                                              stored=True)
         if shown is not None and set(shown) != set(approved["declaration"]):
-            raise LocalizedError("Script changed; reopen the menu")
+            raise ScriptChanged()
         with self._admit, self._state:
             current = self.store.get(trigger.owner, name)
             if (current is not None and current.status != "armed" and trigger.owner != "console"

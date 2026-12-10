@@ -15,6 +15,10 @@ BASIC_CAPABILITIES = frozenset({"act.bot", "read.world", "wait", "log"})
 DECLARED_CAPABILITIES = frozenset({"observe.chat", "observe.presence"})
 
 
+class _NoOrigin(Exception):
+    """A `~` position where nobody stands: the console, the web and a trigger have no position to count from."""
+
+
 def required(names):
     """The capabilities beyond the basic set that a ``requires {}`` list declares, sorted.
 
@@ -133,7 +137,7 @@ def arguments(schema, supplied, *, groups, bots, origin=None, event=None):
                 for axis, token in zip(("x", "y", "z"), tokens):
                     relative = token.startswith("~")
                     if relative and origin is None:
-                        raise ValueError()
+                        raise _NoOrigin()
                     coordinate = float(token[1:] or "0") if relative else float(token)
                     resolved[axis] = coordinate + (origin[axis] if relative else 0)
                     if not math.isfinite(resolved[axis]):
@@ -157,6 +161,9 @@ def arguments(schema, supplied, *, groups, bots, origin=None, event=None):
                     raise ValueError()
             elif not isinstance(value, str) or len(value.encode("utf-8")) > 4096:
                 raise ValueError()
+        except _NoOrigin:
+            raise LocalizedError("Script argument {name} must be an absolute position here (x y z, no ~)",
+                                 name=name) from None
         except (ValueError, TypeError, StopIteration, AttributeError) as error:
             raise LocalizedError("Invalid script argument: {name} ({kind})", name=name, kind=kind) from error
         result[name] = value

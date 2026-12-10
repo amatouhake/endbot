@@ -3,7 +3,7 @@
   import type { Connection } from "./api";
   import Controls from "./Controls.svelte";
   import { createDialog } from "./dialogs.svelte";
-  import { opLabel, refusalText, stateLabel, t } from "./i18n";
+  import { opLabel, ownershipLabel, refusalText, stateLabel, t } from "./i18n";
   import { href, leave, navigate } from "./route.svelte";
 
   const READ_EVERY_MS = 3000;
@@ -39,6 +39,8 @@
       || a.name.localeCompare(b.name)));
   const current = $derived(bots.find((bot) => bot.name === selected));
   const isOnline = $derived(current?.state === "online");
+  // Someone else's private Bot: listed as `/bot list` lists it, and every operation on it would be refused.
+  const locked = $derived(current?.controllable === false);
   const isGroup = $derived(selected?.startsWith("#") ?? false);
   const currentGroup = $derived(isGroup ? groups.find((group) => `#${group.name}` === selected) : undefined);
 
@@ -58,7 +60,7 @@
     const name = selected;
     detail = null;
     detailProblem = "";
-    if (!name || !active || !isOnline) return;
+    if (!name || !active || !isOnline || locked) return;
     void read(name);
     const timer = setInterval(() => {
       if (!document.hidden) void read(name);
@@ -128,12 +130,19 @@
         <p class="empty">{t("noMatches")}</p>
       {:else}
         {#each shown as bot (bot.name)}
-          <a class="item" class:current={selected === bot.name} href={href("bots", bot.name)}
-             aria-current={selected === bot.name ? "true" : undefined}
-             onclick={(event) => { event.preventDefault(); navigate("bots", bot.name); }}>
-            <span class="name">{bot.name}</span>
-            <span class="tag" class:online={bot.state === "online"}>{stateLabel(bot.state)}</span>
-          </a>
+          {#if bot.controllable === false}
+            <div class="item locked" aria-disabled="true">
+              <span class="name">{bot.name}<small>{ownershipLabel(bot)}</small></span>
+              <span class="tag" class:online={bot.state === "online"}>{stateLabel(bot.state)}</span>
+            </div>
+          {:else}
+            <a class="item" class:current={selected === bot.name} href={href("bots", bot.name)}
+               aria-current={selected === bot.name ? "true" : undefined}
+               onclick={(event) => { event.preventDefault(); navigate("bots", bot.name); }}>
+              <span class="name">{bot.name}{#if ownershipLabel(bot)}<small>{ownershipLabel(bot)}</small>{/if}</span>
+              <span class="tag" class:online={bot.state === "online"}>{stateLabel(bot.state)}</span>
+            </a>
+          {/if}
         {/each}
         {#if shownGroups.length}
           <h3 class="list-heading">{t("tabGroups")}</h3>
@@ -141,7 +150,9 @@
             <a class="item" class:current={selected === `#${group.name}`} href={href("bots", `#${group.name}`)}
                aria-current={selected === `#${group.name}` ? "true" : undefined}
                onclick={(event) => { event.preventDefault(); navigate("bots", `#${group.name}`); }}>
-              <span class="name">#{group.name}</span>
+              <span class="name">#{group.name}
+                {#if ownershipLabel(group)}<small>{ownershipLabel(group)}</small>{/if}
+              </span>
               <small>{t("members", { count: group.members.length })}</small>
             </a>
           {/each}
@@ -158,6 +169,14 @@
       <p class="empty">{t("stoppedNoOps")}</p>
     {:else if isGroup && !currentGroup}
       <p class="empty">{t("groupMissing")}</p>
+    {:else if locked}
+      <section class="card">
+        <div class="spread">
+          <h2>{selected}</h2>
+          <span class="tag" class:online={isOnline}>{stateLabel(current.state)}</span>
+        </div>
+        <p class="quiet gap-top">{t("botPrivate", { owner: current.owner ?? "?" })}</p>
+      </section>
     {:else}
       {#if isGroup}
       <section class="card">
@@ -166,9 +185,10 @@
           <a href={href("groups", currentGroup.name)}
              onclick={(event) => { event.preventDefault(); navigate("groups", currentGroup.name); }}>{t("groupManage")}</a>
         </div>
+        {#if ownershipLabel(currentGroup)}<p class="quiet">{ownershipLabel(currentGroup)}</p>{/if}
         <div class="row gap-top">
           <button class="primary" onclick={() => controls?.send("resume")}>{t("startBot")}</button>
-          <button onclick={() => controls?.send("despawn")}>{t("stopBot")}</button>
+          <button onclick={() => controls?.confirmed("despawn")}>{t("stopBot")}</button>
           <button class="danger" onclick={() => controls?.send("stop")}>{t("stopAll")}</button>
         </div>
       </section>
@@ -199,14 +219,15 @@
           <h2>{selected}</h2>
           {#if current}<span class="tag" class:online={isOnline}>{stateLabel(current.state)}</span>{/if}
         </div>
+        {#if ownershipLabel(current)}<p class="quiet">{ownershipLabel(current)}</p>{/if}
         <div class="row gap-top">
           {#if isOnline}
-            <button onclick={() => controls?.send("despawn")}>{t("stopBot")}</button>
+            <button onclick={() => controls?.confirmed("despawn")}>{t("stopBot")}</button>
             <button class="danger" onclick={() => controls?.send("stop")}>{t("stopAll")}</button>
           {:else}
             <button class="primary" onclick={() => controls?.send("resume")}>{t("startBot")}</button>
             {#if current && current.state !== "offline"}
-              <button onclick={() => controls?.send("despawn")}>{t("stopBot")}</button>
+              <button onclick={() => controls?.confirmed("despawn")}>{t("stopBot")}</button>
             {/if}
           {/if}
         </div>

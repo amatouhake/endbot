@@ -129,6 +129,8 @@ class AsyncCommandRunner:
             result = execute(arguments, principal)
             if record:
                 self._report(principal, arguments, command, result)
+            # The caller shows the answer itself; the server log keeps the same audit line a typed command leaves.
+            self._deliver(principal, result, chat=False)
             return result
 
         with self._lock:

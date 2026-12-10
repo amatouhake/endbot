@@ -57,6 +57,15 @@ class Script:
         return self.owner == FILE_OWNER
 
 
+class ScriptChanged(LocalizedError):
+    """The script is not the revision the caller read: a conflict wherever it is found, not a bad argument."""
+
+    code = "conflict"
+
+    def __init__(self):
+        super().__init__("Script changed; reopen the menu")
+
+
 def script_name(value):
     """A valid script name; scripts follow the Group name rules but say so in their own words."""
     try:
@@ -195,7 +204,7 @@ class ScriptStore:
             self._stored(name, must_exist=False)
             current = self._scripts.get(name.casefold())
             if expected != (current.revision if current else None):
-                raise LocalizedError("Script changed; reopen the menu")
+                raise ScriptChanged()
             if current is None and len(self._scripts) >= self.config.max_scripts:
                 raise LocalizedError("Stored script limit reached")
             now = int(time.time())
@@ -223,7 +232,7 @@ class ScriptStore:
         with self._lock:
             script = self._stored(name)
             if script.revision != expected:
-                raise LocalizedError("Script changed; reopen the menu")
+                raise ScriptChanged()
             # Visibility is not a source change: keep the revision so open menus stay valid.
             self._save({**self._scripts, name.casefold(): replace(script, visibility=visibility)})
 
@@ -234,7 +243,7 @@ class ScriptStore:
             if script.file:
                 raise LocalizedError("File scripts have no owner; the file is the source")
             if script.revision != revision:
-                raise LocalizedError("Script changed; reopen the menu")
+                raise ScriptChanged()
             # Ownership is not a source change: keep the revision and the bounded history.
             self._save({**self._scripts, script.name.casefold(): replace(script, owner=owner, owner_name=owner_name)})
 
@@ -244,7 +253,7 @@ class ScriptStore:
         with self._lock:
             script = self._stored(name)
             if script.revision != expected:
-                raise LocalizedError("Script changed; reopen the menu")
+                raise ScriptChanged()
             if new_name.casefold() != name.casefold() and new_name.casefold() in self._all():
                 raise LocalizedError("Script {name} already exists", name=new_name)
             scripts = {k: v for k, v in self._scripts.items() if k != name.casefold()}
@@ -254,7 +263,7 @@ class ScriptStore:
         with self._lock:
             script = self._stored(name)
             if script.revision != expected:
-                raise LocalizedError("Script changed; reopen the menu")
+                raise ScriptChanged()
             self._save({k: v for k, v in self._scripts.items() if k != name.casefold()})
 
     def _stored(self, name, must_exist=True):

@@ -214,6 +214,10 @@ JA: dict[str, str] = {
     "Bot {name} is now {visibility}": "Bot {name} を{visibility}にしました",
     "Bot {name} now belongs to {owner}": "Bot {name} の持ち主は {owner} になりました",
     "Only the console can change owners": "持ち主を変更できるのはコンソールだけです",
+    "yours ({visibility})": "自分のもの ({visibility})",
+    "owner {owner} ({visibility})": "持ち主 {owner} ({visibility})",
+    "no owner ({visibility})": "持ち主なし ({visibility})",
+    "Group: {ownership}": "グループ: {ownership}",
     "{gamertag} is not a known player; they must have joined or be a controller":
         "{gamertag} は不明なプレイヤーです。参加したことがあるか、コントローラーである必要があります",
     "Ownership is unavailable; see the server log":
@@ -223,6 +227,10 @@ JA: dict[str, str] = {
         "コンソールから /botgroup owner #{name} <GamerTag> で持ち主を割り当ててください",
     "Only {owner} or the console can change the visibility of Group {name}":
         "グループ {name} の公開範囲を変えられるのは {owner} とコンソールだけです",
+    "Only {owner} or the console can delete Group {name}":
+        "グループ {name} を削除できるのは {owner} とコンソールだけです",
+    "Only {owner} or the console can remove the last member of Group {name}":
+        "グループ {name} の最後のメンバーを外せるのは {owner} とコンソールだけです",
     "Group {name} is now {visibility}": "グループ {name} を{visibility}にしました",
     "Group {name} now belongs to {owner}": "グループ {name} の持ち主は {owner} になりました",
     "accepted": "受付",
@@ -1002,6 +1010,8 @@ JA.update({
     "Too many script arguments": "スクリプトの引数が多すぎます",
     "Unknown script argument": "不明なスクリプト引数です",
     "Invalid script argument: {name} ({kind})": "スクリプト引数が正しくありません: {name} ({kind})",
+    "Script argument {name} must be an absolute position here (x y z, no ~)":
+        "スクリプト引数 {name} には、ここでは絶対座標 (x y z、~ なし) を指定してください",
     "scripting runner not built/installed": "スクリプト実行プログラムがビルドまたはインストールされていません",
     "Script protocol frame too large": "スクリプトの通信データが上限を超えています",
     "Script stopped or time limit reached": "スクリプトが停止されたか、制限時間に達しました",
@@ -1319,6 +1329,7 @@ JA.update({
     "Arguments: {arguments}": "引数: {arguments}",
     "Policy: {policy}": "ポリシー: {policy}",
     "Stats: {stats}": "統計: {stats}",
+    "Last error: {error}": "最後のエラー: {error}",
     "Triggers...": "トリガー...",
     "+ New trigger...": "+ 新しいトリガー...",
     "Back to scripts": "スクリプトに戻る",

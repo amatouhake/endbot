@@ -40,6 +40,7 @@ OTHER_XUID = "2535400000000002"
 OTHER_PLAYER = "00000000-0000-4000-8000-0000000000b2"
 BOT_A = "00000000-0000-4000-8000-00000000000a"
 BOT_B = "00000000-0000-4000-8000-00000000000b"
+GROUP = "00000000-0000-4000-8000-0000000000c1"
 
 
 class FakeAuth:
@@ -90,7 +91,7 @@ class WebApiTests(unittest.TestCase):
         self.control = FakeControl()
         self.groups_seen = []
         self.runs_for = []
-        group = SimpleNamespace(name="miners", members=(BOT_A, "gone"))
+        group = SimpleNamespace(name="miners", members=(BOT_A, "gone"), identity=GROUP)
         commands = SimpleNamespace(ownership=self.ownership,
                                    visible_groups=lambda principal: self.groups_seen.append(principal) or (group,))
         run = SimpleNamespace(identity="r1", name="line")
@@ -114,12 +115,32 @@ class WebApiTests(unittest.TestCase):
         data = answer["data"]
         self.assertEqual((data["displayName"], data["bds"], data["gamertag"], data["role"]),
                          ("Mine", "up", "Alice", "controller"))
-        self.assertEqual(data["groups"], [{"name": "miners", "members": ["Shared", None]}])
+        self.assertEqual(data["groups"], [{"name": "miners", "members": ["Shared", None], "owner": None,
+                                           "visibility": "shared", "own": False}])
         self.assertEqual(data["runs"], [{"id": "r1", "name": "line"}])
 
-    def test_someone_elses_private_bot_is_not_listed(self):
-        names = [bot["name"] for bot in self.ask(type="query", what="bots")["data"]]
-        self.assertEqual(names, ["Shared"])
+    def test_someone_elses_private_bot_is_listed_and_not_controllable(self):
+        # `/bot list` names every Bot, so the page does too; operating a private one is refused as in game.
+        self.assertEqual(self.ask(type="query", what="bots")["data"], [
+            {"name": "Shared", "state": "online", "owner": None, "visibility": "shared", "own": False,
+             "controllable": True},
+            {"name": "Private", "state": "offline", "owner": "Bob", "visibility": "private", "own": False,
+             "controllable": False},
+        ])
+
+    def test_owners_are_shown_by_name_and_never_by_key(self):
+        self.ownership.set_owner("bots", BOT_A, f"xuid:{XUID}", "Alice")
+        self.ownership.set_owner("groups", GROUP, f"xuid:{OTHER_XUID}", None)
+        self.ownership.set_visibility("groups", GROUP, "shared")
+        data = self.ask(type="query", what="status")["data"]
+        shared = data["bots"][0]
+        self.assertEqual((shared["owner"], shared["visibility"], shared["own"], shared["controllable"]),
+                         ("Alice", "shared", True, True))
+        group = data["groups"][0]
+        self.assertEqual((group["owner"], group["visibility"], group["own"]), ("?", "shared", False))
+        text = json.dumps(data)
+        self.assertNotIn(OTHER_XUID, text)
+        self.assertNotIn("xuid:", text)
 
     def test_visibility_is_asked_as_the_web_principal(self):
         self.ask(type="query", what="groups")
@@ -223,12 +244,14 @@ class WebApiTests(unittest.TestCase):
         self.api.poll()
         self.assertEqual(self.pushed[-1]["data"]["bds"], "down")
         self.assertEqual(len(self.pushed), 3)
-        self.assertEqual([bot["state"] for bot in self.pushed[-1]["data"]["bots"]], ["offline"])
+        self.assertEqual([(bot["name"], bot["state"]) for bot in self.pushed[-1]["data"]["bots"]],
+                         [("Shared", "offline"), ("Private", "offline")])
 
-    def test_a_subscriber_hears_only_what_it_may_see(self):
+    def test_a_subscriber_hears_which_bots_it_may_operate(self):
         self.ask(type="subscribe", topic="status")
         self.api.poll()
-        self.assertEqual([bot["name"] for bot in self.pushed[0]["data"]["bots"]], ["Shared"])
+        self.assertEqual([(bot["name"], bot["controllable"]) for bot in self.pushed[0]["data"]["bots"]],
+                         [("Shared", True), ("Private", False)])
 
     def test_a_command_result_joins_this_players_history_and_reaches_the_page(self):
         self.ask(type="subscribe", topic="log")
@@ -420,6 +443,36 @@ class TriggerWebApiTests(unittest.TestCase):
             self.engine.disable(self.bob(), "guard", f"xuid:{XUID}")
         answer = self.ask_bob(type="trigger.disable", name="guard", owner=f"xuid:{XUID}")
         self.assertEqual((answer["code"], answer["messages"]), ("invalid_argument", [str(caught.exception)]))
+
+    def test_trigger_changes_from_the_web_are_logged_as_the_typed_commands_log_them(self):
+        logged = []
+        self.api._server_log = lambda level, line: logged.append((level, line))
+        self.create(kind="schedule", filter={"every": "10m"})
+        self.ask(type="trigger.disable", name="guard")
+        self.ask(type="trigger.enable", name="guard")
+        self.ask(type="trigger.update", name="guard", policy={"cooldown": 30}, visibility="shared")
+        # A refusal changed nothing, so it leaves no line.
+        self.ask_bob(type="trigger.disable", name="guard", owner=f"xuid:{XUID}")
+        self.ask(type="trigger.remove", name="guard")
+        self.assertEqual(logged, [("info", line) for line in (
+            "Trigger guard of Alice armed for schedule",
+            "Trigger guard of Alice disabled",
+            "Trigger guard of Alice armed",
+            "Trigger guard of Alice: concurrency skip, cooldown 30, startsPerMinute 10, queue 4",
+            "Trigger guard of Alice is now shared",
+            "Trigger guard of Alice removed",
+        )])
+        # The same words `/botscript trigger` writes to the log.
+        self.scripts.triggers = self.engine
+        typed = [self.scripts.execute(argv, self.alice).log_messages[0] for argv in (
+            ["trigger", "add", "guard", "schedule", "every=10m", "name=guard"],
+            ["trigger", "disable", "guard"],
+            ["trigger", "enable", "guard"],
+            ["trigger", "set", "guard", "cooldown=30"],
+            ["trigger", "visibility", "guard", "shared"],
+            ["trigger", "remove", "guard"],
+        )]
+        self.assertEqual(typed, [line for _, line in logged])
 
     def test_a_subscription_hears_state_changes_until_it_unsubscribes(self):
         self.create()

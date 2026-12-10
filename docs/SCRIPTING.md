@@ -542,6 +542,11 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 - Pass an entity's `selector` (`"@9"`) to `:interact(e.selector)` or `:attack(e.selector)`. Entities always take `@`.
 - Repetition uses the final options table: `bot:interact("@cow", {count=5})`,
   `bot:attack("@zombie", {interval=20, ticks=200})`, `bot:destroy("oak_log", {count=10})`.
+- Every `interact` target repeats the same way: `bot:interact({mode="continuous", count=16})` at the crosshair,
+  `bot:interact(1, 64, 2, {interval=20})`, `bot:interact("chest", {interval=20, ticks=200})`. Each returns an
+  `interact` job. A block or the crosshair is clicked at most once every 4 ticks
+  ([why](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities)).
+- `count` also ends a repeating `jump` (jumps) and a crosshair `attack` (hits): `bot:jump({interval=10, count=3})`.
 
 ### World queries
 

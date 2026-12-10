@@ -659,6 +659,8 @@ UNREACHABLE_POLL_LIMIT = 50
 # Polls a loop may wait for a target before it tells the operator once (about 2 seconds);
 # the short gap after each broken block never reaches it.
 WAITING_NOTICE_POLLS = 10
+# The poll worker looks at an @entity repeat on every this many polls (about once a second).
+ENTITY_WATCH_POLLS = 5
 # A malformed batch result is an internal protocol fault; the loop ends with this unlocalized reason.
 MINING_BATCH_RESULT_ERROR = "resolve_mining_batch returned an unexpected result"
 
@@ -1290,6 +1292,7 @@ class BotCommandService:
         self._input_watches = {}
         # Per watch entry: consecutive polls without a click, then whether its notice was sent.
         self._input_waiting = {}
+        self._input_polls = 0
 
     def check_seat(self, name: str) -> None:
         """Refuse a new Bot session that would take a slot kept for players.
@@ -1476,9 +1479,14 @@ class BotCommandService:
         notices = []
         with self._mining_lock:
             watches = tuple(self._input_watches.items())
+        # An entity repeat needs no click and no lease: one look a second is enough to see it wait.
+        self._input_polls += 1
+        look = self._input_polls % ENTITY_WATCH_POLLS == 0
         requests, pending = [], []
         for key, entry in watches:
             name, identity, channel, job, source, target, area, _ = entry
+            if target is None and not look:
+                continue
             try:
                 if target is not None and not authorize(source):
                     # Each click is resolved for this player, so it ends with their permission.
@@ -1503,7 +1511,8 @@ class BotCommandService:
                     continue
                 state = ((status.get("inputs") or {}).get("actions") or {}).get(channel) or {}
                 if target is None:
-                    if state.get("waiting") and self._input_waited(key, entry, True) == 1:
+                    # Said once, then the runtime keeps the job by itself.
+                    if state.get("waiting") and self._take_input_watch(key, entry):
                         notices.append(self._input_waiting_notice(entry))
                 elif state.get("due"):
                     pending.append((key, entry, len(requests)))
@@ -1590,8 +1599,7 @@ class BotCommandService:
         if noticed:
             return 0
         count = count + 1 if waiting else 0
-        limit = 1 if entry[5] is None else WAITING_NOTICE_POLLS
-        self._input_waiting[key] = (entry, count, count >= limit)
+        self._input_waiting[key] = (entry, count, count >= WAITING_NOTICE_POLLS)
         return count
 
     @staticmethod
@@ -1744,8 +1752,11 @@ class BotCommandService:
     def close(self) -> None:
         with self._mining_lock:
             keys = tuple(self._mining_loops)
+            watches = tuple(self._input_watches.items())
         for key in keys:
             self._end_mining_loop(key)
+        for key, entry in watches:
+            self._end_input_watch(key, entry)
 
     def execute_operation(self, operation: Operation, sender=None) -> CommandResult:
         """The typed entry: run ``operation`` for the principal ``sender``.

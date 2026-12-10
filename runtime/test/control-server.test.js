@@ -296,3 +296,18 @@ test('light profiles and large group batches fit the control protocol', async t 
   assert.equal(batch.result.results.length, 600)
   assert.equal(batch.result.results[5].result.identityId, profiles[5].identityId)
 })
+
+test('supply passes a job and its one click to the lifecycle', async () => {
+  const token = 'a'.repeat(43)
+  const calls = []
+  const lifecycle = { supply: (name, click) => { calls.push([name, click]); return { name, current: true } } }
+  const server = new ControlServer({ host: '127.0.0.1', port: 0, token, lifecycle })
+  await server.listen()
+  test.after(() => server.close())
+  const block = { blockPosition: [1, 64, 2], blockRuntimeId: 42, face: 1 }
+  const response = await request(server.port, {
+    version: 1, id: 'supply', token, method: 'supply', params: { name: 'Alice', job: 7, block, unrelated: true }
+  })
+  assert.equal(response.result.current, true)
+  assert.deepEqual(calls, [['Alice', { job: 7, block, entity: undefined }]])
+})

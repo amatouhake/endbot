@@ -248,10 +248,10 @@ class ScreenTests(unittest.TestCase):
             ("Selected one / stack...", (1,), [("Alice", "drop", "stack")]),
             ("Chunk radius...", (False, 16.0), [("Alice", "radius", "16")]),
             ("Chunk radius...", (True, 16.0), [("Alice", "radius", "default")]),
-            ("Spawn at coordinates...", (2, "~1 64 ~2", 0), [("Alice", "spawn", "at", "~1", "64", "~2")]),
-            ("Spawn at coordinates...", (2, "1 64 2", 2), [("Alice", "spawn", "at", "1", "64", "2", "in", "nether")]),
+            ("Spawn at...", (2, "~1 64 ~2", 0), [("Alice", "spawn", "at", "~1", "64", "~2")]),
+            ("Spawn at...", (2, "1 64 2", 2), [("Alice", "spawn", "at", "1", "64", "2", "in", "nether")]),
             # A player is where they are: the dimension choice is for coordinates only.
-            ("Spawn at coordinates...", (1, "~ ~ ~", 3), [("Alice", "spawn", "at", "'Some Name'")]),
+            ("Spawn at...", (1, "~ ~ ~", 3), [("Alice", "spawn", "at", "'Some Name'")]),
             ("Interact with entity...", (" @Cow ",), [("Alice", "interact", "@cow")]),
         ]
         actions.update(buttons(forms.drop_screen("Alice")))

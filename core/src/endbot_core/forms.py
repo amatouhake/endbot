@@ -267,7 +267,7 @@ def bot_screen(
     lifecycle = [
         Button(label("Resume (where it was)"), run((name, "resume"))),
         Button(label("Spawn here"), run((name, "spawn"))),
-        Button(label("Spawn at coordinates..."),
+        Button(label("Spawn at..."),
                Show(spawn_at_modal(name, lang, tuple(p for p in players if p != name)))),
         Button(label("Reconnect"), run((name, "reconnect"))),
         Button(label("Despawn..."), Show(despawn_confirm(name, lang))),

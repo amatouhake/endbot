@@ -370,7 +370,7 @@ Move a Bot to a player, coordinates, or another dimension.
 - Dimensions: `overworld`, `nether` and `end` (their Minecraft namespaced IDs), or a raw namespaced ID.
 - `in <dimension>` comes last, as in `spawn`. The dimension may also lead: `tp in <dimension> <x> <y> <z>` and
   `spawn in <dimension> at <x> <y> <z>` mean the same.
-- The **Teleport...** and **Spawn at coordinates...** forms have a **Dimension** list for coordinates. Its first
+- The **Teleport...** and **Spawn at...** forms have a **Dimension** list for coordinates. Its first
   choice writes no `in <dimension>`; with a player chosen as the destination it is not used.
 - `~` in the destination and in `facing` are measured from the same moment.
 - `facing <yaw> <pitch>` sets the angles ([Looking](#looking)). `facing <x> <y> <z>` turns the Bot's eyes to that

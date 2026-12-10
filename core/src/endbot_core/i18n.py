@@ -137,7 +137,7 @@ JA: dict[str, str] = {
     "Members {count}, online {online}": "メンバー {count} 体、オンライン {online} 体",
     "Members {count} - page {page}/{pages}. Open a member for individual operations.":
         "メンバー {count} 体 - {page}/{pages} ページ。各メンバーを開くと単体操作ができます。",
-    "Spawn at coordinates...": "座標を指定してスポーン...",
+    "Spawn at...": "場所を指定して出す (spawn at)...",
     "Status": "状態を表示",
     "List inventory": "持ち物を表示",
     "inventory: {items}": "持ち物: {items}",

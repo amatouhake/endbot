@@ -35,6 +35,15 @@ describe("the shared field generator", () => {
     expect(choicesOf(dimension.name, dimension.spec)).toEqual(["overworld", "nether", "end"]);
   });
 
+  it("offers a filter's choices with a blank, since every filter is optional", () => {
+    const fields = filterFields({ bot: { type: "bot" }, job: { type: "string", choices: ["move", "tp", "mining"] } });
+    const job = fields.find((field) => field.name === "job")!;
+    expect(choicesOf(job.name, job.spec)).toEqual(["move", "tp", "mining"]);
+    expect(job.blank).toBe(true);
+    expect(fields.find((field) => field.name === "bot")?.blank).toBe(false);
+    expect(filterValues(fields, { bot: "Alice", job: "" })).toEqual({ bot: "Alice" });
+  });
+
   it("sends an area as the clause text the server takes", () => {
     const fields = filterFields(BLOCK_CHANGE.filters, BLOCK_CHANGE.require);
     expect(filterValues(fields, { area: "0 64 0 3 65 3", dimension: "overworld" }))

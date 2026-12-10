@@ -1123,7 +1123,8 @@ and the Bot name.
 - An unowned Group stays shared and is refused with a pointer to `owner`.
 - Only the console reassigns a Group's owner; the GamerTag must be an online player or a controller.
 - A private Group is left out of other players' lists and is "not found" for them.
-- Only the owner or the console deletes a Group or removes its last member. A Group with no owner has no such limit.
+- Only the owner or the console deletes a Group. They remove any member; another controller removes only a Bot of
+  their own, and never the last member. A Group with no owner has no such limit.
 
 The full Group behavior: [GROUPS.md](GROUPS.md).
 

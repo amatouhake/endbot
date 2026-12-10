@@ -30,8 +30,12 @@
   const outside = $derived(((status?.bots ?? []) as any[])
     .map((bot) => bot.name as string)
     .filter((name) => !current?.members.includes(name)));
-  // Deleting or emptying a Group is its owner's; a Group with no owner, or an endbotd that does not say, limits nobody.
+  // Deleting a Group, or taking out any member, is its owner's; a Group with no owner, or an endbotd that does not say, limits nobody.
   const deletable = $derived(!current || current.own === true || current.owner == null);
+
+  /** Anyone takes a Bot of their own out of a Group, short of emptying it; the rest is the owner's. */
+  const own = (name: string): boolean =>
+    ((status?.bots ?? []) as any[]).some((bot) => bot.name === name && bot.own === true);
 
   const exists = $derived(current !== undefined);
 
@@ -167,14 +171,14 @@
                 {#if member === null}
                   <span class="quiet">{t("memberGone")}</span>
                   <!-- It has no name left to remove it by, so the page names its place, as `#group[n]` does. -->
-                  {#if deletable || current.members.length > 1}
+                  {#if deletable}
                     <button disabled={busy} onclick={() => ask("group.remove", { name: selected, index: index + 1 })}>
                       {t("groupRemove")}
                     </button>
                   {/if}
                 {:else}
                   <a href={href("bots", member)} onclick={(event) => { event.preventDefault(); navigate("bots", member); }}>{member}</a>
-                  {#if deletable || current.members.length > 1}
+                  {#if deletable || (current.members.length > 1 && own(member))}
                     <button disabled={busy}
                             onclick={() => ask("group.remove", { name: selected, bot: member })}>{t("groupRemove")}</button>
                   {/if}

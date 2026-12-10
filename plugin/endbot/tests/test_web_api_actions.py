@@ -436,6 +436,26 @@ class ScriptTests(WebActionCase):
                 self.assertEqual(self.ask(type="script.get", name=name)["code"], "invalid_argument")
                 self.assertEqual(self.ask(type="script.delete", name=name)["code"], "invalid_argument")
 
+    def test_the_first_check_of_a_script_name_is_the_stores_rule(self):
+        # What the store would refuse is refused before anything runs, in the store's words.
+        for name in ("a-b", "x" * 17, "9lives"):
+            with self.subTest(name=name):
+                answer = self.ask(type="script.get", name=name)
+                self.assertEqual(answer["code"], "invalid_argument")
+                self.assertIn("Script names must start with a letter/underscore", answer["messages"][0])
+                self.assertEqual(self.ask(type="script.save", name=name, source=GOOD, revision=None)["code"],
+                                 "invalid_argument")
+        with self.declared():
+            self.assertEqual(self.ask(type="script.save", name="_" + "x" * 15, source=GOOD, revision=None)["code"],
+                             "ok")
+            self.ask(type="script.save", name="line", source=GOOD, revision=None)
+        self.assertNotEqual(self.ask(type="script.rename", name="line", new="new-name")["code"], "ok")
+        self.assertIsNotNone(self.service.scripts.store.get("line"))
+
+    def test_a_run_is_still_stopped_by_its_id(self):
+        # A run id is twelve hex digits, which is no script name; stopping one that is gone is not a bad argument.
+        self.assertNotEqual(self.ask(type="script.stop", run="0123456789ab")["code"], "invalid_argument")
+
     def test_copy_rename_visibility_restore_and_delete_use_the_in_game_rules(self):
         with self.declared():
             first = self.ask(type="script.save", name="line", source=GOOD, revision=None)["data"]

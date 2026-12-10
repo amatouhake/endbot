@@ -316,12 +316,13 @@ class GroupCommandService(BotCommandService):
         if page > max(1, (len(group.members) + PAGE_SIZE - 1) // PAGE_SIZE):
             raise LocalizedError("Group member page is out of range")
         profiles = self._profiles(sender)
+        manageable = self.ownership is None or self.ownership.is_owner("groups", group.identity, sender)
         members = tuple({**profiles.get(identity, {"name": "?", "connectionState": "missing"}),
-                         "identityId": identity, "index": index}
+                         "identityId": identity, "index": index,
+                         "removable": manageable or self._removable(sender, group, identity, profiles)}
                         for index, identity in enumerate(group.members, 1))
         available = tuple(sorted((bot for identity, bot in profiles.items() if identity not in group.members),
                                  key=lambda bot: bot["name"].casefold()))
-        manageable = self.ownership is None or self.ownership.is_owner("groups", group.identity, sender)
         return CommandResult(True, view=GroupView(group.identity, group.name, members, available, page,
                                                   manageable=manageable, owned=self.group_owned(group, sender)))
 
@@ -411,6 +412,29 @@ class GroupCommandService(BotCommandService):
             return
         entry = self.ownership.get("groups", group.identity)
         raise OwnershipRefused(template, owner=entry.owner_name or "?", name=group.name)
+
+    def _removable(self, sender, group, identity: str, profiles=None) -> bool:
+        """Whether ``sender`` may take this member out without owning the Group: their own Bot, and not the last one.
+
+        A member whose Bot is gone is nobody's, so it stays with the Group's owner and the console.
+        """
+        if len(group.members) < 2:
+            return False
+        profiles = self._profiles(sender) if profiles is None else profiles
+        return identity in profiles and self.ownership.shown("bots", identity, sender)["own"]
+
+    def _may_remove(self, sender, group, identity: str) -> None:
+        """Members leave a Group by its owner or the console; anyone else takes out only a Bot of their own."""
+        if self.ownership is None or self.ownership.is_owner("groups", group.identity, sender):
+            return
+        if identity not in group.members:
+            return  # The store gives the ordinary answer for a Bot that is not a member.
+        if group.members == (identity,):
+            # Taking out the last member empties the Group, which is as final for its owner as a delete.
+            self._owner_only(sender, group, "Only {owner} or the console can remove the last member of Group {name}")
+        if not self._removable(sender, group, identity):
+            self._owner_only(sender, group,
+                             "Only {owner} or the console can remove a Bot that is not yours from Group {name}")
 
     def _group_owner(self, sender, reference, gamertag, lang):
         """`owner #group <GamerTag>`: the console reassigns a Group's owner (4c)."""
@@ -505,10 +529,8 @@ class GroupCommandService(BotCommandService):
                         candidates = {name.casefold(): identity for name, identity in guard.candidates}
                         if candidates.get(target.casefold()) != identity:
                             raise LocalizedError("Bot changed while the menu was open; reopen the menu")
-                if operation == "remove" and group.members == (str(UUID(identity)),):
-                    # Taking out the last member empties the Group, which is as final for its owner as a delete.
-                    self._owner_only(sender, group,
-                                     "Only {owner} or the console can remove the last member of Group {name}")
+                if operation == "remove":
+                    self._may_remove(sender, group, str(UUID(identity)))
                 self._check(sender)
                 getattr(self._store(sender), operation)(name, identity)
                 template = "add: {target}" if operation == "add" else "remove: {target}"

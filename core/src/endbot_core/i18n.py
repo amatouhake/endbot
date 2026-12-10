@@ -1295,6 +1295,9 @@ JA.update({
         "トリガー {name} を変更できるのは所有者 {owner} だけです",
     "A controller may have at most {limit} armed triggers":
         "1 人のコントローラーが持てる有効なトリガーは最大 {limit} 個です",
+    "No Bot is named {bot}: trigger {name} is armed, but its bot filter matches nothing until a Bot has that name":
+        "{bot} という名前の Bot はありません。トリガー {name} は有効になりましたが、"
+        "その名前の Bot ができるまで、bot フィルターは何にも一致しません",
     "A controller may store at most {limit} triggers, armed or not; remove one to add another":
         "1 人のコントローラーが保存できるトリガーは、有効でないものも含めて最大 {limit} 個です。"
         "追加するには、どれかを削除してください",

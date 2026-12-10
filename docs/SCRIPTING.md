@@ -794,6 +794,9 @@ end
   (`"3"`) are refused. Write the coordinates.
 - Other filters are `name=value`. For `block.change` they are `dimension` (default `overworld`), `from` and `to`.
   Block names may omit `minecraft:`.
+- A `bot=` filter that names no existing Bot is not refused: the trigger is added, and the reply (in chat, after
+  the form's Add and on the web) warns you, because a misspelt name would never match. `player=` is not checked,
+  since the player may only be offline. A Bot renamed later is not followed: the filter keeps the old name.
 - `--` separates the script arguments, which are stored as strings exactly as `/botscript run` takes them.
 - The name defaults to the script name.
 - A trigger is private unless `visibility=shared`, which only makes it visible in other people's `list` and `show`;

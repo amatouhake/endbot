@@ -182,6 +182,10 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - The script declares `param.event("event")` in `params{}`; binding a script without it is refused. A manual run gets
   `a.event = nil`, so one script works both ways. `a.event` carries the payload, `kind` and `missed`.
 - `arguments` are validated against the params schema at approval, like a form run.
+- A `bot` filter is a name, compared without case (E1). When a trigger is made with one that names no existing
+  Bot, it is made and whoever made it is warned, on every surface: a misspelt name never matches and nothing else
+  would say so. It is never refused, a `player` filter is not checked (the player may be offline), and a Bot
+  renamed later is not followed.
 - Ownership follows PERMISSIONS: the owner enables, disables and removes the trigger and changes its policy and
   visibility; `shared` only makes the trigger visible in other people's lists; the console can do everything and
   reassign owners.

@@ -28,7 +28,7 @@ from endbot_core.i18n import localize_error, tr
 from endbot_core.operations import EVENTS, OPERATIONS, RESERVED_BOT_NAMES, Operation
 from endbot_core.ownership import VISIBILITIES, owner_key
 from endbot_core.principal import Principal
-from endbot_core.script_forms import TEMPLATES, ScriptGuard, policy_text
+from endbot_core.script_forms import TEMPLATES, ScriptGuard, policy_text, unknown_bot_text
 
 LOG_LINES = 200
 POLL_SECONDS = 2.0
@@ -376,7 +376,12 @@ class WebApi:
         except (ValueError, RuntimeError, OSError) as error:
             return self._refused(error, principal)
         self._audit(principal, trigger.name, f"armed for {trigger.kind}")
-        return self._changed_answer(trigger, principal)
+        answer = self._changed_answer(trigger, principal)
+        # A `bot` filter that names no Bot is made all the same (#306 Q-C2); the page shows the first message.
+        for bot in self._triggers.unknown_bots(trigger):
+            answer["messages"].append(unknown_bot_text(bot, trigger.name, principal.language))
+            self._audit(principal, trigger.name, f"no Bot is named {bot}", separator=": ")
+        return answer
 
     def _trigger_update(self, principal: Principal, name: str, owner: str | None, message: dict) -> dict:
         policy, visibility = message.get("policy"), message.get("visibility")

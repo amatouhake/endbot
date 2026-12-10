@@ -577,6 +577,26 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(engine.create(OWNER, script="guard", kind="block.change", filter_=AREA,
                                        name="more").status, "armed")
 
+    def test_a_bot_filter_that_names_no_bot_is_made_and_reported(self):
+        # #306 Q-C2: a misspelt name never matched and nothing said so. It warns; it never refuses.
+        self.inputs.control.bots["Miner"] = {"identityId": "00000000-0000-4000-8000-000000000001",
+                                             "name": "Miner", "desiredState": "online",
+                                             "connectionState": "online"}
+        made = self.engine.create(OWNER, script="guard", kind="bot.online", filter_={"bot": "Minor"}, name="typo")
+        self.assertEqual((made.status, self.engine.unknown_bots(made)), ("armed", ["Minor"]))
+        # Compared without case, as the filter matches.
+        known = self.engine.create(OWNER, script="guard", kind="job.finished", filter_={"bot": "mInEr"}, name="ok")
+        self.assertEqual(self.engine.unknown_bots(known), [])
+        # No bot filter, a player filter and a kind without one: nothing to say.
+        self.declaration = Declaration(list(EVENT_SCHEMA), ("observe.presence",))
+        player = self.engine.create(OWNER, script="guard", kind="player.join", filter_={"player": "Nobody"},
+                                    name="player")
+        every = self.engine.create(OWNER, script="guard", kind="bot.online", name="every")
+        self.assertEqual((self.engine.unknown_bots(player), self.engine.unknown_bots(every)), ([], []))
+        # The Bots cannot be read: no warning, and nothing raised.
+        with patch.object(self.inputs.control, "request", side_effect=RuntimeError("runtime down")):
+            self.assertEqual(self.engine.unknown_bots(made), [])
+
     def test_arguments_are_checked_when_the_trigger_is_armed(self):
         self.declaration = Declaration([*EVENT_SCHEMA, {"name": "n", "type": "number"}], ())
         with self.assertRaisesRegex(LocalizedError, "Invalid script argument"):

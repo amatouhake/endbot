@@ -28,6 +28,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from endbot_core.control import bot_profiles
 from endbot_core.events import Event, reason as reason_data
 from endbot_core.i18n import LocalizedError
 from endbot_core.ownership import owner_key
@@ -608,6 +609,25 @@ class TriggerEngine:
         created = self.store.get(owner, trigger.name)
         self._changed(created)
         return created
+
+    def unknown_bots(self, trigger: Trigger) -> list[str]:
+        """The values of ``trigger``'s ``bot`` filters that name no existing Bot (#306 Q-C2).
+
+        Compared without case, as the filter matches. This is only for a warning when the trigger is made: a
+        misspelt name never matches and nothing else says so. It never refuses, so it is empty when the Bots
+        cannot be read. A ``player`` filter is not checked: the player may simply be offline. A Bot renamed
+        later is not followed.
+        """
+        fields = self.hub.kinds.get(trigger.kind, {}).get("filters", {})
+        names = [value for field, value in trigger.filter.items()
+                 if fields.get(field, {}).get("type") == "bot" and isinstance(value, str)]
+        if not names:
+            return []
+        try:
+            known = {str(bot.get("name", "")).casefold() for bot in bot_profiles(self.scripts.inputs)}
+        except Exception:  # noqa: BLE001 - a warning that cannot be worked out is not given; nothing is refused
+            return []
+        return [name for name in names if name.casefold() not in known]
 
     def enable(self, principal: Principal, name: str, owner: str | None = None, *,
                shown: tuple[str, ...] | None = None) -> Trigger:

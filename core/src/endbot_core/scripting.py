@@ -16,6 +16,7 @@ from endbot_core.commands import (
     ERROR,
     INPUT_JOBS,
     RESET,
+    WARNING,
     CommandResult,
     _language,
     error_code,
@@ -1095,10 +1096,13 @@ class ScriptService:
             raise ScriptChanged()
         trigger = self.triggers.create(source, script=script_name, kind=kind, filter_=filters,
                                        arguments=arguments, name=name, visibility=visibility)
-        return CommandResult(
-            True, (reply(tr(lang, "Trigger {name} armed for {kind}", name=trigger.name, kind=trigger.kind)),),
-            log_level="info",
-            log_messages=(f"Trigger {trigger.name} of {self._who(source)} armed for {trigger.kind}",))
+        lines = [reply(tr(lang, "Trigger {name} armed for {kind}", name=trigger.name, kind=trigger.kind))]
+        logs = [f"Trigger {trigger.name} of {self._who(source)} armed for {trigger.kind}"]
+        # A `bot` filter that names no Bot is made all the same (#306 Q-C2); the form and the console hear it here.
+        for bot in self.triggers.unknown_bots(trigger):
+            lines.append(reply(script_forms.unknown_bot_text(bot, trigger.name, lang), color=WARNING))
+            logs.append(f"Trigger {trigger.name} of {self._who(source)}: no Bot is named {bot}")
+        return CommandResult(True, tuple(lines), log_level="info", log_messages=tuple(logs))
 
     def _trigger_new(self, rest, source, lang, guard):
         """The form steps: choose the script, then the kind, then the filters and parameters."""

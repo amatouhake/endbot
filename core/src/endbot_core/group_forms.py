@@ -33,7 +33,8 @@ class GroupView:
     members: tuple[dict, ...]
     available: tuple[dict, ...]
     page: int = 1
-    # Whether this player may delete or empty the Group: its owner, or anyone for a Group with no owner.
+    # Whether this player may delete the Group or take out any member: its owner, or anyone for a Group with no owner.
+    # Each member row says under "removable" whether this player may take that one out.
     manageable: bool = True
     # OwnershipStore.shown for this player, or None while ownership is not kept.
     owned: dict | None = None
@@ -91,13 +92,14 @@ def group_screen(view, lang="en"):
                             lambda values, choices=choices: (("add", name, f._option(choices, values[0])),),
                             tr(lang, "Add"), command="botgroup")
         items.append(f.Button(tr(lang, "Add member..."), f.Show(add)))
-    # Taking out the last member is refused for anyone but the owner, so it is not offered either.
-    if view.members and (view.manageable or len(view.members) > 1):
-        choices = tuple(f"{row['index']}: {row['name']}" for row in view.members)
+    # Only what this player may take out is offered: every member for the owner, their own Bots for anyone else.
+    removable = tuple(row for row in view.members if row.get("removable", True))
+    if removable:
+        choices = tuple(f"{row['index']}: {row['name']}" for row in removable)
         remove = f.ModalScreen(tr(lang, "Remove a member from {name}", name=name),
                                (f.Dropdown(tr(lang, "Member"), choices),),
                                lambda values: (("remove", name,
-                                                f"{name}[{choices.index(f._option(choices, values[0])) + 1}]"),),
+                                                f"{name}[{f._option(choices, values[0]).split(':', 1)[0]}]"),),
                                tr(lang, "Remove"), command="botgroup")
         items.append(f.Button(tr(lang, "Remove member..."), f.Show(remove)))
     # Use the same ActionForm presentation as group browsing: this client's

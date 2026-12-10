@@ -92,9 +92,9 @@ Bots, Groups, scripts and triggers share one model: the creator is the owner, an
   ownership; the console can assign owners. A Bot created by a run or trigger is owned by the run's invoker or the
   trigger's owner.
 - Ownership is checked once, before the runtime, for every named Bot, and per member for a Group (S4, S11).
-- Any controller who can see a shared Group may operate it, add members and remove a member while others remain.
-  Deleting the Group, or removing its last member, stays with its owner and the console. A Group with no owner has
-  no such limit.
+- Any controller who can see a shared Group may operate it, add members, and take a Bot of their own out while
+  others remain. Deleting the Group, removing someone else's Bot or a member whose Bot is gone, and removing the last
+  member stay with its owner and the console. A Group with no owner has no such limit.
 - Consistency follows from principle 1: running someone's shared script against your own private Bot works; running
   it against another person's private Bot fails exactly as the command would.
 

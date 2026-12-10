@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -304,12 +305,54 @@ class GroupOwnerCommandTests(unittest.TestCase):
         self.service.execute(["Other", "spawn"], self.bob)
         self.assertIn("Bot is not a group member",
                       messages(self.service.execute_group(["remove", "#crew", "Other"], self.bob)))
-        # Operating the Group, adding to it and taking out one of several members stay as they were.
+        # Operating the Group and adding to it stay as they were.
         self.assertTrue(self.service.execute_group(["add", "#crew", "Other"], self.bob).accepted)
-        self.assertTrue(self.service.execute_group(["remove", "#crew", "Mine"], self.bob).accepted)
-        self.assertFalse(self.service.execute_group(["remove", "#crew", "Other"], self.bob).accepted)
+
+    def test_another_controller_takes_out_only_a_bot_of_their_own(self):
+        mine = self.control.bots["Mine"]["identityId"]
+        self.service.execute(["Other", "spawn"], self.bob)
+        other = self.control.bots["Other"]["identityId"]
+        self.assertTrue(self.service.execute_group(["add", "#crew", "Other"], self.bob).accepted)
+        for target in ("Mine", "#crew[1]"):
+            with self.subTest(target=target):
+                refused = self.service.execute_group(["remove", "#crew", target], self.bob)
+                self.assertEqual((refused.accepted, refused.code), (False, "unauthorized"))
+                self.assertIn("Only Alice or the console can remove a Bot that is not yours from Group crew",
+                              messages(refused))
+        self.assertEqual(self.store.get("crew").members, (mine, other))
+        # Their own Bot leaves by name or by place, while another member remains.
+        self.assertTrue(self.service.execute_group(["remove", "#crew", "#crew[2]"], self.bob).accepted)
+        self.assertTrue(self.service.execute_group(["add", "#crew", "Other"], self.bob).accepted)
+        self.assertTrue(self.service.execute_group(["remove", "#crew", "Other"], self.bob).accepted)
+        self.assertEqual(self.store.get("crew").members, (mine,))
+
+    def test_their_own_bot_as_the_last_member_still_stays_with_the_owner(self):
+        self.service.execute(["Other", "spawn"], self.bob)
+        self.service.execute_group(["add", "#crew", "Other"], self.bob)
+        self.assertTrue(self.service.execute_group(["remove", "#crew", "Mine"], self.alice).accepted)
+        refused = self.service.execute_group(["remove", "#crew", "Other"], self.bob)
+        self.assertEqual((refused.accepted, refused.code), (False, "unauthorized"))
+        self.assertIn("Only Alice or the console can remove the last member of Group crew", messages(refused))
         self.assertTrue(self.service.execute_group(["remove", "#crew", "Other"], self.alice).accepted)
         self.assertEqual(self.store.get("crew").members, ())
+
+    def test_a_member_whose_bot_is_gone_is_taken_out_by_the_owner_or_the_console(self):
+        self.service.execute(["Other", "spawn"], self.bob)
+        self.service.execute_group(["add", "#crew", "Other"], self.bob)
+        del self.control.bots["Other"]
+        refused = self.service.execute_group(["remove", "#crew", "#crew[2]"], self.bob)
+        self.assertEqual((refused.accepted, refused.code), (False, "unauthorized"))
+        self.assertIn("Only Alice or the console can remove a Bot that is not yours from Group crew",
+                      messages(refused))
+        self.assertTrue(self.service.execute_group(["remove", "#crew", "#crew[2]"]).accepted)
+        self.assertEqual(len(self.store.get("crew").members), 1)
+
+    def test_the_japanese_refusal_names_the_owner(self):
+        self.service.execute(["Other", "spawn"], self.bob)
+        self.service.execute_group(["add", "#crew", "Other"], self.bob)
+        refused = self.service.execute_group(["remove", "#crew", "Mine"], replace(self.bob, language="ja"))
+        self.assertIn("グループ crew から自分のものではない Bot を外せるのは Alice とコンソールだけです",
+                      messages(refused))
 
     def test_a_group_with_no_owner_is_deleted_or_emptied_by_any_controller(self):
         self.service.execute_group(["create", "#open"])
@@ -347,6 +390,15 @@ class GroupOwnerCommandTests(unittest.TestCase):
         self.service.execute(["Other", "spawn"], self.bob)
         self.service.execute_group(["add", "#crew", "Other"], self.bob)
         self.assertIn("Remove member...", buttons(self.bob))
+        # The form lists only what this player may take out, and names it by its place in the Group.
+        view = self.service.execute_group(["menu", "#crew"], self.bob).view
+        self.assertEqual([row["removable"] for row in view.members], [False, True])
+        remove = next(item.action.screen for item in group_screen(view).items
+                      if getattr(item, "text", None) == "Remove member...")
+        self.assertEqual(remove.controls[0].options, ("2: Other",))
+        self.assertEqual(remove.build([0]), (("remove", "#crew", "#crew[2]"),))
+        view = self.service.execute_group(["menu", "#crew"], self.alice).view
+        self.assertEqual([row["removable"] for row in view.members], [True, True])
         self.assertIn("Group operations...", buttons(self.bob))
 
     def test_a_private_group_disappears_from_another_players_list(self):

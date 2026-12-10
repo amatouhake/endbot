@@ -229,6 +229,8 @@ JA: dict[str, str] = {
         "グループ {name} の公開範囲を変えられるのは {owner} とコンソールだけです",
     "Only {owner} or the console can delete Group {name}":
         "グループ {name} を削除できるのは {owner} とコンソールだけです",
+    "Only {owner} or the console can remove a Bot that is not yours from Group {name}":
+        "グループ {name} から自分のものではない Bot を外せるのは {owner} とコンソールだけです",
     "Only {owner} or the console can remove the last member of Group {name}":
         "グループ {name} の最後のメンバーを外せるのは {owner} とコンソールだけです",
     "Group {name} is now {visibility}": "グループ {name} を{visibility}にしました",

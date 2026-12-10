@@ -91,7 +91,7 @@ visibility. From here you can add and remove members and delete the Group (with 
 | --- | --- |
 | `create` | Makes an empty Group. |
 | `add` | Appends a Bot at the end of the list. |
-| `remove` | Removes a member by Bot name, or by index (`#miners[1]`) to remove the entry of a profile that no longer exists. Later members move up one index. Only the Group's owner or the console removes the last member. |
+| `remove` | Removes a member by Bot name, or by index (`#miners[1]`) to remove the entry of a profile that no longer exists. Later members move up one index. The Group's owner and the console remove any member; another controller removes only a Bot of their own, and never the last member. |
 | `delete` | Deletes the Group. Its Bots stay registered. Only the Group's owner or the console deletes it. |
 | `list` | Without a Group: the Groups you can see, each as `#miners (3; yours, shared)` with its member count, owner and visibility. With a Group: its members. |
 | `result` | Every member's result of a saved operation ([below](#operation-results)). |

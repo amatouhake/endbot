@@ -37,7 +37,10 @@ SCRIPT_HISTORY = frozenset({"copy", "delete", "private", "reload", "rename", "re
                             "visibility"})
 GROUP_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,15}")
 BOT_NAME = re.compile(r"[A-Za-z0-9_]{1,16}")
-SCRIPT_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# The store's rule (script_store.script_name), so a name the page could never save is refused before anything runs.
+SCRIPT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,15}")
+# `script.stop` names a run by its id, which is not a script name.
+RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 TRIGGER_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")
 TRIGGER_KIND = re.compile(r"[a-z]+\.[a-z][a-z_]*|schedule")
 OWNER_KEY = re.compile(r"(?:console|xuid:[0-9]{1,20}|player:[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
@@ -218,7 +221,7 @@ class WebApi:
             return self._script_run(principal, name, message)
         if action == "stop":
             run = message.get("run")
-            if not isinstance(run, str) or not SCRIPT_NAME.fullmatch(run):
+            if not isinstance(run, str) or not RUN_ID.fullmatch(run):
                 return {"type": "result", "code": "invalid_argument"}
             return self._command(principal, ["stop", shlex.quote(run)], "botscript")
         words = self._script_words(action, name, message)

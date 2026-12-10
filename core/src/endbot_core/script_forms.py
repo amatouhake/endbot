@@ -603,13 +603,38 @@ def trigger_list_screen(triggers, lang="en"):
     return f.ActionScreen(tr(lang, "Endbot: triggers"), content, tuple(items))
 
 
+def declaration_text(requires, lang="en"):
+    """What a script declares beyond the basic set, as `trigger enable` and the Enable confirmation name it."""
+    return ", ".join(requires) if requires else tr(lang, "basic only")
+
+
+def trigger_enable_screen(trigger, requires, lang="en"):
+    """Enabling approves the script's declaration (EVENTS.md E7), so it is shown before anything is approved.
+
+    Enable carries the shown declaration in its guard and is refused when the script declares something else by
+    then. Cancel is a button, not the form's close: this screen is opened by a command and has no parent form.
+    """
+    ref = trigger.ref
+    return f.ActionScreen(
+        tr(lang, "Enable trigger"),
+        tr(lang, "Enable trigger {name}? It runs {script} with: {declaration}", name=trigger.name,
+           script=trigger.script, declaration=declaration_text(requires, lang)),
+        (f.Button(tr(lang, "Enable"),
+                  run("trigger", "enable", ref, guard=ScriptGuard(name=trigger.script, requires=tuple(requires)))),
+         f.Button(tr(lang, "Cancel"), run("trigger", "menu", ref))))
+
+
 def trigger_screen(trigger, lang="en"):
-    """The trigger's fields, with Enable / Disable / Remove for its owner (or the console)."""
+    """The trigger's fields, with Enable / Disable / Remove for its owner (or the console).
+
+    Enable opens the confirmation for this one trigger on request: the list embeds every trigger's screen, and
+    reading every script's declaration to build it would inspect scripts nobody asked about.
+    """
     items = []
     if getattr(trigger, "can_manage", False):
         ref = trigger.ref
         items += [
-            f.Button(tr(lang, "Enable"), run("trigger", "enable", ref)),
+            f.Button(tr(lang, "Enable"), run("trigger", "menu", ref, "enable")),
             f.Button(tr(lang, "Disable"), run("trigger", "disable", ref)),
             f.Button(tr(lang, "Remove"), f.Show(f.ConfirmScreen(
                 tr(lang, "Remove trigger"),

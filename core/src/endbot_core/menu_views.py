@@ -84,6 +84,10 @@ def _trigger_screen(data: dict, lang: str):
     return script_forms.trigger_screen(_trigger(data["trigger"]), lang)
 
 
+def _trigger_enable(data: dict, lang: str):
+    return script_forms.trigger_enable_screen(_trigger(data["trigger"]), tuple(data.get("requires", ())), lang)
+
+
 def _trigger_scripts(data: dict, lang: str):
     scripts = tuple(
         SimpleNamespace(name=row["name"], revision=row["revision"], owner_name=row["owner_name"],
@@ -117,6 +121,7 @@ SCRIPT_MENUS = {
     "scriptParameters": _parameters,
     "scriptTriggers": _triggers,
     "scriptTrigger": _trigger_screen,
+    "scriptTriggerEnable": _trigger_enable,
     "scriptTriggerScripts": _trigger_scripts,
     "scriptTriggerKinds": _trigger_kinds,
     "scriptTriggerFilter": _trigger_filter,

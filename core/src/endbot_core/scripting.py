@@ -26,6 +26,7 @@ from endbot_core.commands import (
 from endbot_core.control import bot_profiles
 from endbot_core.events import Event, outcome_text, reason
 from endbot_core.group_forms import GroupGuard
+from endbot_core.groups import GROUP_TARGET
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
 from endbot_core.operations import EVENTS, OPERATIONS, Operation
 from endbot_core.ownership import OwnershipRefused, owner_for_gamertag
@@ -59,6 +60,12 @@ LOG_BYTES = 512 * 1024
 CHAT_LOG_LINES = 10
 CHAT_LOG_SECONDS = 5
 SCRIPT_TARGET = re.compile(r"[A-Za-z0-9_]{1,16}|#[A-Za-z_][A-Za-z0-9_]{0,15}(?:\[[1-9][0-9]*\])?")
+
+
+class _GroupNotFound(LocalizedError):
+    """A run's first use of a Group that is not there: the operation's result says so, as for a missing Bot."""
+
+    code = "not_found"
 
 
 class Declaration(NamedTuple):
@@ -463,7 +470,13 @@ class ScriptService:
     def _guard(self, run, target):
         if not isinstance(target, str) or not target.startswith("#"):
             return None
-        group, _, _ = self.service._store(run.source).select(target)
+        store = self.service._store(run.source)
+        match = GROUP_TARGET.fullmatch(target)
+        # Only before the run has used the Group: one that goes away after that was replaced, which ends the run.
+        if (match is not None and match[1].casefold() not in run.guards
+                and not any(group.name.casefold() == match[1].casefold() for group in store.groups)):
+            raise _GroupNotFound("Group {name} does not exist", name=match[1])
+        group, _, _ = store.select(target)
         key = group.name.casefold()
         guard = run.guards.setdefault(key, GroupGuard(group.identity, group.name, group.members))
         self.service._form_group(replace(run.source, group_guard=guard), group)
@@ -510,7 +523,14 @@ class ScriptService:
     def _operation(self, run, event, *, audit=True):
         self._alive(run)
         target = event.get("target")
-        guard = self._guard(run, target)
+        try:
+            guard = self._guard(run, target)
+        except _GroupNotFound as error:
+            if event["type"] == "members":
+                raise  # members() gives handles, not a result that could carry the code
+            # Like a Bot that does not exist (#306 C8): the script reads the code and decides.
+            failure = {"ok": False, "code": error_code(error), "reason": localize_error(error, "en")}
+            return failure if event["type"] == "waitOnline" else {"result": failure}
         source = replace(run.source, group_guard=guard)
         with self.inputs.scope(run.identity, lambda: self._alive(run), run.bot_pins):
             if event["type"] == "members":
@@ -520,16 +540,21 @@ class ScriptService:
             if event["type"] == "waitOnline":
                 if not isinstance(target, str) or not SCRIPT_TARGET.fullmatch(target):
                     raise LocalizedError("Invalid script target")
-                if guard is not None:
-                    _, members, _ = self.service._store(run.source).select(target)
-                    profiles = self.service._profiles(source)
-                    online = bool(members) and all(
-                        profiles.get(identity, {}).get("connectionState") == "online" for _, identity in members
-                    )
-                else:
-                    # A wait reads the Bot's status, so it is checked like `status` (4b).
-                    self.service.owner_check(parse_command([target, "status"]), source)
-                    online = self.inputs.request("status", name=target).get("connectionState") == "online"
+                try:
+                    if guard is not None:
+                        _, members, _ = self.service._store(run.source).select(target)
+                        profiles = self.service._profiles(source)
+                        online = bool(members) and all(
+                            profiles.get(identity, {}).get("connectionState") == "online" for _, identity in members
+                        )
+                    else:
+                        # A wait reads the Bot's status, so it is checked like `status` (4b).
+                        self.service.owner_check(parse_command([target, "status"]), source)
+                        online = self.inputs.request("status", name=target).get("connectionState") == "online"
+                except (RuntimeError, ValueError) as error:
+                    # A status that cannot be read ends the wait with its code, as it ends an operation; waiting
+                    # on would never return for a Bot that does not exist.
+                    return {"ok": False, "code": error_code(error), "reason": localize_error(error, "en")}
                 return {"ok": online}
             try:
                 operation = Operation(event.get("operation"), target, event.get("params"))
@@ -799,7 +824,8 @@ class ScriptService:
                     end = None if timeout is None else time.monotonic() + timeout / 20
                     self._throttle(run)
                     payload = self.ordered(lambda event=event: self._operation(run, event))
-                    while kind == "waitOnline" and not payload["ok"]:
+                    # A payload with a code is a failed status read, not "offline": it ends the wait.
+                    while kind == "waitOnline" and not payload["ok"] and "code" not in payload:
                         if end is not None and time.monotonic() >= end:
                             payload = {"ok": False, "reason": "timeout"}
                             break
@@ -808,7 +834,8 @@ class ScriptService:
                         self._throttle(run)
                         payload = self.ordered(lambda event=event: self._operation(run, event))
                     if kind == "waitOnline":
-                        payload = {"result": {**payload, "code": "ok" if payload["ok"] else "timeout",
+                        payload = {"result": {**payload,
+                                              "code": payload.get("code") or ("ok" if payload["ok"] else "timeout"),
                                               "reason": payload.get("reason") or ("online" if payload["ok"]
                                                                                    else "timeout")}}
                 else:
@@ -911,6 +938,8 @@ class ScriptService:
                 trigger = self._trigger_get(rest[0], source)
                 return CommandResult(True, data=self._menu_data("scriptTrigger", lang,
                                                                 trigger=self._trigger_data(trigger, source)))
+            if len(rest) == 2 and rest[1] == "enable":
+                return self._trigger_enable_menu(rest[0], source, lang)
             raise LocalizedError("Use /botscript trigger show <name>")
         if verb == "new":
             self._player(source)
@@ -924,9 +953,11 @@ class ScriptService:
             return CommandResult(True, tuple(reply(line) for line in script_forms.trigger_lines(trigger, lang)))
         if verb == "enable" and len(rest) == 1:
             owner, name = self._trigger_ref(rest[0], source)
-            trigger = self.triggers.enable(source, name, owner)
-            declaration = trigger.approved.get("declaration") or []
-            text = ", ".join(declaration) if declaration else tr(lang, "basic only")
+            # The form's confirmation carries the declaration it showed; a typed enable approves in one step.
+            shown = guard.requires if isinstance(guard, script_forms.ScriptGuard) else None
+            trigger = (self.triggers.enable(source, name, owner) if shown is None
+                       else self.triggers.enable(source, name, owner, shown=shown))
+            text = script_forms.declaration_text(trigger.approved.get("declaration") or [], lang)
             return CommandResult(
                 True, (reply(tr(lang, "Trigger {name} armed; it runs {script} with: {declaration}",
                                   name=trigger.name, script=trigger.script, declaration=text)),),
@@ -963,6 +994,21 @@ class ScriptService:
                 log_level="info",
                 log_messages=(f"Trigger {trigger.name} of {self._who(source)} is now {visibility}",))
         raise LocalizedError("Use /botscript trigger add|list|show|enable|disable|remove|set|visibility ...")
+
+    def _trigger_enable_menu(self, token, source, lang):
+        """The form's step before `trigger enable`: the declaration enabling would approve, read now (E7).
+
+        Whatever would refuse the enable itself (not the owner, the script gone or unreadable) is said here, before
+        a confirmation that could not be confirmed.
+        """
+        trigger = self._trigger_get(token, source)
+        data = self._trigger_data(trigger, source)
+        if not data["can_manage"]:
+            raise LocalizedError("Only the owner {owner} may change trigger {name}",
+                                 owner=trigger.owner_name or "?", name=trigger.name)
+        declaration = self.inspect(self._script(trigger.script, source), source)
+        return CommandResult(True, data=self._menu_data("scriptTriggerEnable", lang, trigger=data,
+                                                        requires=list(declaration.requires)))
 
     def _trigger_ref(self, token, source):
         """``(owner key or None, name)`` for ``<name>`` or ``<owner>/<name>``.

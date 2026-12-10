@@ -32,6 +32,13 @@ from endbot_core.script_params import BASIC_CAPABILITIES
 BUFFER_LIMIT = 64
 MAX_WATCHES_PER_RUN = 16
 DIMENSIONS = ("overworld", "nether", "end")
+# The spellings commands take for a dimension (the plugin's world.DIMENSIONS) and the names `status` and script data
+# give (Endstone's Overworld, Nether, TheEnd), lower-cased, to the value an occurrence carries.
+DIMENSION_ALIASES = {
+    "overworld": "overworld", "minecraft:overworld": "overworld",
+    "nether": "nether", "minecraft:nether": "nether",
+    "end": "end", "the_end": "end", "minecraft:the_end": "end", "theend": "end",
+}
 BLOCK = re.compile(r"(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+")
 NAME = re.compile(r"[A-Za-z0-9_ ]{1,32}")
 # Every occurrence is tested against every shape of a watched area on the link thread, so the shapes are bounded
@@ -99,10 +106,11 @@ def _value(name: str, field: dict, value):
             raise LocalizedError("Watch filter {field} must be a block name", field=name)
         return block
     if kind == "dimension":
-        if value not in DIMENSIONS:
+        dimension = DIMENSION_ALIASES.get(value.lower()) if isinstance(value, str) else None
+        if dimension is None:
             raise LocalizedError("Watch filter {field} must be one of {choices}", field=name,
                                  choices=", ".join(DIMENSIONS))
-        return value
+        return dimension
     if kind in ("bot", "player"):
         if not isinstance(value, str) or not NAME.fullmatch(value):
             raise LocalizedError("Watch filter {field} must be a name", field=name)

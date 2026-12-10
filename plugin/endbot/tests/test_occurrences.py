@@ -20,6 +20,11 @@ KINDS = {
         "filters": {"bot": {"type": "bot"}}, "require": [], "payload": {},
         "guarantee": {"class": "each", "ticks": None, "each": [], "record": "EVENTS.md#overview"},
     },
+    "player.join": {
+        "source": "plugin", "capability": "observe.presence", "visibility": "public",
+        "filters": {"player": {"type": "player"}}, "require": [], "payload": {},
+        "guarantee": {"class": "each", "ticks": None, "each": [], "record": "EVENTS.md#overview"},
+    },
 }
 
 
@@ -136,6 +141,21 @@ class OccurrenceHubTests(unittest.TestCase):
         ]})
         self.assertEqual(items, [change(0, 64, 0)])
         self.assertEqual(nether, [])
+
+    def test_a_bot_or_player_filter_ignores_case_and_only_case(self):
+        # #306 C2: commands fold a name's case, so `bot=alice` must not leave a trigger for Alice silently dead.
+        _, lower, _ = self.subscribe("bot.online", {"bot": "alice"})
+        _, exact, _ = self.subscribe("bot.online", {"bot": "Alice"})
+        _, other, _ = self.subscribe("bot.online", {"bot": "Alic"})
+        for name in ("Alice", "ALICE", "Bob", None, 7, ["Alice"]):
+            self.hub.raise_occurrence("runtime", {"kind": "bot.online", "bot": name})
+        self.hub.raise_occurrence("runtime", {"kind": "bot.online"})
+        expected = [{"kind": "bot.online", "bot": "Alice"}, {"kind": "bot.online", "bot": "ALICE"}]
+        self.assertEqual((lower, exact, other), (expected, expected, []))
+        _, joined, _ = self.subscribe("player.join", {"player": "STEVE"})
+        for name in ("Steve", "Steven"):
+            self.hub.raise_occurrence("plugin", {"kind": "player.join", "player": name})
+        self.assertEqual(joined, [{"kind": "player.join", "player": "Steve"}])
 
     def test_a_failing_subscriber_does_not_starve_the_others(self):
         def broken(value):

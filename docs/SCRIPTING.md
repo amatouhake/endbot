@@ -375,6 +375,9 @@ Notes:
 - Handle refused calls explicitly, for example `assert(r.ok, r.reason)`.
 - Group operations include counts in `data`. A partial failure has `ok=false`, and the Group's `code` is its first
   failed member's. Each query row also carries its member's `code`.
+- An operation or a `waitOnline` on a Group that does not exist returns `code="not_found"`, like one on a Bot that
+  does not exist, and the run goes on. Two things still end the run: `group:members()` on a Group that does not
+  exist (it returns handles, not a result), and a Group that is deleted or replaced after the run first used it.
 - Revocation, the run deadline, protocol errors and more than `4 × operations-per-second` messages in one
   second (logs and zero waits count) end the run instead of returning.
 - An operation over `operations-per-second` does not fail: it waits for a free slot, and the run log notes the
@@ -449,7 +452,9 @@ member with `name`, `identityId`, `ok`, `code` and `reason`.
 | Member no longer running, and its end overwritten by a later job of the same kind | `ended` |
 
 **`waitOnline`.** `bot:waitOnline{timeout=...}` (also on Groups) waits until the target is online and returns
-`ok=false, code="timeout"` at its timeout. Without `timeout` it waits like `waitOnline(b)`.
+`ok=false, code="timeout"` at its timeout. Without `timeout` it waits like `waitOnline(b)`. When the target's status
+cannot be read, for example a Bot or Group that does not exist (`code="not_found"`), the wait returns `ok=false` with
+that code at once, with or without `timeout`.
 
 **`waitMining`.** `bot:waitMining{timeout=1200}` and `group:waitMining{timeout=1200}` wait only for destroy and mining
 jobs; movement and other continuing inputs do not delay them.
@@ -688,11 +693,18 @@ Filters by kind:
 | `block.change` | `area` (required), `dimension` (default `overworld`), `from`, `to` |
 | `schedule` | `every` (an integer and `s`, `m` or `h`, from `10s` to `24h`), `at` (`HH:MM` in endbotd's local time, once a day), or both |
 | `world.time` | optional `phase`: `day`, `sunset`, `night` or `sunrise` |
-| `player.join`, `player.leave`, `player.chat`, `bot.*`, `job.finished`, `server.started` | none |
+| `player.join`, `player.leave`, `player.chat` | optional `player` |
+| `bot.online`, `bot.offline`, `bot.died` | optional `bot` |
+| `job.finished` | optional `bot`, `job` |
+| `server.started` | none |
 
 - `watch(kind, filter)` checks the kind, every filter name and value, the required filters, and the kind's capability
   against `requires {}` before it returns. A mistake stops the run with a message naming the field.
 - Block names may omit `minecraft:`.
+- `bot` and `player` take a name and ignore its case, as commands do: `bot = "alice"` matches the Bot `Alice`.
+- `dimension` is `overworld`, `nether` or `end`. The names `status()` gives (`Overworld`, `Nether`, `TheEnd`) and
+  the other spellings commands take (such as `the_end` or `minecraft:nether`) work too, in any case. An occurrence's
+  `data.dimension` is always `overworld`, `nether` or `end`.
 - `block.change` takes an `area` built with `area.cell`, `area.box` or `area.sphere` (with at most 16 `:minus`), of
   at most 512 blocks. A watch has no Bot to resolve against, so `~` and the sphere around the Bot are refused: build
   the area from a position, such as a Bot's `status()` coordinates.
@@ -786,7 +798,9 @@ Addressing:
   name (case-insensitive) or the owner key.
 
 **Approval.** Adding or enabling a trigger shows the script's declaration and records it with the script revision and
-its parameters. Only someone who may run the script may arm it.
+its parameters. Only someone who may run the script may arm it. In the menu, **Enable** shows the declaration and
+asks before it approves anything; the typed `trigger enable` approves in one step and names the declaration in its
+reply.
 
 | Script | What the trigger runs |
 | --- | --- |

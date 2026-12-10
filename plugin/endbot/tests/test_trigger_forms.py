@@ -85,6 +85,92 @@ class TriggerFormTests(unittest.TestCase):
         self.assertIn("Filter: area within 0 64 0", screen.content)
         self.assertEqual([item.text for item in screen.items], ["Enable", "Disable", "Remove", "Back to triggers"])
 
+    def enable_confirmation(self, source=None):
+        """The screen the trigger screen's Enable button opens, as the form adapter would reach it."""
+        source = source or ALICE
+        screen = self.screen(self.host.execute(["trigger", "menu", "watch"], source), source)
+        button = next(item for item in screen.items if item.text == "Enable")
+        self.assertEqual(button.action, forms.Run((("trigger", "menu", "watch", "enable"),), command="botscript"))
+        result = self.host.execute(list(button.action.commands[0]), replace(source, group_guard=button.action.guard))
+        self.assertEqual(result.data["menu"], "scriptTriggerEnable")
+        return self.screen(result, source)
+
+    def press(self, button, source=None):
+        return self.host.execute(list(button.action.commands[0]),
+                                 replace(source or ALICE, group_guard=button.action.guard))
+
+    def test_enable_shows_the_declaration_before_it_approves_anything(self):
+        # #306 C6: the button approved the script's declaration without showing it, though EVENTS.md E7 says
+        # enabling shows it and the web asks first.
+        self.engine.disable(ALICE, "watch")
+        self.host.inspect = lambda script, source: Declaration(list(SCHEMA), ("observe.chat", "observe.presence"))
+        confirm = self.enable_confirmation()
+        self.assertEqual(confirm.title, "Enable trigger")
+        self.assertEqual(confirm.content,
+                         "Enable trigger watch? It runs guard with: observe.chat, observe.presence")
+        self.assertEqual([item.text for item in confirm.items], ["Enable", "Cancel"])
+        # Nothing was approved by opening the confirmation.
+        stored = self.engine.get(None, "watch", ALICE)
+        self.assertEqual((stored.status, stored.approved["declaration"]), ("disabled", ["observe.chat"]))
+        enable, cancel = confirm.items
+        self.assertEqual(cancel.action, forms.Run((("trigger", "menu", "watch"),), command="botscript"))
+        self.assertEqual(self.screen(self.press(cancel)).title, "Trigger watch")
+        self.assertEqual(self.engine.get(None, "watch", ALICE).status, "disabled")
+        self.assertEqual(enable.action.commands, (("trigger", "enable", "watch"),))
+        self.assertEqual(enable.action.guard.requires, ("observe.chat", "observe.presence"))
+        result = self.press(enable)
+        self.assertTrue(result.accepted)
+        self.assertIn("observe.chat, observe.presence", str(result.messages))
+        stored = self.engine.get(None, "watch", ALICE)
+        self.assertEqual((stored.status, stored.approved["declaration"]),
+                         ("armed", ["observe.chat", "observe.presence"]))
+
+    def test_enable_approves_only_the_declaration_that_was_shown(self):
+        self.engine.disable(ALICE, "watch")
+        confirm = self.enable_confirmation()
+        self.assertEqual(confirm.content, "Enable trigger watch? It runs guard with: observe.chat")
+        # The script declares more by the time the button is pressed: that was never shown, so it is not approved.
+        self.host.inspect = lambda script, source: Declaration(list(SCHEMA), ("observe.chat", "observe.presence"))
+        result = self.press(confirm.items[0])
+        self.assertFalse(result.accepted)
+        self.assertIn("Script changed; reopen the menu", str(result.messages))
+        stored = self.engine.get(None, "watch", ALICE)
+        self.assertEqual((stored.status, stored.approved["declaration"]), ("disabled", ["observe.chat"]))
+        # A script that declares nothing beyond the basic set says so.
+        self.host.inspect = lambda script, source: Declaration(list(SCHEMA), ())
+        self.assertEqual(self.enable_confirmation().content, "Enable trigger watch? It runs guard with: basic only")
+
+    def test_the_list_does_not_inspect_scripts_and_a_typed_enable_stays_one_step(self):
+        inspected = []
+
+        def inspect(script, source):
+            inspected.append(script.name)
+            return Declaration(list(SCHEMA), ("observe.chat",))
+
+        self.host.inspect = inspect
+        # The list embeds every trigger's screen; the declaration is read only for the one being enabled.
+        listed = self.screen(self.host.execute(["trigger", "menu"], ALICE))
+        self.assertIsInstance(listed.items[0].action, forms.Show)
+        self.screen(self.host.execute(["trigger", "menu", "watch"], ALICE))
+        self.assertEqual(inspected, [])
+        self.enable_confirmation()
+        self.assertEqual(inspected, ["guard"])
+        self.engine.disable(ALICE, "watch")
+        result = self.host.execute(["trigger", "enable", "watch"], ALICE)
+        self.assertTrue(result.accepted)
+        self.assertIsNone(result.data)
+        self.assertEqual(self.engine.get(None, "watch", ALICE).status, "armed")
+
+    def test_the_confirmation_is_refused_as_the_enable_would_be(self):
+        self.engine.set_visibility(ALICE, "watch", "shared")
+        result = self.host.execute(["trigger", "menu", "Alice/watch", "enable"], BOB)
+        self.assertFalse(result.accepted)
+        self.assertIn("Only the owner Alice may change trigger watch", str(result.messages))
+        self.store.delete("guard", self.store.get("guard").revision)
+        result = self.host.execute(["trigger", "menu", "watch", "enable"], ALICE)
+        self.assertFalse(result.accepted)
+        self.assertIn("Script guard does not exist", str(result.messages))
+
     def test_a_shared_trigger_shows_no_owner_actions(self):
         self.engine.set_visibility(ALICE, "watch", "shared")
         screen = self.screen(self.host.execute(["trigger", "menu", "Alice/watch"], BOB), BOB)

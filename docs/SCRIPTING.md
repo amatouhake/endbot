@@ -31,6 +31,7 @@ lists everything a script author needs to look up.
 - [Reading the world](#reading-the-world)
   - [Other queries](#other-queries)
   - [World queries](#world-queries)
+  - [The world itself](#the-world-itself)
   - [Targeting blocks](#targeting-blocks)
   - [Areas](#areas)
 - [Events](#events)
@@ -298,7 +299,7 @@ params {}
 | Capability | Needs `requires` | Covers |
 | --- | --- | --- |
 | `act.bot`, `read.world`, `wait`, `log` | No (naming them changes nothing) | Operating Bots, reading the world, waiting and logging |
-| `observe.presence` | Yes | The `player.join` and `player.leave` [event kinds](#event-kinds) |
+| `observe.presence` | Yes | The `player.join` and `player.leave` [event kinds](#event-kinds), and [`world.players()`](#the-world-itself) |
 | `observe.chat` | Yes | The `player.chat` event kind |
 
 Notes:
@@ -570,6 +571,33 @@ World queries read BDS and count as operations toward the rate limit.
 
 `blocks(type, x, y, z)` and `{radius = r}` were removed; calling them fails with a message naming
 `blocks(type, {area = area.sphere(r, x, y, z)})`.
+
+### The world itself
+
+`world` asks about the server's world rather than one Bot's view of it, so no Bot has to be online. Each call
+returns a result table like an operation and counts toward the rate limit like a world query.
+
+| Call | `data` |
+| --- | --- |
+| `world.time()` | `time`: the time of day, 0-23999, and `phase`: `day`, `sunset`, `night` or `sunrise`; the fields a [`world.time`](#watches) event carries |
+| `world.players()` | `players`: the names of the human players online, sorted by name. Needs `requires { "observe.presence" }` |
+
+```lua
+requires { "observe.presence" }
+params {}
+local t = world.time()
+if t.ok and t.data.phase == "night" then log("night, at " .. t.data.time) end
+local p = world.players()
+if p.ok then log(#p.data.players .. " online: " .. table.concat(p.data.players, ", ")) end
+```
+
+- While BDS is stopped or the plugin is not linked, both return `ok = false` with `code = "unavailable"`; the run
+  goes on.
+- `world.players()` gives names only, never where a player is or what they carry
+  ([why](PERMISSIONS.md#observation)). Bots are not listed, as `player.join` and `player.leave` leave them to the
+  `bot.*` kinds: a script already knows its Bots by name.
+- A script that calls `world.players()` without `observe.presence` in its `requires {}` ends there with an error
+  naming the capability, as watching `player.join` does. `world.time()` needs no declaration.
 
 ### Targeting blocks
 

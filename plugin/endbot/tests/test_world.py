@@ -163,6 +163,27 @@ class WorldTests(unittest.TestCase):
             self.server.players[player.name.casefold()] = player
         self.world = EndstoneWorld(self.server)
 
+    def test_the_time_of_day_is_the_level_time_modulo_24000_with_its_phase(self):
+        # #306 Q-C10 a: the fields a world.time occurrence carries.
+        for level_time, expected in ((0, {"time": 0, "phase": "day"}), (12500, {"time": 12500, "phase": "sunset"}),
+                                     (24000 * 7 + 18000, {"time": 18000, "phase": "night"}),
+                                     (47999, {"time": 23999, "phase": "sunrise"})):
+            with self.subTest(level_time=level_time):
+                self.server.level.time = level_time
+                self.assertEqual(self.world.world_time(), expected)
+
+    def test_online_players_are_the_names_of_humans_only_in_a_fixed_order(self):
+        # #306 Q-C10 b: a player without an XUID is a Bot, as for player.join; nothing but names is given.
+        def player(name, xuid):
+            return SimpleNamespace(name=name, xuid=xuid, unique_id=name, location=object(), inventory=object())
+
+        self.server.online_players = [player("walker", "2535400000000003"), player("MinerBot", ""),
+                                      player("Builder", "2535400000000004"), player("OtherBot", None),
+                                      player("anna", "2535400000000005")]
+        self.assertEqual(self.world.online_players(), ["anna", "Builder", "walker"])
+        self.server.online_players = []
+        self.assertEqual(self.world.online_players(), [])
+
     def test_tp_player_uses_actor_api_not_vanilla_command(self):
         result = self.world.teleport(str(self.alice.unique_id), {"target": "Steve"}, self.steve)
         self.assertIn("Overworld", result)

@@ -1215,6 +1215,8 @@ JA.update({
     "Watch filter {field} may remove at most {limit} areas":
         "watch のフィルタ {field} で除外できる範囲は最大 {limit} 個です",
     "Unknown event kind {kind}; known kinds: {known}": "イベント種別 {kind} はありません。使える種別: {known}",
+    "world.players() needs {capability} in requires {{}}":
+        "world.players() を使うには requires {{}} に {capability} が必要です",
     "Watching {kind} needs {capability} in requires {{}}":
         "{kind} を watch するには requires {{}} に {capability} が必要です",
     "A watch filter must be a table": "watch のフィルタはテーブルで指定してください",

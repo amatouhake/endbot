@@ -167,6 +167,12 @@ export function startRun(source, args = {}, options = {}) {
         const handler = event.type === 'waitJob' ? options.onWaitJob : options.onWaitMining;
         send({ type: 'reply', id: event.id, accepted: true, result: await handler?.(event) ?? { ok: true, code: 'ok', reason: 'idle', results: [] } });
         return;
+      } else if (event.type === 'worldTime' || event.type === 'worldPlayers') {
+        const handler = event.type === 'worldTime' ? options.onWorldTime : options.onWorldPlayers;
+        const fallback = event.type === 'worldTime' ? { time: 0, phase: 'day' } : { players: [] };
+        send({ type: 'reply', id: event.id, accepted: true,
+          result: await handler?.(event) ?? { ok: true, code: 'ok', data: fallback } });
+        return;
       } else if (event.type === 'watch' || event.type === 'watchWait' || event.type === 'watchClose') {
         const handler = { watch: options.onWatch, watchWait: options.onWatchWait, watchClose: options.onWatchClose }[event.type];
         send({ type: 'reply', id: event.id, accepted: true, ...(await handler?.(event) ?? {}) });

@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING_TUTORIAL.md 7870352f81289134c432fac3af867819ed9b18d6 -->
+<!-- source: docs/SCRIPTING_TUTORIAL.md 9bc794e7bdad93e44a5e8339bb8b363f32429189 -->
 
 <a id="writing-bot-scripts-a-tutorial"></a>
 # Bot のスクリプトを書こう: チュートリアル
@@ -312,6 +312,8 @@ b:waitMining{timeout = 1200}              -- destroy や採掘のジョブを待
 log("text")                               -- チャットとサーバーコンソールに 1 行
 local w = watch("block.change", {area = area.cell(0, 64, 0)})   -- イベントのため込みを始める
 local r = w:wait{timeout = 1200}          -- r.ok と r.data、またはコード "timeout"/"unavailable"
+local t = world.time()                    -- t.data.time (0-23999) と t.data.phase ("day"、"night" など)
+local p = world.players()                 -- p.data.players: 名前の一覧。requires { "observe.presence" } が必要
 ```
 
 ```text

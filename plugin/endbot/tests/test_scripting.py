@@ -20,6 +20,7 @@ from endbot_core.control import RuntimeControlError
 from endbot_core.events import Event, render
 from endbot_core.groups import GroupCommandService, GroupStore
 from endbot_core.i18n import LocalizedError, localize_error
+from endbot_core.link import LinkError
 from endbot_core.menu_views import menu_view, script_view
 from endbot_core.operations import CAPABILITIES, HOST_REQUESTS, OPERATIONS, operation_argv
 from endbot_core.principal import Principal
@@ -737,6 +738,66 @@ class LifecycleTests(unittest.TestCase):
             "ok": False, "code": "not_found", "reason": "Group nogroup does not exist"}})
         self.assertEqual(replies[3], {"type": "reply", "id": 3, "accepted": True, "count": 1})
         self.assertTrue(replies[4]["result"]["ok"])
+
+    # -- world.time() and world.players() (#306 Q-C10) -----------------------
+
+    def world_run(self, events, requires=(), world="fake"):
+        calls = []
+        if world == "fake":
+            world = SimpleNamespace(
+                world_time=lambda: calls.append("time") or {"time": 13500, "phase": "night"},
+                online_players=lambda: calls.append("players") or ["anna", "Builder"])
+        self.service.world = world
+        self.runner = FakeRunner([*events, {"type": "done"}])
+        self.runner.events.queue[0]["requires"] = list(requires)
+        self.host.start(Script("test", "params {}", "r1"), [], self.source)
+        self.wait_finished()
+        return calls
+
+    def test_the_time_of_day_is_a_result_with_the_time_and_its_phase(self):
+        calls = self.world_run([{"type": "worldTime", "id": 2}])
+        self.assertEqual(self.runner.replies[1], {"type": "reply", "id": 2, "accepted": True, "result": {
+            "ok": True, "code": "ok", "data": {"time": 13500, "phase": "night"}}})
+        self.assertEqual(calls, ["time"])
+
+    def test_online_players_are_names_and_need_the_presence_capability(self):
+        calls = self.world_run([{"type": "worldPlayers", "id": 2}], requires=("observe.presence",))
+        self.assertEqual(self.runner.replies[1], {"type": "reply", "id": 2, "accepted": True, "result": {
+            "ok": True, "code": "ok", "data": {"players": ["anna", "Builder"]}}})
+        self.assertEqual(calls, ["players"])
+        # Undeclared, and declared for something else: stopped with the capability named, before the world is read.
+        for requires in ((), ("observe.chat",)):
+            with self.subTest(requires=requires):
+                self.notifications.clear()
+                calls = self.world_run([{"type": "worldPlayers", "id": 2}, {"type": "worldTime", "id": 3}],
+                                       requires=requires)
+                self.assertEqual((calls, list(self.results())), ([], []))
+                self.assertTrue(self.ended_with("world.players() needs observe.presence in requires {}"))
+
+    def test_a_world_that_cannot_be_read_is_an_unavailable_result_and_the_run_goes_on(self):
+        def down():
+            raise LinkError("unavailable", "Endbot service is restarting")
+
+        def broken():
+            raise KeyError("time")
+
+        for world, reason in ((SimpleNamespace(world_time=down, online_players=down), "Endbot service is restarting"),
+                              (SimpleNamespace(world_time=broken, online_players=broken), "'time'"),
+                              (None, "The world cannot be read here")):
+            with self.subTest(reason=reason):
+                self.world_run([{"type": "worldTime", "id": 2}, {"type": "worldPlayers", "id": 3},
+                                self.op(4, "jump", {})], requires=("observe.presence",), world=world)
+                results = self.results()
+                for identity in (2, 3):
+                    self.assertEqual(results[identity], {"ok": False, "code": "unavailable", "reason": reason})
+                self.assertTrue(results[4]["ok"])
+
+    def test_world_reads_count_toward_the_operation_rate(self):
+        self.host.config = replace(self.config, operations_per_second=2)
+        started = time.monotonic()
+        self.world_run([{"type": "worldTime", "id": identity} for identity in range(2, 5)])
+        self.assertEqual([result["ok"] for result in self.results().values()], [True] * 3)
+        self.assertGreaterEqual(time.monotonic() - started, 0.8)  # the third read waits for the next second
 
     def test_a_group_deleted_after_the_run_used_it_ends_the_run(self):
         # SCRIPTING.md: membership is fixed at the first use; a Group replaced (or gone) after that ends the run.

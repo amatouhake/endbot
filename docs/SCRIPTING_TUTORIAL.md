@@ -355,6 +355,8 @@ b:waitMining{timeout = 1200}              -- wait for a destroy/mining job
 log("text")                               -- one line in your chat and the server console
 local w = watch("block.change", {area = area.cell(0, 64, 0)})   -- start buffering events
 local r = w:wait{timeout = 1200}          -- r.ok and r.data, or code "timeout"/"unavailable"
+local t = world.time()                    -- t.data.time (0-23999) and t.data.phase ("day", "night", ...)
+local p = world.players()                 -- p.data.players: names; needs requires { "observe.presence" }
 ```
 
 ```text

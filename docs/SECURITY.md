@@ -201,6 +201,8 @@ Event kinds are observation only: nothing a script receives can cancel or change
   reveal where that player is.
 - Kinds beyond the basic set need `observe.chat` or `observe.presence` in the script's `requires {}`, which every form
   shows before a run or a trigger is armed.
+- `world.players()` gives a script the names of the human players online, and needs `observe.presence` too. It
+  never gives a position, an inventory or an XUID, and it leaves Bots out.
 
 The plugin reports only what endbotd's interest set asks for. endbotd matches occurrences to watches and triggers
 itself, and occurrences carry no owner.

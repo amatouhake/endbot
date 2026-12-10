@@ -12,7 +12,7 @@ from endbot_core.script_books import book_pages, fill_book
 from endstone.level import Location
 
 from endstone_endbot.block_properties import NO_COLLISION, SEE_THROUGH, UNBREAKABLE
-from endstone_endbot.block_source import block_states
+from endstone_endbot.block_source import block_states, phase_at
 from endstone_endbot.inventory_sync import inventory_snapshot, item_summary
 
 DIMENSIONS = {
@@ -315,6 +315,21 @@ class EndstoneWorld:
         bot_ids = frozenset(bot_ids)
         humans = sum(1 for player in self.server.online_players if str(player.unique_id) not in bot_ids)
         return int(self.server.max_players), humans
+
+    def world_time(self) -> dict:
+        """The level's time of day, 0-23999, and its phase, as a ``world.time`` occurrence carries them."""
+        time_of_day = int(self.server.level.time) % 24000
+        return {"time": time_of_day, "phase": phase_at(time_of_day)}
+
+    def online_players(self) -> list[str]:
+        """The names of the human players online, sorted without regard to case.
+
+        A player without an XUID is a Bot and is left out, as ``player.join`` and ``player.leave`` leave Bots
+        to the ``bot.*`` kinds. Names only: where a player is, or what they carry, is never given.
+        """
+        names = [str(player.name) for player in self.server.online_players
+                 if str(getattr(player, "xuid", "") or "")]
+        return sorted(names, key=lambda name: (name.casefold(), name))
 
     def apply_pending_placement(self, player) -> bool:
         placement = self._pending_placements.get(player.unique_id)

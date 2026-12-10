@@ -72,7 +72,7 @@ WORLD_METHODS = frozenset({
     "target", "block_info", "reachable_block", "find_blocks", "resolve_area", "describe_entities", "inventory",
     "held_book_pages", "fill_held_book", "teleport", "look_at", "resolve_interaction", "resolve_mining",
     "resolve_mining_batch", "resolve_interaction_batch",
-    "resolve_dismount", "assert_name_available", "capacity",
+    "resolve_dismount", "assert_name_available", "capacity", "world_time", "online_players",
 })
 
 

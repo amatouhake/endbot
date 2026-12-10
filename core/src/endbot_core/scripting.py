@@ -39,6 +39,9 @@ from endbot_core.script_process import RunnerProcess
 from endbot_core.script_store import FILE_SUFFIX, VISIBILITIES, Script, ScriptChanged, load_files
 from endbot_core.watches import MAX_WATCHES_PER_RUN, WatchBuffer, validate_filter
 
+# Who is online is presence, as joins and leaves are: world.players() needs what watching them needs.
+PRESENCE_CAPABILITY = EVENTS["player.join"]["capability"]
+
 # The operator's script folder in the plugin data folder.
 FILES_DIRECTORY = "scripts"
 # Inspection errors that come from the host, not the inspected source: `reload` keeps such a file.
@@ -684,6 +687,32 @@ class ScriptService:
         limits = getattr(self.service, "limits", None)
         return getattr(limits, "max_watches_per_controller", 32)
 
+    def _world_query(self, run, kind):
+        """``world.time()`` and ``world.players()`` (#306 Q-C10): one read of the world, as a result table.
+
+        Neither names a Bot, so no ownership is checked. The players are names only and only humans; a script
+        that has not declared the presence capability is stopped with the capability named, as a watch is.
+        """
+        self._alive(run)
+        if kind == "worldPlayers" and PRESENCE_CAPABILITY not in run.declared:
+            raise LocalizedError("world.players() needs {capability} in requires {{}}",
+                                 capability=PRESENCE_CAPABILITY)
+        world = getattr(self.service, "world", None)
+        if world is None:
+            return {"ok": False, "code": "unavailable", "reason": "The world cannot be read here"}
+        try:
+            if kind == "worldPlayers":
+                data = {"players": [str(name) for name in world.online_players()]}
+            else:
+                found = world.world_time()
+                data = {"time": int(found["time"]), "phase": str(found["phase"])}
+        except RuntimeError as error:
+            # BDS is stopped or the plugin is not linked: the script reads the code and decides.
+            return {"ok": False, "code": error_code(error), "reason": localize_error(error, "en")}
+        except (ValueError, KeyError, TypeError) as error:
+            return {"ok": False, "code": "unavailable", "reason": localize_error(error, "en")}
+        return {"ok": True, "code": "ok", "data": data}
+
     def _watch(self, run, event):
         """Open a watch (EVENTS.md E5): validated, within the limits, buffering from now."""
         if self.occurrences is None:
@@ -815,6 +844,10 @@ class ScriptService:
                     payload = {"result": self._watch_wait(run, event)}
                 elif kind == "watchClose":
                     self._watch_close(run, event.get("watch"))
+                elif kind in {"worldTime", "worldPlayers"}:
+                    # A read of BDS: it counts toward the operation rate like a Bot's world query.
+                    self._throttle(run)
+                    payload = {"result": self.ordered(lambda kind=kind: self._world_query(run, kind))}
                 elif kind in {"operation", "members", "waitOnline"}:
                     # waitOnline(b) waits without end; b:waitOnline{timeout = ...} gives up after its ticks.
                     timeout = event.get("timeout") if kind == "waitOnline" else None

@@ -1059,7 +1059,9 @@
     "operation": "operation",
     "watch": "read.world",
     "watchWait": "wait",
-    "watchClose": "wait"
+    "watchClose": "wait",
+    "worldTime": "read.world",
+    "worldPlayers": "read.world"
   },
   "events": {
     "block.change": {

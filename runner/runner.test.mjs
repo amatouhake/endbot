@@ -246,6 +246,39 @@ log(#found .. " " .. tostring(none))`, {}, { onMembers: e => e.target === '#nogr
   assert.deepEqual(logs, ['nil false not_found Group nogroup does not exist', '2 nil']);
 });
 
+test('world.time() and world.players() return the host\'s result tables and world is frozen', async () => {
+  const logs = [];
+  const requests = [];
+  const run = startRun(`requires { "observe.presence" }
+params {}
+local t = world.time()
+log(tostring(t.ok) .. " " .. t.code .. " " .. t.data.time .. " " .. t.data.phase)
+local p = world.players()
+log(tostring(p.ok) .. " " .. #p.data.players .. " " .. table.concat(p.data.players, ","))
+local down = world.players()
+log(tostring(down.ok) .. " " .. down.code .. " " .. down.reason .. " " .. tostring(down.data))
+assert(not pcall(function() world.time = nil end))
+assert(not pcall(function() world.other = 1 end))`, {}, {
+    onWorldTime: e => { requests.push(e); return { ok: true, code: 'ok', data: { time: 13500, phase: 'night' } }; },
+    onWorldPlayers: e => {
+      requests.push(e);
+      return requests.length === 2 ? { ok: true, code: 'ok', data: { players: ['anna', 'Builder'] } }
+        : { ok: false, code: 'unavailable', reason: 'Endbot service is restarting' };
+    },
+  });
+  assert.equal((await run.done).type, 'done');
+  for (const event of run.events) if (event.type === 'log') logs.push(event.text);
+  assert.deepEqual(logs, ['true ok 13500 night', 'true 2 anna,Builder',
+    'false unavailable Endbot service is restarting nil']);
+  assert.deepEqual(requests.map(e => Object.keys(e).sort()), [['id', 'type'], ['id', 'type'], ['id', 'type']]);
+  assert.deepEqual(requests.map(e => e.type), ['worldTime', 'worldPlayers', 'worldPlayers']);
+  // Before params{} neither is available, like wait and watch.
+  const early = startRun('world.time()\nparams {}', {}, {});
+  const ended = await early.done;
+  assert.equal(ended.type, 'error');
+  assert.match(ended.message, /declare params/);
+});
+
 test('positions are vectors that operations expand, and choices are validated', async () => {
   const events = [];
   const source = `local a=params {param.pos("origin","1 64 2"),param.choice("mode",{"once","continuous"},"once")}

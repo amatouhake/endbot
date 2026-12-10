@@ -116,6 +116,18 @@ log("states " .. tostring(r.ok) .. " " .. tostring(d.from) .. ">" .. tostring(d.
     .. " cause=" .. tostring(d.cause) .. " open=" .. tostring(before.open_bit) .. ">" .. tostring(after.open_bit))
 """
 
+# world.time() and world.players() (issue 306 Q-C10): no Bot is named, and only human players are listed.
+WORLD_SOURCE = """requires {{ "observe.presence" }}
+params {{}}
+local t = world.time()
+local d = t.data or {{}}
+log("worldtime " .. tostring(t.ok) .. " " .. t.code .. " " .. tostring(d.time) .. " " .. tostring(d.phase))
+local p = world.players()
+local names = (p.data or {{}}).players or {{}}
+log("worldplayers " .. tostring(p.ok) .. " " .. p.code .. " " .. #names .. " bot="
+    .. tostring(table.find(names, "{bot}") ~= nil))
+"""
+
 TOO_LARGE_SOURCE = """params {{}}
 watch("block.change", {{area = area.box({x}, {y}, {z}, {x2}, {y2}, {z2})}})
 log("unexpected")
@@ -123,7 +135,8 @@ log("unexpected")
 
 
 def exercise_events(output: Path, console, control, wait, log, report) -> dict:
-    """Watches end to end: a Bot's break, a buffer overflow, a link gap, a refused area and a state change."""
+    """Watches end to end: a Bot's break, a buffer overflow, a link gap, a refused area and a state change; then
+    the time of day and the online players as a script reads them."""
     from mining_probe import mining_state, setup_mining_fixture
     from scripting_probe import save_script, start_script_run
 
@@ -190,6 +203,22 @@ def exercise_events(output: Path, console, control, wait, log, report) -> dict:
                          "open_bit": {"from": found[2], "to": found[3]}}
     _request(output, wait, {"id": "states-clear", "action": "fill", "from": [x, y, z], "to": [x, y, z],
                             "block": "minecraft:air"})
+
+    # 6. A script reads the time of day and the online players (issue 306 Q-C10). The phase must be the one the
+    # time falls in, and the Bot, which is online, is not a player: the list leaves it out.
+    _, offset = run("eventworld", WORLD_SOURCE.format(bot=BOT))
+    seen("worldtime true ok ", offset)
+    seen("worldplayers true ok ", offset)
+    found = re.search(r"worldtime true ok (\d+) (\w+)", log()[offset:])
+    time_of_day, phase = int(found[1]), found[2]
+    expected = ("day" if time_of_day < 12000 else "sunset" if time_of_day < 13000
+                else "night" if time_of_day < 23000 else "sunrise")
+    if not 0 <= time_of_day < 24000 or phase != expected:
+        raise RuntimeError(f"world.time() gave {time_of_day} {phase}; {expected} was expected for that time")
+    found = re.search(r"worldplayers true ok (\d+) bot=(\w+)", log()[offset:])
+    if found[2] != "false":
+        raise RuntimeError(f"world.players() listed the Bot {BOT}; only human players belong in it")
+    results["world"] = {"time": time_of_day, "phase": phase, "players": int(found[1]), "bot_listed": False}
     # Leave the Bot's surroundings as the later smoke stages expect them.
     _request(output, wait, {"id": "clear-miss", "action": "fill", "from": [x - 4, y + 4, z - 4],
                             "to": [x + 4, y + 4, z + 4], "block": "minecraft:air"})

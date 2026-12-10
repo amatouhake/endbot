@@ -30,6 +30,7 @@
 - [ワールドを読む](#reading-the-world)
   - [ほかのクエリ](#other-queries)
   - [ワールドのクエリ](#world-queries)
+  - [ワールドそのもの](#the-world-itself)
   - [ブロックの狙い方](#targeting-blocks)
   - [範囲](#areas)
 - [イベント](#events)
@@ -275,7 +276,7 @@ params {}
 | capability | `requires` が必要か | 対象 |
 | --- | --- | --- |
 | `act.bot`、`read.world`、`wait`、`log` | 不要 (書いても何も変わりません) | Bot の操作、ワールドの読み取り、待機、ログ |
-| `observe.presence` | 必要 | `player.join` と `player.leave` の[イベントの種類](#event-kinds) |
+| `observe.presence` | 必要 | `player.join` と `player.leave` の[イベントの種類](#event-kinds)、そして [`world.players()`](#the-world-itself) |
 | `observe.chat` | 必要 | `player.chat` のイベントの種類 |
 
 補足:
@@ -512,6 +513,29 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 | `bot:blocks("oak_log", {area=area.sphere(5, x, y, z)})` | `{type, area, blocks}`: 同じクエリを[範囲](#areas)で絞ったもの。たとえば木のてっぺんの周り。Bot から 16 ブロックより先は探しません |
 
 `blocks(type, x, y, z)` と `{radius = r}` は廃止されました。呼ぶと、`blocks(type, {area = area.sphere(r, x, y, z)})` を示すメッセージで失敗します。
+
+<a id="the-world-itself"></a>
+### ワールドそのもの
+
+`world` は、ある Bot から見たワールドではなく、サーバーのワールドそのものについて尋ねます。そのため、Bot がオンラインでなくても使えます。どの呼び出しも操作と同じ形の結果テーブルを返し、頻度制限ではワールドのクエリと同じく操作として数えます。
+
+| 呼び出し | `data` |
+| --- | --- |
+| `world.time()` | `time`: その日の時刻 (0-23999) と、`phase`: `day`、`sunset`、`night`、`sunrise` のどれか。[`world.time`](#watches) イベントが持つフィールドと同じです |
+| `world.players()` | `players`: オンラインの人間のプレイヤーの名前を、名前順に並べたもの。`requires { "observe.presence" }` が必要です |
+
+```lua
+requires { "observe.presence" }
+params {}
+local t = world.time()
+if t.ok and t.data.phase == "night" then log("night, at " .. t.data.time) end
+local p = world.players()
+if p.ok then log(#p.data.players .. " online: " .. table.concat(p.data.players, ", ")) end
+```
+
+- BDS が止まっている間や、プラグインがつながっていない間は、どちらも `ok = false` と `code = "unavailable"` を返します。実行は続きます。
+- `world.players()` が渡すのは名前だけです。プレイヤーがどこにいるか、何を持っているかは決して渡しません ([理由](../PERMISSIONS.md#observation))。Bot は含みません。`player.join` と `player.leave` が Bot を `bot.*` の種類に任せているのと同じです。スクリプトは自分の Bot を名前で知っています。
+- `requires {}` に `observe.presence` がないスクリプトが `world.players()` を呼ぶと、その機能の名前を示すエラーでそこで終わります。`player.join` を監視するときと同じです。`world.time()` に宣言は要りません。
 
 <a id="targeting-blocks"></a>
 ### ブロックの狙い方

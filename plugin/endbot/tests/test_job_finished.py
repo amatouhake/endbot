@@ -32,6 +32,8 @@ class Runtime:
 
     def request(self, operation, **params):
         self.calls.append((operation, params))
+        if operation == "profiles":
+            return list(self.bots.values())
         bot = self.bots.get(params.get("name"))
         if bot is None:
             raise RuntimeControlError("not_found", f"Bot {params.get('name')} does not exist")
@@ -46,6 +48,8 @@ class Runtime:
             if params["mode"] not in ("stop", "once"):
                 self.sequence += 1
                 inputs["actions"][params["action"]] = {"mode": params["mode"], "job": self.sequence}
+        elif operation == "flag":
+            inputs[params["flag"]] = params["value"]
         return {key: value for key, value in bot.items()}
 
     def end(self, name, kind, reason):
@@ -92,6 +96,24 @@ class JobFinishedTests(unittest.TestCase):
         result = self.service.execute(list(arguments), self.source)
         self.assertTrue(result.accepted, result.messages)
         return result
+
+    def test_an_input_ended_by_a_revoke_is_one_occurrence_with_that_reason(self):
+        from endbot_core.commands import ENTITY_WATCH_POLLS
+
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        finished = self.watch()
+        for arguments in (["move", "forward"], ["jump", "continuous"], ["sprint", "on"]):
+            self.assertTrue(self.service.execute(["Alice", *arguments], steve).accepted)
+        self.kinds.sample_jobs()
+        notices = [notice for _ in range(ENTITY_WATCH_POLLS) for notice in self.service.poll_inputs(lambda _: False)]
+        self.assertEqual(len(notices), 3)
+        self.kinds.sample_jobs()
+        self.kinds.sample_jobs()
+        # The stop this worker sent is not read as a command's `stopped`, and a flag is no job.
+        self.assertEqual(sorted((item["job"], item["reason"]) for item in self.items(finished)),
+                         [("jump", "control permission revoked"), ("move", "control permission revoked")])
+        self.assertIs(self.runtime.bots["Alice"]["inputs"]["sprint"], False)
 
     def test_every_input_job_that_ends_by_itself_is_one_occurrence(self):
         finished = self.watch()

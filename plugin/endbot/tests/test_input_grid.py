@@ -120,13 +120,15 @@ class Runtime:
     def __init__(self):
         self.calls = []
         self.actions = {}
+        self.inputs = {}  # movementJob, sprint and sneak, as the runtime's status carries them
+        self.name = "Alice"
         self.jobs = 0
         self.refuse_click = False
         self.unavailable = False
 
     def status(self):
-        return {"identityId": IDENTITY, "name": "Alice", "connectionState": "online",
-                "inputs": {"actions": {name: dict(state) for name, state in self.actions.items()}}}
+        return {"identityId": IDENTITY, "name": self.name, "connectionState": "online",
+                "inputs": {"actions": {name: dict(state) for name, state in self.actions.items()}, **self.inputs}}
 
     def request(self, operation, **params):
         self.calls.append((operation, params))
@@ -139,6 +141,18 @@ class Runtime:
                 self.jobs += 1
                 self.actions[params["action"]] = {"mode": params["mode"], "job": self.jobs,
                                                  "target": params.get("target")}
+        if operation == "profiles":
+            return [self.status()]
+        if operation == "move":
+            self.inputs.pop("movementJob", None)
+            if params["direction"] != "stop":
+                self.jobs += 1
+                self.inputs["movementJob"] = self.jobs
+        if operation == "flag":
+            self.inputs[params["flag"]] = params["value"]
+        if operation == "stop":
+            self.actions.clear()
+            self.inputs.clear()
         if operation == "supply":
             state = self.actions.get("interact")
             current = bool(state) and state["job"] == params["job"]
@@ -279,7 +293,8 @@ class InteractJobTests(unittest.TestCase):
         def look(authorize=lambda _: True):
             return [notice for _ in range(ENTITY_WATCH_POLLS) for notice in self.poll(authorize)]
 
-        # The runtime aims an entity repeat itself: no click is supplied, and a revoke does not end it here.
+        # The runtime aims an entity repeat itself: no click is supplied. The console's permission is never
+        # revoked, so its repeat is not followed for that either.
         self.assertEqual(look(lambda _: False), [])
         self.assertIn("attack", self.runtime.actions)
         self.runtime.actions["attack"]["waiting"] = True
@@ -289,6 +304,126 @@ class InteractJobTests(unittest.TestCase):
         self.assertEqual(look(), [])
         self.assertEqual(self.runtime.supplied(), [])
         self.assertEqual(len(self.runtime.calls), before)  # said once, then no longer followed
+
+    def test_a_revoked_permission_ends_every_input_its_player_started(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        for arguments in (["move", "forward"], ["jump", "continuous"], ["attack", "@9", "continuous"],
+                          ["use", "interval", "20"], ["sprint", "on"], ["sneak", "on"]):
+            self.assertTrue(self.service.execute(["Alice", *arguments], steve).accepted, arguments)
+        self.assertEqual(self.look(), [])  # permitted: nothing is touched
+        self.assertEqual(sorted(self.runtime.actions), ["attack", "jump", "use"])
+
+        notices = self.look(lambda source: source.xuid != steve.xuid)
+        self.assertEqual(sorted(text for _, _, text in notices), sorted(
+            f"Endbot: Alice: {channel} stopped: control permission revoked"
+            for channel in ("move", "jump", "attack", "use", "sprint", "sneak")))
+        self.assertEqual({(source.kind, source.xuid, level) for source, level, _ in notices},
+                         {("job", steve.xuid, "warning")})
+        self.assertEqual(self.runtime.actions, {})
+        self.assertEqual(self.runtime.inputs, {"sprint": False, "sneak": False})
+        self.assertEqual(self.look(lambda source: False), [])  # the entity repeat's own watch sees it gone
+        before = len(self.runtime.calls)
+        self.assertEqual(self.look(lambda source: False), [])  # forgotten: nothing is asked again
+        self.assertEqual(len(self.runtime.calls), before)
+
+    def look(self, authorize=lambda _: True):
+        return [notice for _ in range(ENTITY_WATCH_POLLS) for notice in self.poll(authorize)]
+
+    def test_an_input_from_before_a_regrant_ends_and_one_started_since_goes_on(self):
+        from dataclasses import replace
+
+        before = Principal("player", name="Steve", xuid="2535400000000001", grant_revision=1,
+                           player_id="0000000a-0000-4000-8000-00000000000b")
+        since = replace(before, grant_revision=2)
+        for order in ((before, since), (since, before)):
+            with self.subTest(first=order[0].grant_revision):
+                self.service.execute(["Alice", "stop"], self.source)
+                for source in order:
+                    channel = "move" if source is before else "jump"
+                    self.service.execute(["Alice", channel, *(["forward"] if channel == "move" else ["continuous"])],
+                                         source)
+                notices = self.look(lambda source: source.grant_revision == 2)
+                self.assertEqual([text for _, _, text in notices],
+                                 ["Endbot: Alice: move stopped: control permission revoked"])
+                self.assertIn("jump", self.runtime.actions)
+
+    def test_an_input_a_script_run_started_ends_with_its_owners_permission(self):
+        run = Principal("run", name="Steve", xuid="2535400000000001", run_id="r1",
+                        player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], run)
+        notices = self.look(lambda source: False)
+        self.assertEqual([(source.kind, source.run_id, text) for source, _, text in notices],
+                         [("run", "r1", "Endbot: Alice: move stopped: control permission revoked")])
+
+    def test_a_renamed_bot_is_found_by_its_identity(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.runtime.name = "Alicia"
+        self.assertEqual([text for _, _, text in self.look(lambda source: False)],
+                         ["Endbot: Alicia: move stopped: control permission revoked"])
+        self.assertIn(("move", {"name": "Alicia", "direction": "stop"}), self.runtime.calls)
+
+    def test_an_input_that_ended_or_that_someone_else_took_over_is_only_forgotten(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.service.execute(["Alice", "jump", "continuous"], steve)
+        self.service.execute(["Alice", "sprint", "on"], steve)
+        # The console takes the movement and the sprint over; the jump ends by itself.
+        self.service.execute(["Alice", "move", "left"], self.source)
+        self.service.execute(["Alice", "sprint", "on"], self.source)
+        del self.runtime.actions["jump"]
+        self.assertEqual(self.look(lambda source: source.kind == "console"), [])
+        self.assertEqual(self.runtime.inputs, {"movementJob": 3, "sprint": True})
+        self.assertNotIn(("move", {"name": "Alice", "direction": "stop"}), self.runtime.calls)
+
+    def test_stop_and_a_single_click_end_the_starters_claim(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.service.execute(["Alice", "attack", "continuous"], steve)
+        self.service.execute(["Alice", "sneak", "on"], steve)
+        self.service.execute(["Alice", "attack", "once"], steve)
+        self.service.execute(["Alice", "stop"], steve)
+        self.assertEqual(self.service._input_owners, {})
+
+    def test_a_bot_made_private_ends_the_inputs_of_those_who_no_longer_see_it(self):
+        from endbot_core.ownership import OwnershipStore
+
+        owner = Principal("player", name="Owner", xuid="2535400000000009",
+                          player_id="0000000a-0000-4000-8000-000000000009")
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.ownership = OwnershipStore(bots_default="shared")
+        self.service.ownership.record("bots", IDENTITY, owner)
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.service.execute(["Alice", "jump", "continuous"], owner)
+        self.assertEqual(self.look(), [])
+        self.service.ownership.set_visibility("bots", IDENTITY, "private")
+        notices = self.look()
+        self.assertEqual([(source.xuid, text) for source, _, text in notices],
+                         [(steve.xuid, "Endbot: Alice: move stopped: the Bot became private")])
+        self.assertNotIn("movementJob", self.runtime.inputs)
+        self.assertIn("jump", self.runtime.actions)  # the owner's own input goes on
+
+    def test_an_unreachable_runtime_keeps_the_input_to_end_on_the_next_look(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.runtime.unavailable = True
+        self.assertEqual(self.look(lambda source: False), [])
+        self.runtime.unavailable = False
+        self.assertEqual([text for _, _, text in self.look(lambda source: False)],
+                         ["Endbot: Alice: move stopped: control permission revoked"])
+
+    def test_closing_the_service_leaves_typed_inputs_running(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.service.close()
+        self.assertIn("movementJob", self.runtime.inputs)
 
     def test_closing_the_service_stops_its_block_interactions(self):
         self.start("chest", "continuous")

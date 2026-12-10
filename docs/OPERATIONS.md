@@ -266,8 +266,10 @@ reloaded `endbot.toml` is not confused with current access.
 - Online players' control permission and command visibility change at once, and pending commands are rechecked.
 - A revoke followed by a regrant invalidates commands queued under the earlier grant and ends continuous `destroy`
   loops and script runs started under it.
-- An operation the command worker already started may finish. A revoke does not undo dispatched operations or stop
-  Bot movement; run `/bot <name> stop` from the console if that must stop too.
+- An operation the command worker already started may finish; a revoke does not undo dispatched operations.
+- A revoke stops the inputs that person started and that still run (`move`, `jump`, `attack`, `use`, `interact`,
+  `sprint`, `sneak`), within about a second. Who started an input is not kept across an endbotd restart: after one,
+  run `/bot <name> stop` from the console if a revoked person's input must stop.
 - A revoke ends that player's web sessions at once (see [web accounts](#web-accounts)).
 - No operator or vanilla command permission is ever granted.
 - Which Bots a controller may operate follows ownership and visibility (`[permissions]`, see

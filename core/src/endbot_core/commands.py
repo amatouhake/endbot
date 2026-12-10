@@ -56,6 +56,10 @@ LOOK_TOLERANCE = 1.0
 LOOK_POLL_SECONDS = 0.025
 # Input channels whose continuing work is a job a script can wait for (BOT-016).
 INPUT_JOBS = ("move", "jump", "attack", "use", "interact")
+# Inputs that are on or off, with no job: they have no end to wait for, but they still have a starter.
+INPUT_FLAGS = ("sprint", "sneak")
+# What a held flag is recorded with in place of a job id.
+FLAG_HELD = 0
 # Operations that name no Bot to act on, so ownership never refuses them (BOT-024 4b).
 UNOWNED_OPERATIONS = frozenset({"ping", "help", "list"})
 # On someone else's shared Bot these stay with its owner and the console (S12); visibility arrived in 4c.
@@ -1308,6 +1312,9 @@ class BotCommandService:
         # it is waiting. `label` is the target as typed. Entries are replaced, never mutated, like
         # the mining loops.
         self._input_watches = {}
+        # (identityId, channel) -> (Bot name, job id, starter): who keeps each input running, so it ends with
+        # their permission. A channel is move, an action, or the sprint or sneak flag (which has no job id).
+        self._input_owners = {}
         # endbotd's record of running jobs, for the job.finished event kind: started(), superseding(),
         # finished() and finish() (endbotd.runtime_kinds). None where nothing raises occurrences.
         self.jobs = None
@@ -1593,6 +1600,80 @@ class BotCommandService:
             except (RuntimeError, ValueError) as error:
                 if self._end_input_watch(key, entry, error):
                     notices.append(self._input_notice(entry, error))
+        if look:
+            # Once a second is soon enough for an input to follow its starter's permission.
+            notices.extend(self._end_unpermitted_inputs(authorize))
+        return notices
+
+    def _own_input(self, identity, channel, name, job, sender) -> None:
+        """Record who started what now runs on a channel; ``job`` is None when nothing does.
+
+        The console's inputs are not recorded: its permission is never revoked and every Bot is visible to it.
+        """
+        if not isinstance(identity, str):
+            return
+        source = as_job(sender)
+        with self._mining_lock:
+            if job is None or owner_key(source) is None:
+                self._input_owners.pop((identity, channel), None)
+            else:
+                self._input_owners[(identity, channel)] = (name, job, source)
+
+    def _end_unpermitted_inputs(self, authorize) -> list:
+        """Stop the inputs whose starter lost control permission, or lost sight of the Bot (it became private
+        to someone else); return their notices. An input that already ended, or that a later command replaced,
+        is only forgotten."""
+        from endbot_core.events import Event, reason
+
+        with self._mining_lock:
+            owners = tuple(self._input_owners.items())
+        notices, allowed = [], {}
+        for key, entry in owners:
+            (identity, channel), (name, job, source) = key, entry
+            try:
+                # One question per person and grant: an input from before a revoke and regrant is not the
+                # same as one started since.
+                who = (owner_key(source), getattr(source, "grant_revision", None))
+                if who not in allowed:
+                    allowed[who] = bool(authorize(source))
+                if not allowed[who]:
+                    cause = "control permission revoked"
+                elif self.ownership is not None and not self.ownership.visible_to("bots", identity, source):
+                    cause = "the Bot became private"
+                else:
+                    continue
+                # A rename keeps the identity, so the Bot is found by it.
+                name = next((str(bot["name"]) for bot in bot_profiles(self.control)
+                             if bot.get("identityId") == identity), None)
+                status = None if name is None else self.control.request("status", name=name)
+                inputs = (status or {}).get("inputs") or {}
+                running = (status is not None and status.get("identityId") == identity
+                           and (bool(inputs.get(channel)) if channel in INPUT_FLAGS
+                                else self.input_job(status, channel) == job))
+                if running:
+                    if channel in INPUT_FLAGS:
+                        self.control.request("flag", name=name, flag=channel, value=False)
+                    else:
+                        if self.jobs is not None:
+                            # Before the stop below, which the job's record would read as a command's.
+                            self.jobs.finished(identity, channel, job, cause)
+                        if channel == "move":
+                            self.control.request("move", name=name, direction="stop")
+                        else:
+                            self.control.request("action", name=name, action=channel, mode="stop")
+                    notices.append(Event(source, "job.ended", {"bot": name, "job": channel, "reason": reason(cause),
+                                                               "occurrence": False}, "warning"))
+                with self._mining_lock:
+                    if self._input_owners.get(key) is entry:
+                        del self._input_owners[key]
+            except RuntimeControlError as error:
+                if error.code == "not_found":
+                    with self._mining_lock:
+                        if self._input_owners.get(key) is entry:
+                            del self._input_owners[key]
+                # Otherwise the record stays: the next look tries again.
+            except (RuntimeError, ValueError):
+                pass
         return notices
 
     def _watch_input(self, name, identity, channel, job, source, label, target=None, area=None) -> None:
@@ -2331,6 +2412,15 @@ class BotCommandService:
             started.update(name=name, identityId=result.get("identityId"), job={"kind": channel, "id": job})
             if self.jobs is not None:
                 self.jobs.started(name, result.get("identityId"), channel, job)
+        if command.operation in {"move", "action"}:
+            # A command that leaves nothing running (stop, once) also ends the earlier starter's claim.
+            self._own_input(result.get("identityId"), channel, name, job, sender)
+        elif command.operation == "flag":
+            self._own_input(result.get("identityId"), parameters["flag"], name,
+                            FLAG_HELD if parameters["value"] else None, sender)
+        elif command.operation == "stop":
+            for held in (*INPUT_JOBS, *INPUT_FLAGS):
+                self._own_input(result.get("identityId"), held, name, None, sender)
         if (job is not None and command.operation == "action" and "target" in parameters
                 and parameters["mode"] in {"continuous", "interval"}):
             label = _target_text(parameters["target"])

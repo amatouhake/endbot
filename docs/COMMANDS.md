@@ -734,9 +734,12 @@ Two things follow from the plugin having to find the block for every click:
 | A block or the crosshair is clicked at most once every 4 ticks; `continuous` and a shorter `interval` run at that pace | Each click is resolved in the world by the plugin, which polls every 4 ticks. An entity is aimed by the Bot itself, every tick |
 | The repeat ends when the plugin is disabled, or when Endbot's server side does not respond for 200 input ticks | Nothing would find the next click |
 
-Like mining, this repeat also ends when its player's control permission is revoked or when the Bot becomes private
-to someone else. Today an `@` entity repeat, a crosshair `attack` and the other inputs keep running in those two
-cases, which is a known defect; until it is fixed, end them with `stop` from the console.
+Like mining, every input a player started ends when that player's control permission is revoked, or when the Bot
+becomes private to someone else: `move`, `jump`, `attack`, `use`, `interact`, and `sprint` and `sneak`, which are
+turned off. This is noticed within about a second, and the player is told once per input
+(`move stopped: control permission revoked`). An input that someone else replaced since, or stopped, is theirs and
+goes on. The console's inputs never end this way. Endbot remembers who started an input until endbotd restarts;
+after a restart, end a revoked player's leftover inputs with `stop`.
 
 Block types:
 

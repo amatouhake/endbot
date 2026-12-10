@@ -1171,6 +1171,8 @@ def exercise(
             document["local-bot-auth"]["enabled"] = False
             endstone_config.write_text(tomlkit.dumps(document), encoding="utf-8")
             prior_starts = logtext().count("Server started")
+            # Counted by itself: the events stages relink more often than BDS starts.
+            prior_links = logtext().count("Endbot linked to endbotd")
             bds = subprocess.Popen(
                 [
                     sys.executable,
@@ -1198,7 +1200,7 @@ def exercise(
             # Console commands answer "Endbot service is restarting" until the plugin links to endbotd again.
             wait_for(
                 "plugin linked to endbotd after the restart",
-                lambda: logtext().count("Endbot linked to endbotd") > prior_starts,
+                lambda: logtext().count("Endbot linked to endbotd") > prior_links,
                 30,
                 bds,
             )

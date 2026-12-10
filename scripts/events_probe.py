@@ -270,7 +270,7 @@ def exercise_triggers(output: Path, console, control, wait, log, report, kill_en
     seen("triggered minecraft:air poll", offset)
     results["restart"] = {"armed_after_restart": True, "started_again": True}
 
-    # 3. A trigger that fires faster than its start cap is disabled and says why.
+    # 3. A trigger that fires faster than its start cap is throttled, says so once, and stays armed.
     command("botscript trigger set guardtrig cooldown=0 startsPerMinute=2 concurrency=parallel",
             "Trigger guardtrig of console:")
     offset = len(log())
@@ -281,11 +281,12 @@ def exercise_triggers(output: Path, console, control, wait, log, report, kill_en
         _request(output, wait, {"id": f"cap-{index}-off", "action": "fill", "from": [x, y, z], "to": [x, y, z],
                                 "block": "minecraft:air"})
         time.sleep(0.4)
-    seen("disabled: rate limit", offset)
-    command("botscript trigger show guardtrig", "disabled")
-    results["start_cap"] = {"disabled": "rate limit"}
+    seen("throttled at 2 starts per minute", offset)
+    command("botscript trigger show guardtrig", "armed")
+    results["start_cap"] = {"throttled": "2 starts per minute", "still_armed": True}
 
-    # 4. Enabling again re-arms it; removing it ends it.
+    # 4. Disabling and enabling again re-arms it; removing it ends it.
+    command("botscript trigger disable guardtrig", "Trigger guardtrig of console disabled")
     command("botscript trigger enable guardtrig", "Trigger guardtrig of console armed")
     command("botscript trigger remove guardtrig", "Trigger guardtrig of console removed")
     command("botscript trigger list", "No triggers")

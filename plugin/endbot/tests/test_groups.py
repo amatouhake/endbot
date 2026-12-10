@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from endbot_core.commands import strip_colors
 from endbot_core.control import RuntimeControlError
+from endbot_core.events import render
 from endbot_core.groups import GroupCommandService, GroupStore
 from endbot_core.ownership import Ownership, OwnershipStore
 from endbot_core.principal import Principal
@@ -472,6 +473,34 @@ class GroupServiceTests(unittest.TestCase):
         members = list(self.store.get("miners").members)
         self.assertEqual(sorted(entry[1] for entry in started), sorted(members))
         self.assertEqual({entry[2:] for entry in started}, {("jump", int)})
+
+    def test_a_revoke_ends_the_input_a_group_command_started_on_every_member(self):
+        from endbot_core.commands import ENTITY_WATCH_POLLS
+
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        running = {}
+
+        def request(operation, original=self.control.request, **parameters):
+            name = parameters.get("name")
+            if operation == "action":
+                if parameters["mode"] == "stop":
+                    running.pop(name, None)
+                else:
+                    running[name] = len(running) + 1
+            if operation in {"action", "status"} and name in self.control.bots:
+                self.control.bots[name]["inputs"] = {"actions": (
+                    {"jump": {"job": running[name]}} if name in running else {})}
+            return original(operation, **parameters)
+
+        self.control.request = request
+        self.assertIn("accepted 2, failed 0", messages(self.service.execute(["#miners", "jump", "continuous"], steve)))
+        self.assertEqual(sorted(running), ["Alice", "Bob"])
+        notices = [notice for _ in range(ENTITY_WATCH_POLLS) for notice in self.service.poll_inputs(lambda _: False)]
+        self.assertEqual(sorted(strip_colors(line) for notice in notices for line in render(notice, "chat")),
+                         ["Endbot: Alice: jump stopped: control permission revoked",
+                          "Endbot: Bob: jump stopped: control permission revoked"])
+        self.assertEqual(running, {})
 
     def test_revocation_or_shutdown_during_preparation_prevents_all_inputs(self):
         original = self.world.look_at

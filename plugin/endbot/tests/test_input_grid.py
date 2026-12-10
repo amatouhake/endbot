@@ -121,12 +121,13 @@ class Runtime:
         self.calls = []
         self.actions = {}
         self.inputs = {}  # movementJob, sprint and sneak, as the runtime's status carries them
+        self.name = "Alice"
         self.jobs = 0
         self.refuse_click = False
         self.unavailable = False
 
     def status(self):
-        return {"identityId": IDENTITY, "name": "Alice", "connectionState": "online",
+        return {"identityId": IDENTITY, "name": self.name, "connectionState": "online",
                 "inputs": {"actions": {name: dict(state) for name, state in self.actions.items()}, **self.inputs}}
 
     def request(self, operation, **params):
@@ -328,6 +329,41 @@ class InteractJobTests(unittest.TestCase):
 
     def look(self, authorize=lambda _: True):
         return [notice for _ in range(ENTITY_WATCH_POLLS) for notice in self.poll(authorize)]
+
+    def test_an_input_from_before_a_regrant_ends_and_one_started_since_goes_on(self):
+        from dataclasses import replace
+
+        before = Principal("player", name="Steve", xuid="2535400000000001", grant_revision=1,
+                           player_id="0000000a-0000-4000-8000-00000000000b")
+        since = replace(before, grant_revision=2)
+        for order in ((before, since), (since, before)):
+            with self.subTest(first=order[0].grant_revision):
+                self.service.execute(["Alice", "stop"], self.source)
+                for source in order:
+                    channel = "move" if source is before else "jump"
+                    self.service.execute(["Alice", channel, *(["forward"] if channel == "move" else ["continuous"])],
+                                         source)
+                notices = self.look(lambda source: source.grant_revision == 2)
+                self.assertEqual([text for _, _, text in notices],
+                                 ["Endbot: Alice: move stopped: control permission revoked"])
+                self.assertIn("jump", self.runtime.actions)
+
+    def test_an_input_a_script_run_started_ends_with_its_owners_permission(self):
+        run = Principal("run", name="Steve", xuid="2535400000000001", run_id="r1",
+                        player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], run)
+        notices = self.look(lambda source: False)
+        self.assertEqual([(source.kind, source.run_id, text) for source, _, text in notices],
+                         [("run", "r1", "Endbot: Alice: move stopped: control permission revoked")])
+
+    def test_a_renamed_bot_is_found_by_its_identity(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.service.execute(["Alice", "move", "forward"], steve)
+        self.runtime.name = "Alicia"
+        self.assertEqual([text for _, _, text in self.look(lambda source: False)],
+                         ["Endbot: Alicia: move stopped: control permission revoked"])
+        self.assertIn(("move", {"name": "Alicia", "direction": "stop"}), self.runtime.calls)
 
     def test_an_input_that_ended_or_that_someone_else_took_over_is_only_forgotten(self):
         steve = Principal("player", name="Steve", xuid="2535400000000001",

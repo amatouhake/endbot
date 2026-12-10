@@ -1631,7 +1631,9 @@ class BotCommandService:
         for key, entry in owners:
             (identity, channel), (name, job, source) = key, entry
             try:
-                who = owner_key(source)
+                # One question per person and grant: an input from before a revoke and regrant is not the
+                # same as one started since.
+                who = (owner_key(source), getattr(source, "grant_revision", None))
                 if who not in allowed:
                     allowed[who] = bool(authorize(source))
                 if not allowed[who]:

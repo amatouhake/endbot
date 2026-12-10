@@ -41,6 +41,7 @@ from endbotd.config import EndbotdConfig
 from endbotd.journal import RunJournal
 from endbotd.occurrences import DEFAULT_MAX_WATCHED_BLOCKS, MAX_WATCHED_BLOCKS, OccurrenceHub
 from endbotd.runtime_kinds import RuntimeKinds
+from endbotd.schedule import STATE_FILE as SCHEDULE_STATE_FILE
 from endbotd.schedule import ScheduleTimer
 from endbotd.triggers import DEFAULT_MAX_TRIGGERS, TriggerEngine
 from endbotd.web import WebService
@@ -195,7 +196,9 @@ class EndbotService:
             linked=lambda: self.link.connected,
             publish=lambda event: self.scripts.publish(event) if self.scripts.publish else None,
             max_triggers=getattr(limits, "max_triggers_per_controller", DEFAULT_MAX_TRIGGERS), log=self._log,
-            language=self._player_language)
+            language=self._player_language,
+            # Each schedule trigger's next due moment, in a file of its own that an older endbotd never reads.
+            schedule_state=stores / SCHEDULE_STATE_FILE)
         # The /botscript trigger commands and forms call this engine; it is None outside endbotd.
         self.scripts.triggers = self.triggers
         # A stored trigger change reaches open pages that subscribed to it (BOT-022 step 7a).

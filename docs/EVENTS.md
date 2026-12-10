@@ -167,7 +167,8 @@ w:close()                          -- optional; a watch ends with its run
 
 `state/triggers.json` (`schemaVersion: 1`, atomic writes), registered with the store migration marker and the
 doctor `stores` check ([ENDBOTD.md P7](ENDBOTD.md#p7-stores-live-in-state-and-both-update-directions-carry-them)). Versions before 0.7.0 ignore the unknown file, so a rollback keeps the triggers on disk and simply
-does not run them.
+does not run them. What a `schedule` trigger needs across a restart is kept in a second file,
+`state/trigger-schedules.json` (E9), so that `triggers.json` stays readable by every version that knows it.
 
 ```text
 trigger = { name, owner (identity id), visibility (private|shared),
@@ -240,14 +241,15 @@ trigger = { name, owner (identity id), visibility (private|shared),
   worker are bounded (1024), and those beyond it are counted in `missed`.
 - Each start passes the `missed` count since the previous start in `a.event.missed`.
 - Changing a policy, or enabling a trigger that is already armed, keeps a `schedule` trigger's `every` countdown, as
-  it keeps the start window and the queue.
+  it keeps the start window and the queue. Disabling, pausing or removing the trigger ends the countdown: armed
+  again, it counts from then.
 - Ordinary run limits (CPU, operation rate, `wall-seconds`) apply to triggered runs unchanged.
 
 ### E9. Restarts
 
 | What restarts | Watches | Triggers |
 | --- | --- | --- |
-| endbotd | End with their runs (run journal, ENDBOTD P6) | Loaded from the store with state, `lastStart` (so cooldown holds) and stats; the minute window restarts empty; `lastGap` is set |
+| endbotd | End with their runs (run journal, ENDBOTD P6) | Loaded from the store with state, `lastStart` (so cooldown holds) and stats; the minute window restarts empty; `lastGap` is set; a `schedule` trigger's `every` countdown goes on |
 | BDS / plugin link | Gap on plugin-sourced watches; runs keep running | Stay armed; no trigger starts while the link is down (skipped, counted); interest set resent after `hello` |
 | runtime | Gap on runtime-sourced watches | Gap recorded; `bot.*` reports resume |
 
@@ -255,6 +257,32 @@ trigger = { name, owner (identity id), visibility (private|shared),
   reconnect), so "on server start" triggers run once per BDS start.
 - With the web enabled and BDS stopped (WEB P10), `schedule` triggers do not start runs: Bot operations would fail
   anyway. They are skipped and counted (S3).
+- **A `schedule` trigger's `every` countdown outlives an endbotd restart.** The next due moment of each armed
+  trigger is kept in `state/trigger-schedules.json`, beside `triggers.json`, which gains no field:
+
+  ```json
+  {"schemaVersion": 1,
+   "schedules": [{"owner": "<owner key>", "name": "tick", "every": 600, "next": 1765432100.25}]}
+  ```
+
+  `every` is the interval in seconds and `next` the due moment in seconds since the epoch. The file is written
+  atomically when a due moment is first set and after each firing, and it is rebuilt from the armed triggers, so a
+  trigger that is disabled, paused or removed has no entry.
+  - After a restart the trigger waits for the rest of its interval, not a whole one. An interval that came due
+    while endbotd was stopped fires once, however many were missed; that occurrence's `at` is the moment it fires,
+    and the next one is a whole interval after it.
+  - Until the plugin has linked for the first time after the restart, a firing that comes due is held and made
+    when it links. Without that it would be due before BDS is back and only be counted as skipped (S3). Once
+    the plugin has linked, nothing is held: with BDS stopped later, firings are skipped and counted, as before.
+  - The file is only a convenience. Missing, unreadable, from another schema version or with an entry that does
+    not fit (another interval than the trigger's), it is ignored with one log line and the countdown starts again
+    at the restart, as it did before the file existed. It never keeps triggers from loading, doctor does not
+    check it, a version without it ignores it, and deleting it with Endbot stopped is safe. A file that cannot be
+    written is logged once and tried again later.
+  - Due moments are wall-clock time, as before, kept as seconds since the epoch, so a time zone or daylight
+    saving change does not move them. When the clock is set forward, a schedule fires once and keeps its rhythm.
+    A due moment further away than one interval can only mean the clock was set back: the countdown starts
+    again from the present, also while endbotd runs. `at` schedules need no state: they follow the local time.
 
 ### E10. Commands, forms and the web
 

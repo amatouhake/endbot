@@ -1,5 +1,6 @@
 """The trigger engine (BOT-022 step 5b, EVENTS.md E6 to E9): approval, starts, pauses, disables, restarts."""
 
+import json
 import tempfile
 import time
 import unittest
@@ -517,6 +518,218 @@ class EngineTests(unittest.TestCase):
         self.clock.advance(1)
         self.assertEqual(timer.poll(), 1)
         self.assertTrue(self.settle(lambda: starts() == 2))
+
+    # -- a schedule's countdown across a restart (#306 Q-C3) ----------------
+
+    def schedule_engine(self, **overrides):
+        """An engine as endbotd makes it after a (re)start: a fresh store read, the state file beside it."""
+        self.trigger_store = TriggerStore(self.trigger_store.path)
+        self.schedule_path = self.trigger_store.path.with_name("trigger-schedules.json")
+        self.engine = self.make_engine(schedule_state=self.schedule_path, **overrides)
+        self.engine.start()
+        return self.engine, ScheduleTimer(self.hub, clock=lambda: self.clock.wall)
+
+    def stored_schedules(self):
+        self.engine._save_schedules()  # what the worker does on its next pass
+        if not self.schedule_path.exists():
+            return None
+        return {(row["owner"], row["name"]): (row["every"], row["next"])
+                for row in json.loads(self.schedule_path.read_text(encoding="utf-8"))["schedules"]}
+
+    def starts(self, name="guard"):
+        return self.trigger_store.get(self.scripts.owner_key(OWNER), name).stats["starts"]
+
+    def test_a_schedules_countdown_goes_on_after_a_restart(self):
+        engine, timer = self.schedule_engine()
+        self.assertIsNone(self.stored_schedules())  # no schedule trigger: no file
+        made = self.clock.wall
+        trigger = engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"},
+                                policy={"cooldown": 0})
+        key = (trigger.owner, "guard")
+        self.assertEqual(timer.poll(), 0)
+        # Stored as soon as the countdown exists, not only after the first firing.
+        self.assertEqual(self.stored_schedules(), {key: (60, made + 60)})
+        before = self.trigger_store.path.read_text(encoding="utf-8")
+        self.clock.advance(40)
+        engine.close()
+        self.assertEqual(self.trigger_store.path.read_text(encoding="utf-8"), before)  # triggers.json: no new field
+        engine, timer = self.schedule_engine()
+        self.assertEqual(self.stored_schedules(), {key: (60, made + 60)})  # known before the timer's first pass
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(19)
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(1)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: self.starts() == 1))
+        self.assertEqual(self.stored_schedules(), {key: (60, made + 120)})
+        # `trigger set` keeps the countdown as before (#309), also in the file.
+        self.clock.advance(30)
+        engine.set_policy(OWNER, "guard", {"queue": 2})
+        self.assertEqual(timer.poll(), 0)
+        self.assertEqual(self.stored_schedules(), {key: (60, made + 120)})
+
+    def test_an_overdue_schedule_fires_once_after_a_restart_once_the_plugin_is_linked(self):
+        engine, timer = self.schedule_engine()
+        made = self.clock.wall
+        trigger = engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"},
+                                policy={"cooldown": 0})
+        key = (trigger.owner, "guard")
+        timer.poll()
+        self.stored_schedules()
+        engine.close()
+        self.clock.advance(330)  # five and a half intervals with endbotd stopped
+        self.linked = False  # the plugin has not linked yet when endbotd is back
+        engine, timer = self.schedule_engine()
+        for _ in range(3):
+            self.assertEqual(timer.poll(), 0)
+            self.clock.advance(5)
+        # Held, not started and not counted as skipped (S3); a second restart now would still find it overdue.
+        self.assertEqual(self.stored_schedules(), {key: (60, made + 60)})
+        stats = self.trigger_store.get(*key).stats
+        self.assertEqual((stats["starts"], stats["skipped"], stats["missed"]), (0, 0, 0))
+        self.linked = True
+        fired = self.clock.wall
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: self.starts() == 1))
+        self.assertEqual(timer.poll(), 0)  # once, not once per missed interval
+        self.assertEqual(self.stored_schedules(), {key: (60, fired + 60)})  # and it counts from that firing
+        self.clock.advance(59)
+        self.assertEqual(timer.poll(), 0)
+        self.clock.advance(1)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: self.starts() == 2))
+        self.assertEqual(self.trigger_store.get(*key).stats["skipped"], 0)
+
+    def test_after_the_first_link_a_stop_of_bds_skips_a_resumed_schedule_like_any_other(self):
+        engine, timer = self.schedule_engine()
+        trigger = engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"},
+                                policy={"cooldown": 0})
+        key = (trigger.owner, "guard")
+        timer.poll()
+        self.stored_schedules()
+        self.clock.advance(40)
+        engine.close()
+        engine, timer = self.schedule_engine()  # the plugin is linked when endbotd is back
+        self.assertEqual(timer.poll(), 0)
+        self.linked = False  # BDS stops before the interval is due
+        self.clock.advance(20)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: self.trigger_store.get(*key).stats["skipped"] == 1))
+        self.linked = True
+        self.assertEqual(timer.poll(), 0)  # nothing was kept for the relink
+        self.assertEqual(self.starts(), 0)
+        self.clock.advance(60)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: self.starts() == 1))
+
+    def test_the_worker_writes_the_state_file_by_itself(self):
+        self.trigger_store = TriggerStore(self.trigger_store.path)
+        path = self.trigger_store.path.with_name("trigger-schedules.json")
+        engine = self.engine = self.make_engine(schedule_state=path)
+        engine.start()
+        timer = ScheduleTimer(self.hub, clock=lambda: self.clock.wall)
+        trigger = engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"})
+        timer.poll()
+
+        def stored():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))["schedules"]
+            except (OSError, ValueError):
+                return None
+
+        # Nothing here calls _save_schedules: the engine's own pass (every 0.25 s) writes the file.
+        self.assertTrue(self.settle(lambda: stored() == [{"owner": trigger.owner, "name": "guard", "every": 60,
+                                                          "next": self.clock.wall + 60}]))
+        engine.disable(OWNER, "guard")
+        self.assertTrue(self.settle(lambda: stored() == []))
+
+    def test_a_state_file_that_cannot_be_used_never_stops_triggers_and_counts_as_before(self):
+        engine, timer = self.schedule_engine()
+        trigger = engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"},
+                                policy={"cooldown": 0})
+        key = (trigger.owner, "guard")
+        timer.poll()
+        self.stored_schedules()
+        engine.close()
+        entry = {"owner": trigger.owner, "name": "guard"}
+        for content in (None, b"\xff not json", b"{}", json.dumps({"schemaVersion": 9, "schedules": []}).encode(),
+                        # Another interval than the trigger's, and a moment further away than one interval.
+                        json.dumps({"schemaVersion": 1, "schedules": [{**entry, "every": 30,
+                                                                       "next": self.clock.wall + 5}]}).encode(),
+                        json.dumps({"schemaVersion": 1, "schedules": [{**entry, "every": 60,
+                                                                       "next": self.clock.wall + 86400}]}).encode()):
+            with self.subTest(content=content):
+                self.schedule_path.unlink(missing_ok=True)
+                if content is not None:
+                    self.schedule_path.write_bytes(content)
+                before = self.starts()
+                engine, timer = self.schedule_engine()
+                self.assertEqual([found.status for found in engine.list(OWNER)], ["armed"])
+                self.assertEqual(timer.poll(), 0)  # counted from the restart, as before the file existed
+                self.clock.advance(59)
+                self.assertEqual(timer.poll(), 0)
+                self.clock.advance(1)
+                self.assertEqual(timer.poll(), 1)
+                self.assertTrue(self.settle(lambda before=before: self.starts() == before + 1))
+                self.assertEqual(self.stored_schedules(), {key: (60, self.clock.wall + 60)})
+                engine.close()
+
+    def test_a_state_file_that_cannot_be_written_is_reported_once_and_tried_again_later(self):
+        logged = []
+        self.trigger_store.path.with_name("trigger-schedules.json").mkdir()
+        engine, timer = self.schedule_engine(log=lambda level, message: logged.append(message))
+        engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"}, policy={"cooldown": 0})
+        timer.poll()
+        for _ in range(3):
+            engine._save_schedules()
+        self.assertEqual(len([line for line in logged if "were not saved" in line]), 1)
+        self.clock.advance(60)
+        self.assertEqual(timer.poll(), 1)
+        self.assertTrue(self.settle(lambda: self.starts() == 1))
+        # Writable again: the next attempt, after the pause, stores it.
+        self.schedule_path.rmdir()
+        engine._schedule_retry = 0.0
+        self.assertEqual(len(self.stored_schedules()), 1)
+
+    def test_disabling_pausing_or_removing_a_trigger_clears_its_stored_countdown(self):
+        engine, timer = self.schedule_engine()
+        owner = self.scripts.owner_key(OWNER)
+        for name in ("a", "b", "c"):
+            engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"}, name=name)
+        timer.poll()
+        self.assertEqual(set(self.stored_schedules()), {(owner, "a"), (owner, "b"), (owner, "c")})
+        engine.disable(OWNER, "a")
+        self.assertEqual(set(self.stored_schedules()), {(owner, "b"), (owner, "c")})
+        engine.pause_for((owner, "b"), "script unavailable")
+        self.assertEqual(set(self.stored_schedules()), {(owner, "c")})
+        engine.remove(OWNER, "c")
+        self.assertEqual(self.stored_schedules(), {})
+        # Enabled again is a new arming, as before: it counts from now, with or without a restart in between.
+        self.clock.advance(50)
+        engine.enable(OWNER, "a")
+        timer.poll()
+        self.assertEqual(self.stored_schedules(), {(owner, "a"): (60, self.clock.wall + 60)})
+
+    def test_the_state_file_is_written_only_between_start_and_close(self):
+        self.schedule_path = self.trigger_store.path.with_name("trigger-schedules.json")
+        engine = self.engine = self.make_engine(schedule_state=self.schedule_path)
+        timer = ScheduleTimer(self.hub, clock=lambda: self.clock.wall)
+        trigger = engine.create(OWNER, script="guard", kind="schedule", filter_={"every": "1m"})
+        timer.poll()
+        self.assertIsNone(self.stored_schedules())  # not started: the file was not read, so it is not replaced
+        engine.close()
+        self.assertFalse(self.schedule_path.exists())
+        engine, timer = self.schedule_engine()
+        timer.poll()
+        stored = self.stored_schedules()
+        self.assertEqual(set(stored), {(trigger.owner, "guard")})
+        engine.close()  # empties the armed set; the file keeps what was armed
+        self.assertEqual(self.stored_schedules(), stored)
+        # Triggers turned off: nothing is armed, and nothing is changed.
+        engine, timer = self.schedule_engine(max_triggers=0)
+        self.assertEqual(self.stored_schedules(), stored)
+        engine.close()
+        self.assertEqual(self.stored_schedules(), stored)
 
     def test_a_limit_of_zero_arms_nothing_and_enable_respects_the_owners_limit(self):
         self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA)

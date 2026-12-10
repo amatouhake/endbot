@@ -4,14 +4,17 @@ Filters are validated through the registry; the timer is driven directly with an
 so no test sleeps. Delivery goes through a real OccurrenceHub into a WatchBuffer.
 """
 
+import json
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
 
 from endbot_core.i18n import LocalizedError
 from endbot_core.operations import EVENTS
 from endbot_core.watches import WatchBuffer, parse_duration, parse_time, validate_filter
 from endbotd.occurrences import OccurrenceHub
-from endbotd.schedule import KIND, ScheduleTimer, next_time
+from endbotd.schedule import KIND, DueFile, Resumed, ScheduleTimer, due_every, next_time
 
 
 def local(year, month, day, hour, minute, second=0):
@@ -280,6 +283,181 @@ class TimerTests(unittest.TestCase):
         self.clock.advance(20)
         self.assertEqual(self.timer.poll(), 1)
         self.assertEqual(self.item(other), {"kind": KIND, "at": "2026-11-09T08:01:20"})
+
+    # -- a countdown from before a restart (#306 Q-C3) ---------------------
+
+    def resume(self, filter_, every, due, ready=lambda: True):
+        buffer = WatchBuffer(KIND)
+        subscription = self.hub.subscribe(KIND, filter_, buffer.on_item, buffer.on_gap,
+                                          carried=Resumed(every, due, ready))
+        self.addCleanup(self.hub.unsubscribe, subscription)
+        return subscription, buffer
+
+    def test_a_resumed_schedule_goes_on_from_its_stored_due_moment(self):
+        subscription, buffer = self.resume({"every": "1m"}, 60, self.clock.now + 20)
+        self.assertEqual(due_every(subscription), (60, self.clock.now + 20))  # known before the timer's first pass
+        self.assertEqual(self.timer.poll(), 0)
+        self.clock.advance(19)
+        self.assertEqual(self.timer.poll(), 0)
+        self.clock.advance(1)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:00:20"})
+        self.clock.advance(60)  # on time, so it keeps the rhythm it had
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:01:20"})
+        self.assertEqual(due_every(subscription), (60, local(2026, 11, 9, 8, 2, 20)))
+
+    def test_an_overdue_resumed_schedule_fires_once_at_that_moment_and_counts_from_it(self):
+        # Five and a half intervals passed while endbotd was down: one occurrence, not five.
+        subscription, buffer = self.resume({"every": "1m"}, 60, self.clock.now - 330)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:00:00"})
+        self.empty(buffer)
+        self.assertEqual(due_every(subscription), (60, local(2026, 11, 9, 8, 1, 0)))
+        self.clock.advance(59)
+        self.assertEqual(self.timer.poll(), 0)
+        self.clock.advance(1)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:01:00"})
+
+    def test_the_first_firing_after_a_restart_waits_until_a_start_is_possible(self):
+        ready = [False]
+        overdue = self.clock.now - 90
+        subscription, buffer = self.resume({"every": "1m"}, 60, overdue, lambda: ready[0])
+        on_time, other = self.resume({"every": "1m"}, 60, self.clock.now + 10, lambda: ready[0])
+        for _ in range(3):
+            self.clock.advance(15)
+            self.assertEqual(self.timer.poll(), 0)
+        # Held, not dropped: the due moments stay where they were, so the state file keeps them overdue.
+        self.assertEqual((due_every(subscription), due_every(on_time)), ((60, overdue), (60, overdue + 100)))
+        ready[0] = True
+        self.assertEqual(self.timer.poll(), 2)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:00:45"})
+        self.assertEqual(self.item(other), {"kind": KIND, "at": "2026-11-09T08:00:45"})
+        # One firing each, however long the wait was, and the countdown goes on from that firing.
+        self.assertEqual((due_every(subscription), due_every(on_time)),
+                         ((60, self.clock.now + 60), (60, self.clock.now + 60)))
+        self.assertEqual(self.timer.poll(), 0)
+        # Only that one firing waits: with the link down again the schedule fires as it always did (S3 counts it).
+        ready[0] = False
+        self.clock.advance(60)
+        self.assertEqual(self.timer.poll(), 2)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:01:45"})
+
+    def test_the_wait_ends_with_the_first_link_and_a_later_stop_is_not_held(self):
+        # Resumed and not overdue, the plugin linked, then BDS stops before the due moment: fired as always (the
+        # trigger engine counts it as skipped), not kept for the relink.
+        ready = [True]
+        subscription, buffer = self.resume({"every": "1m"}, 60, self.clock.now + 20, lambda: ready[0])
+        self.assertEqual(self.timer.poll(), 0)  # linked: the restart is over for this schedule
+        ready[0] = False
+        self.clock.advance(20)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T08:00:20"})
+        self.assertEqual(due_every(subscription), (60, local(2026, 11, 9, 8, 1, 20)))
+
+    def test_a_stored_moment_that_does_not_fit_starts_the_countdown_again(self):
+        # Another interval than the filter's (the trigger was made again by hand), or further away than one
+        # interval (the clock went back): as a new subscription, with nothing held.
+        for every, due in ((30, self.clock.now + 5), (60, self.clock.now + 600)):
+            with self.subTest(every=every, due=due):
+                subscription, buffer = self.resume({"every": "1m"}, every, due, lambda: False)
+                self.assertEqual(self.timer.poll(), 0)
+                self.assertEqual(due_every(subscription), (60, self.clock.now + 60))
+                self.clock.advance(60)
+                self.assertEqual(self.timer.poll(), 1)
+                self.item(buffer)
+                self.hub.unsubscribe(subscription)
+
+    def test_a_replacement_of_a_resumed_schedule_keeps_it_before_and_after_the_first_pass(self):
+        first, _ = self.resume({"every": "1m"}, 60, self.clock.now + 20)
+        second, _ = self.replace(first, {"every": "1m"})  # `trigger set` before the timer saw the first one
+        self.hub.unsubscribe(first)
+        self.assertEqual(self.timer.poll(), 0)
+        _, newest = self.replace(second, {"every": "1m"})
+        self.hub.unsubscribe(second)
+        self.clock.advance(20)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(newest), {"kind": KIND, "at": "2026-11-09T08:00:20"})
+
+    def test_a_clock_set_back_starts_the_countdown_again_and_one_set_forward_fires_once(self):
+        buffer = self.watch({"every": "1m"})
+        (subscription,) = self.hub.subscriptions(KIND)
+        self.timer.poll()  # due at 08:01:00
+        self.clock.advance(-3600)  # 07:00:00: the due moment is an hour and a minute away
+        self.assertEqual(self.timer.poll(), 0)
+        self.assertEqual(due_every(subscription), (60, local(2026, 11, 9, 7, 1, 0)))
+        self.clock.advance(60)
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T07:01:00"})
+        self.clock.advance(3600 + 30)  # 08:01:30: an hour of slots passed at once
+        self.assertEqual(self.timer.poll(), 1)
+        self.assertEqual(self.item(buffer), {"kind": KIND, "at": "2026-11-09T07:02:00"})
+        self.empty(buffer)
+        self.assertEqual(due_every(subscription), (60, local(2026, 11, 9, 8, 2, 0)))
+
+    def test_only_an_every_schedule_has_a_stored_moment(self):
+        self.watch({"at": "09:00"})
+        (subscription,) = self.hub.subscriptions(KIND)
+        self.assertIsNone(due_every(subscription))
+        self.timer.poll()
+        self.assertIsNone(due_every(subscription))
+
+
+class DueFileTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "state" / "trigger-schedules.json"
+        self.logged = []
+        self.file = DueFile(self.path, lambda level, message: self.logged.append((level, message)))
+
+    def test_a_round_trip_is_sorted_lf_json_with_a_schema_version(self):
+        due = {("xuid:2535400000000002", "tick"): (600, 1_800_000_100.5), ("console", "sweep"): (10, 1_800_000_005.0)}
+        self.file.save(due)
+        raw = self.path.read_bytes()
+        self.assertNotIn(b"\r\n", raw)
+        self.assertTrue(raw.endswith(b"}\n"))
+        self.assertEqual(json.loads(raw), {"schemaVersion": 1, "schedules": [
+            {"owner": "console", "name": "sweep", "every": 10, "next": 1_800_000_005.0},
+            {"owner": "xuid:2535400000000002", "name": "tick", "every": 600, "next": 1_800_000_100.5}]})
+        self.assertEqual(self.file.load(), due)
+        self.assertEqual([path.name for path in self.path.parent.iterdir()], ["trigger-schedules.json"])
+        self.assertEqual(self.logged, [])
+
+    def test_a_missing_file_is_empty_and_says_nothing(self):
+        self.assertEqual(self.file.load(), {})
+        self.assertEqual(self.logged, [])
+
+    def test_a_file_that_cannot_be_used_is_empty_with_one_warning(self):
+        self.path.parent.mkdir(parents=True)
+        for content in (b"\xff\xfe", b"{", b"[]", b'{"schemaVersion": 2, "schedules": []}',
+                        b'{"schemaVersion": 1}', b'{"schemaVersion": 1, "schedules": {}}', b"[" * 100_000):
+            with self.subTest(content=content[:40]):
+                self.logged.clear()
+                self.path.write_bytes(content)
+                self.assertEqual(self.file.load(), {})
+                self.assertEqual(len(self.logged), 1)
+                self.assertIn("trigger-schedules.json could not be read", self.logged[0][1])
+        self.path.unlink()
+        self.path.mkdir()  # not a regular file
+        self.logged.clear()
+        self.assertEqual(self.file.load(), {})
+        self.assertEqual(len(self.logged), 1)
+        with self.assertRaises(OSError):
+            self.file.save({("console", "sweep"): (10, 1.0)})
+
+    def test_entries_that_do_not_fit_are_left_out_and_the_rest_is_used(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"schemaVersion": 1, "future": True, "schedules": [
+            "text", {"owner": "console"}, {"owner": 1, "name": "a", "every": 10, "next": 1.0},
+            {"owner": "console", "name": "a", "every": "10", "next": 1.0},
+            {"owner": "console", "name": "b", "every": 0, "next": 1.0},
+            {"owner": "console", "name": "c", "every": True, "next": 1.0},
+            {"owner": "console", "name": "d", "every": 10, "next": "soon"},
+            {"owner": "console", "name": "e", "every": 10, "next": float("inf")},
+            {"owner": "console", "name": "good", "every": 10, "next": 5, "later": "ignored"}]}), encoding="utf-8")
+        self.assertEqual(self.file.load(), {("console", "good"): (10, 5.0)})
 
 
 if __name__ == "__main__":

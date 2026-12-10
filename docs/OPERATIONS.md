@@ -300,6 +300,13 @@ include them in backups, and never edit them while the server runs.
 
 The `grant-revisions` file is read only when endbotd starts. Versions that predate it ignore it.
 
+`state/trigger-schedules.json` is not a policy file. It keeps the next due moment of each armed `schedule every=`
+trigger, so that a restart of endbotd does not start the countdown again
+([EVENTS.md E9](EVENTS.md#e9-restarts)). endbotd writes it atomically and rebuilds it from the armed triggers.
+Missing or unreadable, it only makes those countdowns start again: endbotd starts, doctor has no check for it, and
+deleting it while Endbot is stopped is safe. Back it up with the rest of `state/`; a restore without it loses
+nothing else. Versions that predate it ignore it.
+
 ### Web accounts
 
 ```text
@@ -796,6 +803,7 @@ setup) or anywhere else (adopted server).
 │  ├─ groups.json            Groups
 │  ├─ scripts.json           stored scripts
 │  ├─ triggers.json          triggers (from the first trigger)
+│  ├─ trigger-schedules.json next due moment per schedule trigger (from the first one; safe to lose)
 │  ├─ migrations.json        store layout marker
 │  ├─ web/                   web accounts, passkeys and sessions (once the web is deployed)
 │  ├─ generated/             files generated from endbot.toml on every start

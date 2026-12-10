@@ -863,6 +863,11 @@ concurrent-run limit.
 
 - After an endbotd restart, armed triggers come back with their state, stats and last start, so the cooldown holds.
   The minute window starts empty, and `lastGap` records the gap.
+- A `schedule` trigger's `every` countdown goes on across an endbotd restart: it waits for the rest of its
+  interval, not a whole one. If the interval came due while endbotd was stopped, the trigger starts once, however
+  many intervals were missed, as soon as the plugin is linked again; `event.at` is then the moment it starts, and
+  the next start is a whole interval later. Disabling a trigger ends its countdown, so enabling it counts from
+  then. If the server's clock is set back, the countdown starts again from the new time.
 - A BDS or link restart leaves triggers armed, but no run starts while the link is down; those occurrences are
   counted as skipped.
 - Kinds that come from the runtime resume after the runtime comes back.

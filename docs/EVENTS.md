@@ -195,6 +195,11 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - **Arming approves.** Creating or enabling a trigger shows the script's declaration (as the run form does,
   [PERMISSIONS.md](PERMISSIONS.md#two-layers-the-person-and-the-script)) and records `approved`. Only someone who may run the script may arm it; `[limits]
   max-triggers-per-controller` (default 8, `0` disables triggers on the server) bounds armed triggers per owner.
+- **Stored triggers are bounded too.** One controller may store four times that limit (32 by default), armed or
+  not: disabled and paused triggers do not count as armed, so without it making and disabling in a loop would grow
+  `triggers.json` without bound. Making a trigger over it is refused with the limit named; the console has neither
+  limit. Only making one is checked: a file already over the limit (after the operator lowered the setting) loads,
+  and its triggers are enabled, disabled, changed and removed as before.
 - **A started run** has the owner's authority intersected with `approved.declaration`, the `trigger` channel and the
   online-independent layer, like any run. It counts toward the owner's concurrent-run limit; at the limit the start
   is skipped and counted.
@@ -269,7 +274,7 @@ trigger = { name, owner (identity id), visibility (private|shared),
 
 - **S1. Human players' names are not in `block.change`**; only Bot names (`bot`) are given. A name next to a
   coordinate tells a watcher where that player is, which PERMISSIONS puts in "not normally visible".
-- **S2. Default limits** are those in E3, E5 and E8: 8 triggers and 32 watches per controller, 10 starts per minute,
+- **S2. Default limits** are those in E3, E5, E7 and E8: 8 armed and 32 stored triggers and 32 watches per controller, 10 starts per minute,
   a 20-tick cooldown and `skip`; `max-watched-blocks` (2048) and the fixed 4-tick poll come from the block-change measurement;
   1024 watched blocks per controller (S15).
 - **S3. No trigger starts while BDS is stopped**; such starts are counted as skipped, and `server.started` fires when

@@ -1109,7 +1109,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 
 オペレーターが決める上限:
 
-- `[limits] max-triggers-per-controller`: 既定は 8。`0` でトリガーを無効にします。
+- `[limits] max-triggers-per-controller`: 作動中のトリガーの上限で、既定は 8。`0` でトリガーを無効にします。保存できるのは、作動中でないものも含めてその 4 倍 (32 個) までです。これを超える `trigger add` は、どれかを削除するまで拒否されます。
 - `max-watched-blocks-per-controller`: 既定は 1024。
 
 一時停止、無効化、ポリシーの既定値: [SCRIPTING.md](SCRIPTING.md#triggers)。

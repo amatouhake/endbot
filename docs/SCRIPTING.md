@@ -868,6 +868,9 @@ concurrent-run limit.
 
 - `[limits] max-triggers-per-controller` (default 8) bounds armed triggers per owner; `0` turns triggers off on the
   server.
+- One owner may store four times that many triggers (32 by default), counting the disabled and paused ones. Adding
+  one over it is refused; remove a trigger first. Triggers already stored are never removed or refused for it. The
+  console has neither limit.
 - A trigger's area counts toward `max-watched-blocks-per-controller` like a watch.
 - Every other run limit applies to triggered runs unchanged.
 

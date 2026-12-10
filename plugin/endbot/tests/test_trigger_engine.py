@@ -527,6 +527,56 @@ class EngineTests(unittest.TestCase):
         with self.assertRaisesRegex(LocalizedError, "turned off"):
             off.enable(Principal("console"), "guard", self.engine.list(OWNER)[0].owner)
 
+    def test_a_controller_stores_at_most_four_times_the_armed_limit(self):
+        # #306 Q-C9: only armed triggers were counted, so making and disabling in a loop had no bound.
+        self.engine.max_triggers = 1
+        for index in range(4):
+            self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA, name=f"t{index}")
+            self.engine.disable(OWNER, f"t{index}")
+        with self.assertRaises(LocalizedError) as refused:
+            self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA, name="fifth")
+        self.assertEqual(str(refused.exception),
+                         "A controller may store at most 4 triggers, armed or not; remove one to add another")
+        self.assertNotEqual(tr("ja", refused.exception.template, **refused.exception.params),
+                            str(refused.exception))
+        self.assertIsNone(self.trigger_store.get(self.scripts.owner_key(OWNER), "fifth"))
+        # Another controller has its own count, the console has no limit, and removing one makes room.
+        self.store.set_visibility("guard", "shared", self.store.get("guard").revision)
+        self.assertEqual(self.engine.create(OTHER, script="guard", kind="block.change", filter_=AREA).status, "armed")
+        console = Principal("console")
+        for index in range(6):
+            self.engine.create(console, script="guard", kind="block.change", filter_=AREA, name=f"c{index}")
+        self.engine.remove(OWNER, "t0")
+        self.assertEqual(self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA,
+                                            name="fifth").status, "armed")
+
+    def test_stored_triggers_over_the_limit_still_load_and_are_managed(self):
+        for index in range(6):
+            self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA, name=f"t{index}")
+        for index in range(1, 6):
+            self.engine.disable(OWNER, f"t{index}")
+        self.engine.close()
+        # A lower limit after a restart (or a file from before the stored limit): 6 stored against 4 allowed.
+        self.trigger_store = TriggerStore(self.trigger_store.path)
+        engine = self.make_engine(max_triggers=1)
+        engine.start()
+        self.assertEqual(len(engine.list(OWNER)), 6)
+        self.assertEqual(list(engine._armed), [(self.scripts.owner_key(OWNER), "t0")])
+        with self.assertRaisesRegex(LocalizedError, "store at most 4 triggers"):
+            engine.create(OWNER, script="guard", kind="block.change", filter_=AREA, name="more")
+        engine.disable(OWNER, "t0")
+        self.assertEqual(engine.enable(OWNER, "t3").status, "armed")
+        self.assertEqual(engine.set_policy(OWNER, "t4", {"cooldown": 0}).policy["cooldown"], 0)
+        self.assertEqual(engine.set_visibility(OWNER, "t5", "shared").visibility, "shared")
+        engine.remove(OWNER, "t1")
+        engine.remove(OWNER, "t2")
+        with self.assertRaisesRegex(LocalizedError, "store at most 4 triggers"):
+            engine.create(OWNER, script="guard", kind="block.change", filter_=AREA, name="more")
+        engine.remove(OWNER, "t5")
+        engine.disable(OWNER, "t3")
+        self.assertEqual(engine.create(OWNER, script="guard", kind="block.change", filter_=AREA,
+                                       name="more").status, "armed")
+
     def test_arguments_are_checked_when_the_trigger_is_armed(self):
         self.declaration = Declaration([*EVENT_SCHEMA, {"name": "n", "type": "number"}], ())
         with self.assertRaisesRegex(LocalizedError, "Invalid script argument"):

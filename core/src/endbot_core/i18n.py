@@ -1295,6 +1295,9 @@ JA.update({
         "トリガー {name} を変更できるのは所有者 {owner} だけです",
     "A controller may have at most {limit} armed triggers":
         "1 人のコントローラーが持てる有効なトリガーは最大 {limit} 個です",
+    "A controller may store at most {limit} triggers, armed or not; remove one to add another":
+        "1 人のコントローラーが保存できるトリガーは、有効でないものも含めて最大 {limit} 個です。"
+        "追加するには、どれかを削除してください",
     "Triggers are turned off on this server": "このサーバーではトリガーは無効です",
     "Script {name} has no param.event, so a trigger cannot start it":
         "スクリプト {name} には param.event がないため、トリガーで開始できません",

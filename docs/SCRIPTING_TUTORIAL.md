@@ -335,8 +335,8 @@ reacts. Two long-waiting scripts fill both runs, and then every start of your tr
   ask for no more.
 - **It runs as you.** A triggered run has your permissions, whoever caused the event. If you lose your controller
   grant, your triggers are disabled and stay disabled after a regrant until you enable them.
-- **Limits.** You can have 8 armed triggers, watch 1024 blocks across your watches and triggers, and a run holds at
-  most 16 watches; the operator can change these in `[limits]`.
+- **Limits.** You can have 8 armed triggers (and 32 stored, counting the disabled ones), watch 1024 blocks across
+  your watches and triggers, and a run holds at most 16 watches; the operator can change these in `[limits]`.
 
 The full rules are in [watches](SCRIPTING.md#watches) and [triggers](SCRIPTING.md#triggers).
 

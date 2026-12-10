@@ -39,6 +39,9 @@ from endbot_core.trigger_store import Trigger, policy_from
 from endbot_core.watches import check_kind, validate_filter
 
 DEFAULT_MAX_TRIGGERS = 8
+# One controller may store this many triggers for each one it may have armed (#306 Q-C9). The armed limit alone
+# left disabled and paused triggers uncounted, so making and disabling in a loop grew triggers.json without bound.
+STORED_PER_ARMED = 4
 # Change notices waiting for a slow listener; beyond this they are dropped (the page re-reads on its next list).
 MAX_NOTICES = 256
 TICK_SECONDS = 0.25
@@ -533,6 +536,26 @@ class TriggerEngine:
             "revision": script.revision, "declaration": list(found.requires), "paramsHash": params_hash(found.schema),
             "grantRevision": principal.grant_revision, "playerId": principal.player_id}
 
+    @property
+    def max_stored(self) -> int:
+        """How many triggers one controller may store, armed or not: ``STORED_PER_ARMED`` times the armed limit."""
+        return self.max_triggers * STORED_PER_ARMED
+
+    def _admit_new(self, principal: Principal, owner: str) -> None:
+        """Refuse a new trigger over the controller's armed or stored limit; the console has neither.
+
+        Only making a trigger is checked. A stored file already over the limit loads, and its triggers are
+        enabled, disabled, changed and removed as before.
+        """
+        if principal.console:
+            return
+        # The stored limit first: over both, disabling one would not make room, removing one does.
+        if self.store.count(owner) >= self.max_stored:
+            raise LocalizedError("A controller may store at most {limit} triggers, armed or not; remove one to add "
+                                 "another", limit=self.max_stored)
+        if self.store.count_armed(owner) >= self.max_triggers:
+            raise LocalizedError("A controller may have at most {limit} armed triggers", limit=self.max_triggers)
+
     def _visible(self, trigger: Trigger, principal: Principal) -> bool:
         return principal.console or trigger.visibility == "shared" or trigger.owner == _owner(principal)
 
@@ -566,8 +589,7 @@ class TriggerEngine:
         if self.max_triggers == 0:
             raise LocalizedError("Triggers are turned off on this server")
         owner = _owner(principal)
-        if not principal.console and self.store.count_armed(owner) >= self.max_triggers:
-            raise LocalizedError("A controller may have at most {limit} armed triggers", limit=self.max_triggers)
+        self._admit_new(principal, owner)
         found_script, _, kind, canonical, approved = self._approve(principal, script, kind, filter_ or {},
                                                                    arguments or [])
         trigger = Trigger(
@@ -576,8 +598,7 @@ class TriggerEngine:
             approved=approved, status="armed", reason=None, policy=policy_from(policy or {}),
             stats={"starts": 0, "missed": 0, "skipped": 0, "lastStart": None, "lastGap": None, "lastError": None})
         with self._admit:
-            if not principal.console and self.store.count_armed(owner) >= self.max_triggers:
-                raise LocalizedError("A controller may have at most {limit} armed triggers", limit=self.max_triggers)
+            self._admit_new(principal, owner)
             self.store.add(trigger)
         try:
             self._arm(trigger)

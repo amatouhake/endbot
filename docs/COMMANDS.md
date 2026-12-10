@@ -1194,7 +1194,8 @@ A trigger binds an event kind and filter to a script and starts it for each occu
 
 Limits set by the operator:
 
-- `[limits] max-triggers-per-controller`: default 8; `0` disables triggers.
+- `[limits] max-triggers-per-controller`: default 8 armed triggers; `0` disables triggers. You may store four times
+  as many (32), armed or not; `trigger add` over that is refused until you remove one.
 - `max-watched-blocks-per-controller`: default 1024.
 
 Pausing, disabling and the policy defaults: [SCRIPTING.md](SCRIPTING.md#triggers).

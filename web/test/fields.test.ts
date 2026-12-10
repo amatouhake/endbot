@@ -2,8 +2,8 @@
 import { describe, expect, it } from "vitest";
 import registry from "../../core/src/endbot_core/operations.json";
 import {
-  areaClause, choicesOf, defaultValues, filterFields, filterValues, modesOf, operationFields, operationParams,
-  SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode, type Variant,
+  areaClause, choicesOf, defaultValues, filterFields, filterValues, formShapes, modesOf, operationFields,
+  operationParams, SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode, type Variant,
 } from "../src/ui/fields";
 
 const EVENTS = (registry as any).events as Record<string, { filters: Record<string, any>; require: string[][] }>;
@@ -170,6 +170,19 @@ describe("the operation forms", () => {
     }
     expect(modesOf(shapeOf("destroy", "x", "y", "z"))).toEqual([]);
     expect(namesOf(shapeOf("destroy", "x", "y", "z"), null)).toEqual(["x", "y", "z", "face"]);
+  });
+
+  it("offers one form per thing to ask, not one per script spelling", () => {
+    const offered = (op: string) => formShapes(OPERATIONS[op]!)
+      .map((item) => [...item.prefix, ...item.positional.map(([name]) => name)].join(" "));
+    // `destroy x y z` already asks the face, so the shape that takes it as a fourth value adds no form.
+    expect(offered("destroy")).toEqual(["", "x y z", "type"]);
+    // `interact x y z` asks its repeat instead, so the face keeps its own form.
+    expect(offered("interact")).toEqual(["", "x y z", "x y z face", "target"]);
+    for (const [op, shapes] of Object.entries(OPERATIONS)) {
+      if (op !== "destroy") expect(formShapes(shapes), op).toEqual(shapes);
+      expect(new Set(offered(op)).size, op).toBe(offered(op).length);
+    }
   });
 
   it("offers an area with a block type or continuous destroying, and never with an entity or stop", () => {

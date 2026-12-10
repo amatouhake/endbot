@@ -51,7 +51,7 @@ class DropTests(unittest.TestCase):
             with self.subTest(count=count), self.assertRaisesRegex(ValueError, "Drop count"):
                 parse_command(["Alice", "drop", "stone", count])
         for arguments in (("head", "2"), ("all", "2"), ("stack", "2"), ("12", "2"),
-                          ("stone", "1", "2"), ("custom:stone",), ("Stone",), ("bad!",)):
+                          ("stone", "1", "2"), ("custom:stone",), ("bad!",)):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 parse_command(["Alice", "drop", *arguments])
 

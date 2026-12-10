@@ -8,6 +8,8 @@ import { botChunkRadius } from './config.js'
 import { ProfileError, validateBotName } from './profile-store.js'
 
 const ACTIVE_STATES = new Set(['connecting', 'online', 'reconnecting'])
+// The most one `entities ... limit <n>` may ask for.
+const ENTITY_LIST_MAX = 64
 
 function entitySelector ({ runtimeId, type } = {}) {
   if (runtimeId !== undefined && !(typeof runtimeId === 'string' && /^\d{1,19}$/.test(runtimeId))) {
@@ -310,10 +312,15 @@ export class BotLifecycle extends EventEmitter {
     return { ...this.#status(profile), current }
   }
 
-  entities (name, selector = {}) {
+  // `limit` is how many to list, nearest first; without it the session's own default applies.
+  entities (name, selector = {}, limit) {
     const filter = entitySelector(selector)
+    if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= ENTITY_LIST_MAX)) {
+      throw new Error(`Entity list limit must be from 1 to ${ENTITY_LIST_MAX}`)
+    }
     const { profile, state } = this.#requireOnline(name)
-    return { ...this.#status(profile), entities: state.session.nearbyEntities(filter) }
+    const entities = state.session.nearbyEntities(limit === undefined ? filter : { ...filter, limit })
+    return { ...this.#status(profile), entities }
   }
 
   interactEntity (name, selector = {}) {

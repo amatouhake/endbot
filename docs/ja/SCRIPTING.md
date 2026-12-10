@@ -409,7 +409,7 @@ group("#miners"):destroy("stone", {count = 64}).job:wait{timeout = 2400}
 
 | 結果 | 返る値 |
 | --- | --- |
-| どんな理由であれ、ジョブが終わった | その理由とともに `ok=true` (`stopped`、同じ種類の新しいコマンドで置き換えられた `replaced`、`died`、`disconnected`、`held item changed`、...) |
+| どんな理由であれ、ジョブが終わった | その理由とともに `ok=true` (`stopped`、同じ種類の新しいコマンドで置き換えられた `replaced`、`died`、`disconnected`、`duration elapsed`、...) |
 | タイムアウト | `ok=false, code="timeout"`。ジョブは動き続けます |
 | メンバーがオフライン | `ok=false, code="conflict", reason="offline"` |
 | メンバーがもう動いておらず、その終了が同じ種類の後のジョブで上書きされた | `ended` |
@@ -490,7 +490,7 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 | --- | --- |
 | `bot:inventory()` | `slots`: 空でないスロットを `{slot, name, count}` で並べます。スロットは `"1"`-`"36"`、`offhand`、`head`、`chest`、`legs`、`feet` |
 | `bot:hotbar()` | `selectedSlot` とホットバーの `slots` |
-| `bot:entities()` | `entities`: 近くのプレイヤー以外のエンティティを近い順に最大 10 件、`{runtimeId, type, distance, position, health, maxHealth, nameTag}` で並べます。Mob でなければ `health` は nil |
+| `bot:entities()` | `entities`: 近くのプレイヤー以外のエンティティを近い順に最大 10 件 (`{type = "@zombie"}` で 1 つの種類だけ、`{limit = 64}` で件数を増やせます)、`{runtimeId, type, distance, position, health, maxHealth, nameTag}` で並べます。Mob でなければ `health` は nil |
 | `bot:entity("@cow")` | `entity`: 16 ブロック以内のそうした要素 1 つ。`"@9"`、`"@nearest"`、引数なしも使えます |
 
 - インベントリ、ホットバー、`held` のアイテムのうち、道具や防具のように耐久値のあるものには `durability = {remaining, max}` が付きます。
@@ -835,7 +835,7 @@ runtime に届かないと、後片付けができないことがあります。
 | --- | --- | --- |
 | `:status()` | なし | なし |
 | `:inventory()` | なし | なし |
-| `:entities()` | なし | なし |
+| `:entities()` | なし | type: string, limit: integer |
 | `:entity()` | なし | なし |
 | `:entity()` | target: string | なし |
 | `:target()` | なし | なし |
@@ -850,7 +850,8 @@ runtime に届かないと、後片付けができないことがあります。
 | `:dismount()` | なし | なし |
 | `:menu()` | なし | なし |
 | `:spawn()` | なし | なし |
-| `:spawn()` | x: coordinate, y: coordinate, z: coordinate | yaw: number, pitch: number, dimension: string |
+| `:spawn()` | x: coordinate, y: coordinate, z: coordinate | yaw: number, pitch: number, facing: player, facingX: coordinate, facingY: coordinate, facingZ: coordinate, dimension: string |
+| `:spawn()` | target: player | なし |
 | `:rename()` | name: string | なし |
 | `:owner()` | gamertag: string | なし |
 | `:tp()` | target: player | なし |
@@ -858,6 +859,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:move()` | direction: forward / backward / left / right / stop | ticks: integer |
 | `:look()` | yaw: number, pitch: number | なし |
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | なし |
+| `:look()` | target: player | なし |
 | `:swap()` | a: integer, b: integer | なし |
 | `:hold()` | item: string | なし |
 | `:hotbar()` | なし | なし |
@@ -865,11 +867,12 @@ runtime に届かないと、後片付けができないことがあります。
 | `:radius()` | なし | なし |
 | `:radius()` | value: integerOrDefault | なし |
 | `:interact()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
-| `:interact()` | x: coordinate, y: coordinate, z: coordinate | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:interact()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
 | `:destroy()` | なし | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | なし |
 | `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | なし | なし |
 | `:drop()` | selector: stringOrInteger | count: integer |
@@ -890,8 +893,9 @@ runtime に届かないと、後片付けができないことがあります。
 オプションと入力するコマンドの対応:
 
 - `ticks` は `for` に対応します。アクションの `interval` は `mode` の代わりになります。
-- テレポートのオプションは、`yaw,pitch` を組で使うか、プレイヤーには `facing` を使うか、`facingX,facingY,facingZ` をすべて使います。`dimension` は先頭の `in` 句になります。
-- 引数 3 つの `look(x, y, z)` は `look at` で、コマンドと同じく Bot からの相対です。
+- テレポートと spawn のオプションは、`yaw,pitch` を組で使うか、プレイヤーには `facing` を使うか、`facingX,facingY,facingZ` をすべて使います。`dimension` は `in` 句になります。
+- 引数 3 つの `look(x, y, z)` は `look at` で、コマンドと同じく Bot からの相対です。引数 1 つの `look(target)` は `look at <player>` で、文字列が `@` で始まるときは `look at @<type|id|nearest>` です。
+- ブロックの面は、`interact` でも `destroy` でも、4 つ目の引数か `face` オプションで指定します。`:destroy(x, y, z, "up")` は `:destroy(x, y, z, {face="up"})` と同じです。
 - `sprint` と `sneak` は真偽値を取ります。
 
 補足:

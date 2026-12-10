@@ -43,7 +43,7 @@ class InventoryMoveTests(unittest.TestCase):
         for tail in (("swap",), ("swap", "1"), ("swap", "1", "1"), ("swap", "0", "2"),
                      ("swap", "37", "1"), ("swap", "offhand", "2"), ("swap", "1.0", "2"),
                      ("swap", "01", "2"), ("swap", "1", "2", "3"), ("hold",),
-                     ("hold", "stone", "dirt"), ("hold", "custom:stone"), ("hold", "Stone")):
+                     ("hold", "stone", "dirt"), ("hold", "custom:stone"), ("hold", "st@ne")):
             with self.subTest(tail=tail), self.assertRaises(ValueError) as caught:
                 parse_command(["Alice", *tail])
             self.assertIn(caught.exception.template, JA)

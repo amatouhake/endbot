@@ -846,7 +846,7 @@ class CommandServiceTests(unittest.TestCase):
                 {**stone, "state": "failed", "reason": "timed out waiting for BDS to change target"},
                 "last destroy: failed: block did not break within 10 minutes",
             ),
-            ({**stone, "state": "canceled", "reason": "look changed"}, "last destroy: canceled by look"),
+            ({**stone, "state": "canceled", "reason": "teleported"}, "last destroy: canceled by teleport"),
             ({**stone, "state": "canceled", "reason": "connection closed"}, "last destroy: canceled: Bot disconnected"),
         ]
         self.service.execute(["Alice", "spawn"], object())

@@ -103,6 +103,9 @@ def operation_argv(target, operation, parameters):
         not isinstance(target, str) or not TARGET.fullmatch(target)
     ):
         raise ValueError("Invalid Bot or Group name")
+    if any(0 < sum(key in parameters for key in group) < len(group) for group in GROUPS):
+        # Half a group would be written as another form: a lone `yaw` after `facing` reads as a player's name.
+        raise ValueError("Invalid typed operation fields")
     for shape in OPERATIONS[operation]:
         required = dict(shape["positional"])
         allowed = {**required, **shape["options"]}

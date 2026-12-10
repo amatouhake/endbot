@@ -558,8 +558,10 @@ class GroupCommandService(BotCommandService):
                 try:
                     # Before the batch is sent: another person's private member is refused alone (S11).
                     self.owner_check(member, sender, identity)
-                    if command.operation == "look" and "targetCoordinates" in command.parameters:
-                        yaw, pitch = self.world.look_at(identity, command.parameters["targetCoordinates"])
+                    if command.operation == "look" and "yaw" not in command.parameters:
+                        # Every `look at ...` form becomes this member's own angles before the batch.
+                        pinned = _MemberControl(self.control, identity, lambda: self._check(sender))
+                        yaw, pitch = self._look_angles(pinned, identity, member.name, command.parameters)
                         member = replace(member, parameters={"yaw": yaw, "pitch": pitch})
                     requests.append({"method": member.operation, "params": {
                         **member.parameters, "name": member.name, "expectedIdentityId": identity,

@@ -143,8 +143,8 @@ Notes:
 - Whole-group `rename` and `forget` are refused. Use one member (`#miners[1]`) or the Bot's name.
 - Members owned by someone else who made them private are refused one by one; the rest of the Group still runs
   ([PERMISSIONS.md](PERMISSIONS.md)).
-- From a menu, the operations are the same as for one Bot, with the same rules for `~`: teleport, spawn and
-  interaction coordinates are relative to you; look-at and mining coordinates are relative to each Bot.
+- From a menu, the operations are the same as for one Bot, with the same rules for `~`: teleport and spawn
+  coordinates are relative to you; look-at, interaction and mining coordinates are relative to each Bot.
 
 ### Which operations reach members together
 

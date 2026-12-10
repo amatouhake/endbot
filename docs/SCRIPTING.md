@@ -446,7 +446,7 @@ member with `name`, `identityId`, `ok`, `code` and `reason`.
 
 | Outcome | Result |
 | --- | --- |
-| The job ended, for any reason | `ok=true` with that reason (`stopped`, `replaced` by a newer command of the same kind, `died`, `disconnected`, `held item changed`, ...) |
+| The job ended, for any reason | `ok=true` with that reason (`stopped`, `replaced` by a newer command of the same kind, `died`, `disconnected`, `duration elapsed`, ...) |
 | Timeout | `ok=false, code="timeout"`; the job keeps running |
 | Member offline | `ok=false, code="conflict", reason="offline"` |
 | Member no longer running, and its end overwritten by a later job of the same kind | `ended` |
@@ -540,7 +540,7 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 | --- | --- |
 | `bot:inventory()` | `slots`: non-empty slots as `{slot, name, count}`; slots `"1"`-`"36"`, `offhand`, `head`, `chest`, `legs`, `feet` |
 | `bot:hotbar()` | `selectedSlot` and the hotbar `slots` |
-| `bot:entities()` | `entities`: up to 10 nearby non-player entities, nearest first, as `{runtimeId, type, distance, position, health, maxHealth, nameTag}`; `health` is nil for non-mobs |
+| `bot:entities()` | `entities`: up to 10 nearby non-player entities, nearest first (`{type = "@zombie"}` for one type, `{limit = 64}` for more), as `{runtimeId, type, distance, position, health, maxHealth, nameTag}`; `health` is nil for non-mobs |
 | `bot:entity("@cow")` | `entity`: one such entry within 16 blocks; also `"@9"`, `"@nearest"` or no argument |
 
 - Inventory, hotbar and `held` items carry `durability = {remaining, max}` for damageable items such as tools and
@@ -931,7 +931,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | --- | --- | --- |
 | `:status()` | none | none |
 | `:inventory()` | none | none |
-| `:entities()` | none | none |
+| `:entities()` | none | type: string, limit: integer |
 | `:entity()` | none | none |
 | `:entity()` | target: string | none |
 | `:target()` | none | none |
@@ -946,7 +946,8 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:dismount()` | none | none |
 | `:menu()` | none | none |
 | `:spawn()` | none | none |
-| `:spawn()` | x: coordinate, y: coordinate, z: coordinate | yaw: number, pitch: number, dimension: string |
+| `:spawn()` | x: coordinate, y: coordinate, z: coordinate | yaw: number, pitch: number, facing: player, facingX: coordinate, facingY: coordinate, facingZ: coordinate, dimension: string |
+| `:spawn()` | target: player | none |
 | `:rename()` | name: string | none |
 | `:owner()` | gamertag: string | none |
 | `:tp()` | target: player | none |
@@ -954,6 +955,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:move()` | direction: forward / backward / left / right / stop | ticks: integer |
 | `:look()` | yaw: number, pitch: number | none |
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | none |
+| `:look()` | target: player | none |
 | `:swap()` | a: integer, b: integer | none |
 | `:hold()` | item: string | none |
 | `:hotbar()` | none | none |
@@ -961,11 +963,12 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:radius()` | none | none |
 | `:radius()` | value: integerOrDefault | none |
 | `:interact()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
-| `:interact()` | x: coordinate, y: coordinate, z: coordinate | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:interact()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
 | `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | none |
 | `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
@@ -987,9 +990,12 @@ Named options are a final table: `:move("forward", {ticks=20})`, `:destroy{mode=
 How options map to the typed command:
 
 - `ticks` maps to `for`; an action's `interval` replaces `mode`.
-- Teleport options pair `yaw,pitch`, or use `facing` for a player, or all of `facingX,facingY,facingZ`. `dimension`
-  becomes the leading `in` clause.
-- Three-argument `look(x, y, z)` is `look at`, relative to the Bot as in commands.
+- Teleport and spawn options pair `yaw,pitch`, or use `facing` for a player, or all of `facingX,facingY,facingZ`.
+  `dimension` becomes the `in` clause.
+- Three-argument `look(x, y, z)` is `look at`, relative to the Bot as in commands. One-argument `look(target)` is
+  `look at <player>`, or `look at @<type|id|nearest>` when the text starts with `@`.
+- A block face is the fourth argument or the `face` option, in both `interact` and `destroy`:
+  `:destroy(x, y, z, "up")` is `:destroy(x, y, z, {face="up"})`.
 - `sprint` and `sneak` take booleans.
 
 Notes:

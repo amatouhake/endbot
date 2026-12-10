@@ -1003,6 +1003,18 @@ test('nearby entities filter by id or type before the list limit', async t => {
   assert.deepEqual(session.nearbyEntities({ runtimeId: '51' }).map(entity => entity.type), ['minecraft:sheep'])
 })
 
+test('nearby entities list up to a given limit, nearest first, after the type filter', async t => {
+  const { session, add } = await entitySession(t, [])
+  for (let index = 0; index < 12; index++) add(BigInt(40 + index), 'minecraft:sheep', { x: index, y: 64, z: 1 })
+  add(60n, 'minecraft:cow', { x: 0, y: 64, z: 15 })
+  assert.equal(session.nearbyEntities({ limit: 64 }).length, 13)
+  assert.deepEqual(session.nearbyEntities({ limit: 3 }).map(entity => entity.runtimeId), ['40', '41', '42'])
+  assert.equal(session.nearbyEntities({ type: 'sheep', limit: 64 }).length, 12)
+  assert.deepEqual(session.nearbyEntities({ type: 'cow', limit: 1 }).map(entity => entity.runtimeId), ['60'])
+  // Without a limit the list is the ten it has always been.
+  assert.equal(session.nearbyEntities({ type: 'sheep' }).length, 10)
+})
+
 test('a plugin unsupported notice starts a fall only for this Bot on the ground and not riding', async t => {
   const { session, client, add } = await entitySession(t, [])
   const notice = identityId => client.emit('script_custom_event', {

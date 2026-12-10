@@ -764,14 +764,6 @@ JA: dict[str, str] = {
     "stopped": "停止",
     "replaced by a new target": "新しい対象に切り替え",
     "replaced by destroy continuous": "destroy continuous に切り替え",
-    "canceled by move": "move で中止",
-    "canceled by look": "look で中止",
-    "canceled by attack": "attack で中止",
-    "canceled by use": "use で中止",
-    "canceled by hotbar change": "ホットバーの変更で中止",
-    "held item changed": "持っているアイテムが変わりました",
-    "canceled by interact": "interact で中止",
-    "canceled by drop": "drop で中止",
     "canceled by teleport": "テレポートで中止",
     "canceled by dimension change": "ディメンションの移動で中止",
     "canceled by death": "死亡で中止",
@@ -1349,6 +1341,38 @@ JA.update({
     "Choose": "選ぶ",
     "Add trigger": "トリガーを追加",
     "{name}: {kind} trigger": "{name}: {kind} のトリガー",
+})
+
+# One grammar for placement, look, entities and faces (#306 E).
+JA.update({
+    "Give the dimension once: in <dimension>": "ディメンションの指定は 1 回だけにしてください: in <dimension>",
+    "Spawn syntax: at <x> <y> <z> [facing <yaw> <pitch>|<player>|<x> <y> <z>] [in <dimension>]":
+        "spawn の書き方: at <x> <y> <z> [facing <yaw> <pitch>|<player>|<x> <y> <z>] [in <dimension>]",
+    "facing takes <yaw> <pitch>, a player or <x> <y> <z>":
+        "facing には <yaw> <pitch>、プレイヤー、<x> <y> <z> のどれかを指定してください",
+    "Spawn accepts no arguments or: at <player>, at <x> <y> <z> ...":
+        "spawn は引数なしか at <player>、at <x> <y> <z> ... で使います",
+    "spawn at me requires a player command source": "spawn at me はプレイヤーだけが使えます",
+    "look at <player> or @<entity> turns once toward where it is now; it does not follow.":
+        "look at <player> と @<entity> は、その時点の相手の位置に一度だけ向きます。追いかけ続けることはありません。",
+    "Or look at x y z, a player or @entity (overrides the sliders; ~ is relative to the Bot)":
+        "または look at x y z、プレイヤー、@エンティティ (スライダーより優先。~ は Bot からの相対)",
+    "entities lists a type: @<type>; entity @<id|nearest> shows one entity":
+        "entities は @<type> で種類を指定します。1 体だけを見るには entity @<id|nearest> を使ってください",
+    "Use entities [@<type>] [limit <1-64>]": "entities [@<type>] [limit <1-64>] の形で指定してください",
+    "Lists non-player entities within 16 blocks, nearest first, with their id and distance.":
+        "16ブロック以内のプレイヤー以外のエンティティを、近い順に id と距離つきで表示します。",
+    "@<type> lists that type alone; limit sets how many, 10 without it.":
+        "@<type> を付けるとその種類だけを表示します。limit で件数を指定します (省略すると 10 件)。",
+    "Chat names the first 10 and counts the rest; a script gets them all.":
+        "チャットには最初の 10 件を表示し、残りは件数だけを示します。スクリプトにはすべて渡します。",
+    "List nearby entities...": "近くのエンティティを一覧表示...",
+    "Entity type (blank lists every type)": "エンティティの種類 (空欄ならすべての種類)",
+    "How many to list, 1-64 (blank is 10)": "表示する件数、1-64 (空欄なら 10)",
+    "Enter one entity type": "エンティティの種類を1つ入力してください",
+    "Enter how many to list, from 1 to 64": "表示する件数を 1 から 64 で入力してください",
+    "facing takes angles, a player or a point; in names the dimension.":
+        "facing には角度、プレイヤー、座標のどれかを指定します。in でディメンションを指定します。",
 })
 
 CATALOGS: dict[str, dict[str, str]] = {"ja": JA}

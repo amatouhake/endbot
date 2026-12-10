@@ -34,7 +34,10 @@ class FakeSession extends EventEmitter {
   }
   stopMining (reason = 'stopped') { if (this.mining) this.mining = { ...this.mining, state: 'canceled', reason } }
   miningStatus () { return this.mining ?? null }
-  nearbyEntities () { return [{ runtimeId: '20', type: 'minecraft:cow', distance: 2 }] }
+  nearbyEntities (filter) {
+    this.entityFilter = filter
+    return [{ runtimeId: '20', type: 'minecraft:cow', distance: 2 }]
+  }
   interactEntity (target) { this.entityTarget = target; return { runtimeId: '20', type: 'minecraft:cow', distance: 2 } }
   vehicleStatus () { return this.vehicle ?? null }
   dismount (exit) { this.exit = exit; return { runtimeId: '30', type: 'minecraft:minecart' } }
@@ -124,6 +127,15 @@ test('entity operations validate selectors and report the vehicle in status', as
   await lifecycle.spawn('Alice')
   await turn()
   assert.equal(lifecycle.entities('Alice').entities[0].type, 'minecraft:cow')
+  // No limit leaves the session's own default; a limit of 1 to 64 goes with the selector.
+  assert.deepEqual(sessions[0].entityFilter, { runtimeId: undefined, type: undefined })
+  lifecycle.entities('Alice', { type: 'cow' }, 64)
+  assert.deepEqual(sessions[0].entityFilter, { runtimeId: undefined, type: 'cow', limit: 64 })
+  lifecycle.entities('Alice', {}, 1)
+  assert.equal(sessions[0].entityFilter.limit, 1)
+  for (const limit of [0, 65, 2.5, '10', null, NaN, -1]) {
+    assert.throws(() => lifecycle.entities('Alice', {}, limit), /Entity list limit must be from 1 to 64/)
+  }
   assert.equal(lifecycle.interactEntity('Alice', { type: 'cow' }).entity.runtimeId, '20')
   assert.deepEqual(sessions[0].entityTarget, { runtimeId: undefined, type: 'cow' })
   lifecycle.interactEntity('Alice', { runtimeId: '20' })

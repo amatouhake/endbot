@@ -296,7 +296,7 @@ class InteractJobTests(unittest.TestCase):
         self.service.close()
         self.assertEqual(list(self.runtime.actions), ["attack"])
 
-    def test_a_notice_from_the_poll_worker_is_not_a_job_finished_occurrence(self):
+    def test_a_notice_from_the_poll_worker_is_not_a_second_job_finished_occurrence(self):
         from endbotd.runtime_kinds import RuntimeKinds
 
         raised = []
@@ -309,6 +309,7 @@ class InteractJobTests(unittest.TestCase):
         kinds.on_event(Event(self.source, "job.ended", {"bot": "Alice", "job": "interact chest",
                                                          "reason": reason("control permission revoked"),
                                                          "occurrence": False}, "warning"))
+        # The job record raises that end, with the job's kind (test_job_finished).
         self.assertEqual(raised, [])
         kinds.on_event(Event(self.source, "job.ended", {"bot": "Alice", "job": "destroy", "reason": reason("x")}))
         self.assertEqual([occurrence["job"] for occurrence in raised], ["mining"])

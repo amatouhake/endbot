@@ -168,6 +168,52 @@ def exercise_events(output: Path, console, control, wait, log, report) -> dict:
     return results
 
 
+JOBS_SOURCE = """params {{}}
+local w = watch("job.finished", {{bot = "{bot}"}})
+log("watching jobs")
+for i = 1, {count} do
+    local r = w:wait{{timeout = 600}}
+    local d = r.data or {{}}
+    log("job " .. i .. " " .. tostring(r.ok) .. " " .. tostring(d.job) .. " " .. tostring(d.reason))
+end
+log("more " .. w:wait{{timeout = 40}}.code)
+"""
+
+
+def exercise_jobs(output: Path, console, wait, log, report) -> dict:
+    """job.finished for jobs other than mining (issue 306 C1): each ends by itself and is delivered once; a
+    job a command stopped is not."""
+    from scripting_probe import save_script, start_script_run
+
+    results = report.setdefault("events", {}).setdefault("job_finished", [])
+    steps = (
+        ("move forward for 10", "move duration elapsed"),
+        ("tp ~ ~ ~", "tp arrived"),
+        ("jump count 2", "jump count reached"),
+        # A commanded stop in between must not be delivered, or the next line would name it.
+        ("move forward", None),
+        ("move stop", None),
+        ("jump for 10", "jump duration elapsed"),
+    )
+    expected = [step for step in steps if step[1]]
+    save_script(output, wait, log, "eventjobs", JOBS_SOURCE.format(bot=BOT, count=len(expected)))
+    _, offset = start_script_run(console, wait, log, "eventjobs")
+    wait("script log 'watching jobs'", lambda: "watching jobs" in log()[offset:], 30)
+    index = 0
+    for command, outcome in steps:
+        console(f"bot {BOT} {command}")
+        if outcome is None:
+            time.sleep(1)
+            continue
+        index += 1
+        line = f"job {index} true {outcome}"
+        wait(f"script log {line!r}", lambda line=line: line in log()[offset:], 30)
+        results.append({"command": command, "delivered": outcome})
+    wait("no further job.finished", lambda: "more timeout" in log()[offset:], 30)
+    results.append({"command": "move forward, then move stop", "delivered": None})
+    return results
+
+
 TRIGGER_SOURCE = """local a = params { param.event("event") }
 local e = a.event
 if e == nil then log("manual run") return end

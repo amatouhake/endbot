@@ -177,6 +177,8 @@ class EndbotService:
                                      groups_default=groups_default),
             resolve_owner=self._resolve_owner,
         )
+        # Every job a command starts is recorded there, for the job.finished event kind.
+        self.commands.jobs = self.runtime_kinds
         try:
             scripts = ScriptStore(stores / "scripts.json", script_config)
         except (ValueError, OSError, KeyError) as error:

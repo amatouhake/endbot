@@ -454,6 +454,25 @@ class GroupServiceTests(unittest.TestCase):
                     self.assertEqual(entry["method"], "action")
                     self.assertEqual({key: entry["params"][key] for key in expected}, expected)
 
+    def test_a_group_job_is_recorded_for_every_member(self):
+        started = []
+
+        class Jobs:
+            def superseding(self, name, kind, status):
+                pass
+
+            def started(self, name, identity, kind, job):
+                started.append((name, identity, kind, type(job)))
+
+        self.service.jobs = Jobs()
+        for bot in self.control.bots.values():
+            bot["inputs"] = {"actions": {"jump": {"job": 7}}}  # what the runtime answers for a started job
+        result = self.service.execute(["#miners", "jump", "count", "3"])
+        self.assertIn("accepted 2, failed 0", messages(result))
+        members = list(self.store.get("miners").members)
+        self.assertEqual(sorted(entry[1] for entry in started), sorted(members))
+        self.assertEqual({entry[2:] for entry in started}, {("jump", int)})
+
     def test_revocation_or_shutdown_during_preparation_prevents_all_inputs(self):
         original = self.world.look_at
         for cancel in (lambda: setattr(self, "allowed", False), self.service.cancel_groups):

@@ -891,6 +891,12 @@ def exercise(
                     lambda method, **params: control_request(control_port, token, method, name=BOT, **params),
                     lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), logtext, report,
                 )
+                from events_probe import exercise_jobs
+
+                exercise_jobs(
+                    output, lambda line: console(bds, line),
+                    lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), logtext, report,
+                )
                 from events_probe import exercise_triggers
 
                 def kill_events_endbotd():

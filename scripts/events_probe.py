@@ -7,6 +7,7 @@ from the scripts' own log lines, which pass through endbotd like any run's.
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -102,6 +103,19 @@ r = w:wait{{timeout = 1200}}
 log("after " .. tostring(r.ok) .. " " .. tostring((r.data or {{}}).to))
 """
 
+# The states are printed as the script sees them, and compared in the script: the harness does not assume whether
+# BDS gives a bit as a boolean or a number.
+STATES_SOURCE = """params {{}}
+local w = watch("block.change", {{area = area.cell({x}, {y}, {z})}})
+log("watching")
+local r = w:wait{{timeout = 600}}
+local d = r.data or {{}}
+local before, after = d.fromStates or {{}}, d.toStates or {{}}
+local changed = before.open_bit ~= nil and after.open_bit ~= nil and before.open_bit ~= after.open_bit
+log("states " .. tostring(r.ok) .. " " .. tostring(d.from) .. ">" .. tostring(d.to) .. " changed=" .. tostring(changed)
+    .. " cause=" .. tostring(d.cause) .. " open=" .. tostring(before.open_bit) .. ">" .. tostring(after.open_bit))
+"""
+
 TOO_LARGE_SOURCE = """params {{}}
 watch("block.change", {{area = area.box({x}, {y}, {z}, {x2}, {y2}, {z2})}})
 log("unexpected")
@@ -109,7 +123,7 @@ log("unexpected")
 
 
 def exercise_events(output: Path, console, control, wait, log, report) -> dict:
-    """Watches end to end: a Bot's break, a buffer overflow, a link gap and a refused area."""
+    """Watches end to end: a Bot's break, a buffer overflow, a link gap, a refused area and a state change."""
     from mining_probe import mining_state, setup_mining_fixture
     from scripting_probe import save_script, start_script_run
 
@@ -161,6 +175,21 @@ def exercise_events(output: Path, console, control, wait, log, report) -> dict:
     results["too_large"] = {"refused": True}
     if "unexpected" in log()[offset:]:
         raise RuntimeError("a watch over 512 blocks was accepted")
+
+    # 5. A fence gate is opened from the console (issue 306 Q-C7): the type stays, and the occurrence carries the
+    # states before and after, which differ in open_bit. The Bot stands where it broke the block in step 1.
+    gate = "minecraft:fence_gate"
+    _request(output, wait, {"id": "states-gate", "action": "fill", "from": [x, y, z], "to": [x, y, z], "block": gate})
+    _, offset = run("eventstates", STATES_SOURCE.format(x=x, y=y, z=z))
+    seen("watching", offset)
+    time.sleep(1)  # the watch's first read of the gate is its baseline
+    console(f"bot {BOT} interact {x} {y} {z}")
+    seen(f"states true {gate}>{gate} changed=true", offset)
+    found = re.search(r"states true \S+ changed=true cause=(\S+) open=(\S+)>(\S+)", log()[offset:])
+    results["states"] = {"cell": [x, y, z], "block": gate, "cause": found[1],
+                         "open_bit": {"from": found[2], "to": found[3]}}
+    _request(output, wait, {"id": "states-clear", "action": "fill", "from": [x, y, z], "to": [x, y, z],
+                            "block": "minecraft:air"})
     # Leave the Bot's surroundings as the later smoke stages expect them.
     _request(output, wait, {"id": "clear-miss", "action": "fill", "from": [x - 4, y + 4, z - 4],
                             "to": [x + 4, y + 4, z + 4], "block": "minecraft:air"})

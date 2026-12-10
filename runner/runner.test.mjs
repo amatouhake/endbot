@@ -604,12 +604,29 @@ log("done")`, {}, {
   assert.deepEqual(waits[0].job.ids, {uuid:7});
 });
 
+test('param.event gives the occurrence with its nested block states, and nil in a manual run', async () => {
+  const source = `local a = params { param.event("event") }
+local e = a.event
+if e == nil then log("manual") return end
+log(e.kind .. " " .. e.from .. ">" .. e.to .. " " .. tostring(e.fromStates.open_bit) .. ">"
+    .. tostring(e.toStates.open_bit) .. " " .. e.toStates.direction .. " " .. tostring(next(e.emptyStates)))`;
+  const occurrence = { kind: 'block.change', x: 1, y: 64, z: 2, from: 'minecraft:fence_gate', to: 'minecraft:fence_gate',
+    fromStates: { open_bit: false, direction: 1 }, toStates: { open_bit: true, direction: 1 }, emptyStates: {} };
+  for (const [args, expected] of [[{ event: occurrence },
+    'block.change minecraft:fence_gate>minecraft:fence_gate false>true 1 nil'], [{}, 'manual']]) {
+    const run = startRun(source, args);
+    assert.equal((await run.done).type, 'done');
+    assert.deepEqual(run.events.filter(event => event.type === 'log').map(event => event.text), [expected]);
+  }
+});
+
 test('watch() sends its kind and filter, area values as clause text, and waits and closes by id', async () => {
   const requests = [];
   const run = startRun(`params{}
 local w = watch("block.change", {area = area.box(0, 64, 0, 3, 65, 3):minus(area.cell(1, 64, 1)), to = "air"})
 local r = w:wait{timeout = 40}
 assert(r.ok and r.data.x == 1 and r.missed == 0)
+assert(r.data.fromStates.open_bit == false and r.data.toStates.open_bit == true and r.data.toStates.direction == 1)
 r = w:wait()
 assert(not r.ok and r.code == "timeout")
 w:close()
@@ -622,7 +639,9 @@ log("done")`, {}, {
     onWatch: e => { requests.push(e); return { watch: 7 }; },
     onWatchWait: e => {
       requests.push(e);
-      return { result: e.timeout === 40 ? { ok: true, code: 'ok', reason: 'occurred', data: { kind: 'block.change', x: 1 }, missed: 0 }
+      return { result: e.timeout === 40 ? { ok: true, code: 'ok', reason: 'occurred', missed: 0,
+        data: { kind: 'block.change', x: 1, fromStates: { open_bit: false, direction: 1 },
+          toStates: { open_bit: true, direction: 1 } } }
         : { ok: false, code: 'timeout', reason: 'timeout', missed: 0 } };
     },
     onWatchClose: e => { requests.push(e); return {}; },

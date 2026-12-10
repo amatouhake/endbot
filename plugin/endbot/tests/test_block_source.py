@@ -1,21 +1,48 @@
 """The plugin's block.change, bot.died and world.time source (BOT-022 steps 3b, 6b, 6c): poll phases,
 confirms, unloaded chunks, Bot attribution and the day-cycle phase poll."""
 
+import json
 import unittest
 from types import SimpleNamespace
+
+from endbot_core.link import MAX_EVENT_ITEMS, MAX_FRAME_BYTES
 
 from endstone_endbot.block_source import (
     DEATH_KIND,
     KIND,
+    MAX_REMEMBERED_STATES,
+    MAX_STATES_BYTES,
     POLL_TICKS,
     TIME_KIND,
     TIME_POLL_TICKS,
     BlockChangeSource,
+    block_states,
     phase_at,
 )
 
 TYPES = {"minecraft:air": 1, "minecraft:stone": 2, "minecraft:dirt": 3, "minecraft:wooden_door": 4,
-         "minecraft:wooden_door[open]": 5}
+         "minecraft:wooden_door[open]": 5, "minecraft:lever": 6, "minecraft:lever[open]": 7,
+         "minecraft:huge[a]": 8, "minecraft:huge[b]": 9}
+# States by permutation; a permutation not listed has none.
+STATES = {"minecraft:wooden_door": {"open_bit": False, "direction": 1, "upper_block_bit": False},
+          "minecraft:wooden_door[open]": {"open_bit": True, "direction": 1, "upper_block_bit": False},
+          "minecraft:lever": {"open_bit": False, "lever_direction": "north"},
+          "minecraft:lever[open]": {"open_bit": True, "lever_direction": "north"},
+          "minecraft:huge[a]": {"text": "a" * MAX_STATES_BYTES},
+          "minecraft:huge[b]": {"text": "b" * MAX_STATES_BYTES}}
+
+
+class FakeData:
+    """Block data whose states count their reads, so a test can prove the poll does not read them each time."""
+
+    def __init__(self, dimension, name):
+        self._dimension, self._name = dimension, name
+        self.runtime_id = TYPES[name]
+
+    @property
+    def block_states(self):
+        self._dimension.state_reads += 1
+        return dict(STATES.get(self._name, {}))
 
 
 class FakeDimension:
@@ -24,6 +51,7 @@ class FakeDimension:
         self.blocks = {}
         self.chunks = {(0, 0)}
         self.reads = 0
+        self.state_reads = 0
 
     @property
     def loaded_chunks(self):
@@ -32,8 +60,7 @@ class FakeDimension:
     def get_block_at(self, x, y, z):
         self.reads += 1
         name = self.blocks.get((x, y, z), "minecraft:air")
-        return SimpleNamespace(type=name.split("[")[0], data=SimpleNamespace(runtime_id=TYPES[name]),
-                               x=x, y=y, z=z, dimension=self)
+        return SimpleNamespace(type=name.split("[")[0], data=FakeData(self, name), x=x, y=y, z=z, dimension=self)
 
 
 class FakeLevel:
@@ -91,7 +118,8 @@ class BlockChangeSourceTests(unittest.TestCase):
         self.world.blocks[(1, 64, 1)] = "minecraft:air"
         self.run_ticks(POLL_TICKS)
         self.assertEqual(self.items(), [{"kind": KIND, "x": 1, "y": 64, "z": 1, "dimension": "overworld",
-                                         "from": "minecraft:stone", "to": "minecraft:air", "cause": "poll"}])
+                                         "from": "minecraft:stone", "to": "minecraft:air", "cause": "poll",
+                                         "fromStates": {}, "toStates": {}}])
 
     def test_each_tick_reads_a_quarter_of_the_watched_positions(self):
         cells = [(x, 64, 0) for x in range(8)]
@@ -110,6 +138,97 @@ class BlockChangeSourceTests(unittest.TestCase):
         self.run_ticks(POLL_TICKS)
         self.assertEqual([(item["from"], item["to"]) for item in self.items()],
                          [("minecraft:wooden_door", "minecraft:wooden_door")])
+        # #306 Q-C7: the states before and after tell an opening door from a closing one.
+        (item,) = self.items()
+        self.assertEqual((item["fromStates"], item["toStates"]),
+                         ({"open_bit": False, "direction": 1, "upper_block_bit": False},
+                          {"open_bit": True, "direction": 1, "upper_block_bit": False}))
+
+    def test_states_have_the_shape_bot_block_returns(self):
+        odd = SimpleNamespace(data=SimpleNamespace(block_states={"open_bit": True, "age": 3, "growth": 0.5,
+                                                                 "facing": "north", 7: ("a", 1), "none": None}))
+        self.assertEqual(block_states(odd), {"open_bit": True, "age": 3, "growth": 0.5, "facing": "north",
+                                             "7": "('a', 1)", "none": "None"})
+        self.assertEqual(block_states(SimpleNamespace(data=SimpleNamespace())), {})
+        self.assertEqual(block_states(SimpleNamespace(data=SimpleNamespace(block_states=None))), {})
+
+    def test_states_are_read_once_per_permutation_not_on_every_poll(self):
+        cells = [(x, 64, 0) for x in range(8)]
+        for cell in cells:
+            self.world.blocks[cell] = "minecraft:lever"
+        self.source.apply_interest(interest(*cells))
+        self.run_ticks(POLL_TICKS * 5)
+        self.assertEqual(self.world.state_reads, 1)  # eight positions, twenty polls, one permutation
+        self.world.blocks[(3, 64, 0)] = "minecraft:lever[open]"
+        self.run_ticks(POLL_TICKS * 5)
+        self.assertEqual(self.world.state_reads, 2)
+        (item,) = self.items()
+        self.assertEqual((item["x"], item["fromStates"]["open_bit"], item["toStates"]["open_bit"]), (3, False, True))
+        # Each occurrence has states of its own: changing one does not change what the source remembers.
+        item["toStates"]["open_bit"] = "changed"
+        self.world.blocks[(4, 64, 0)] = "minecraft:lever[open]"
+        self.run_ticks(POLL_TICKS)
+        self.assertEqual(self.items()[-1]["toStates"], {"open_bit": True, "lever_direction": "north"})
+
+    def test_the_remembered_states_are_bounded(self):
+        self.source._states = {-index: {} for index in range(1, MAX_REMEMBERED_STATES + 1)}
+        self.world.blocks[(0, 64, 0)] = "minecraft:lever"
+        self.source.apply_interest(interest((0, 64, 0)))
+        self.run_ticks(POLL_TICKS)
+        self.assertEqual(self.source._states, {TYPES["minecraft:lever"]: STATES["minecraft:lever"]})
+        self.world.blocks[(0, 64, 0)] = "minecraft:lever[open]"
+        self.run_ticks(POLL_TICKS)
+        self.assertEqual(self.items()[0]["fromStates"], STATES["minecraft:lever"])  # the baseline keeps its own
+
+    def test_states_too_large_for_a_frame_are_left_out_and_a_full_frame_fits(self):
+        self.world.blocks[(0, 64, 0)] = "minecraft:huge[a]"
+        self.world.blocks[(1, 64, 0)] = "minecraft:lever"
+        self.source.apply_interest(interest((0, 64, 0), (1, 64, 0)))
+        self.run_ticks(POLL_TICKS)
+        self.world.blocks[(0, 64, 0)] = "minecraft:huge[b]"
+        self.world.blocks[(1, 64, 0)] = "minecraft:huge[a]"
+        self.run_ticks(POLL_TICKS)
+        first, second = sorted(self.items(), key=lambda item: item["x"])
+        self.assertNotIn("fromStates", first)
+        self.assertNotIn("toStates", first)
+        self.assertEqual((first["from"], first["to"]), ("minecraft:huge", "minecraft:huge"))
+        self.assertEqual(second["fromStates"], STATES["minecraft:lever"])
+        self.assertNotIn("toStates", second)
+        # The largest states that are reported, before and after, in every occurrence of a full frame.
+        largest = {"s": "x" * (MAX_STATES_BYTES - len('{"s":""}'))}
+        self.assertEqual(len(json.dumps(largest, separators=(",", ":"))), MAX_STATES_BYTES)
+        item = {"kind": KIND, "x": -30_000_000, "y": -30_000_000, "z": -30_000_000, "dimension": "overworld",
+                "from": "minecraft:" + "f" * 64, "to": "minecraft:" + "t" * 64, "cause": "player-place",
+                "bot": "B" * 32, "fromStates": largest, "toStates": largest}
+        frame = {"type": "events", "id": 2 ** 53, "body": {"revision": 2 ** 53, "epoch": "e" * 64, "tick": 2 ** 53,
+                                                         "items": [item] * MAX_EVENT_ITEMS, "dropped": 2 ** 53}}
+        self.assertLess(len(json.dumps(frame).encode("utf-8")), MAX_FRAME_BYTES * 2 // 3)
+
+    def test_states_that_cannot_be_read_leave_the_occurrence_as_it_was(self):
+        class Broken:
+            runtime_id = TYPES["minecraft:dirt"]
+
+            @property
+            def block_states(self):
+                raise RuntimeError("no states")
+
+        real = self.world.get_block_at
+
+        def get_block_at(x, y, z):
+            block = real(x, y, z)
+            if block.type == "minecraft:dirt":
+                block.data = Broken()
+            return block
+
+        self.world.get_block_at = get_block_at
+        self.world.blocks[(0, 64, 0)] = "minecraft:stone"
+        self.source.apply_interest(interest((0, 64, 0)))
+        self.run_ticks(POLL_TICKS)
+        self.world.blocks[(0, 64, 0)] = "minecraft:dirt"
+        self.run_ticks(POLL_TICKS)
+        self.assertEqual(self.items(), [{"kind": KIND, "x": 0, "y": 64, "z": 0, "dimension": "overworld",
+                                         "from": "minecraft:stone", "to": "minecraft:dirt", "cause": "poll",
+                                         "fromStates": {}}])
 
     def test_player_actions_are_confirmed_on_the_next_tick_and_name_only_bots(self):
         self.source.apply_interest(interest((0, 64, 0), (1, 64, 0), (2, 64, 0)))
@@ -180,6 +299,18 @@ class BlockChangeSourceTests(unittest.TestCase):
         self.run_ticks(1)
         self.assertEqual([(item["from"], item["to"], item["cause"]) for item in self.items()],
                          [("minecraft:stone", "minecraft:air", "player-break")])
+
+    def test_a_player_action_before_the_first_read_carries_the_states_the_event_saw(self):
+        self.source.apply_interest(interest((5, 64, 0)))
+        bot = SimpleNamespace(name="Miner", xuid="")
+        self.world.blocks[(5, 64, 0)] = "minecraft:lever"
+        block = self.world.get_block_at(5, 64, 0)  # the event's block, before the break
+        self.world.blocks[(5, 64, 0)] = "minecraft:air"
+        self.source.player_changed(block, bot, "player-break")
+        self.run_ticks(1)
+        (item,) = self.items()
+        self.assertEqual((item["from"], item["fromStates"], item["to"], item["toStates"]),
+                         ("minecraft:lever", STATES["minecraft:lever"], "minecraft:air", {}))
 
     def test_ticks_without_reads_do_not_scan_chunks(self):
         scans = []

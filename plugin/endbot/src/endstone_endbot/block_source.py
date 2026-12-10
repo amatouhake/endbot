@@ -16,6 +16,12 @@ on the server thread only:
   own quarter, is the baseline, so a large new interest set costs no more per
   tick than the poll does; a player action there before that read is still
   reported, from the block the event saw;
+- reports the block states before and after (``fromStates``, ``toStates``, in
+  the shape ``bot:block()`` returns ``states``; #306 Q-C7), so a door that
+  opens is told from one that closes. States are read once per block
+  permutation (the runtime id), not on every poll read, and a block whose
+  states are larger than ``MAX_STATES_BYTES`` as JSON is reported without
+  them, so a full ``events`` frame stays inside the link's frame limit;
 - when ``bot.died`` is wanted, reports a death of a player without an XUID (a
   Bot) with its death message key. A human's death is never reported;
 - when ``world.time`` is wanted, reads ``level.time`` every ``TIME_POLL_TICKS``
@@ -29,6 +35,7 @@ only when a Bot did it. One tick's occurrences go out as one ``events`` frame.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Callable
@@ -48,6 +55,18 @@ ENDSTONE_DIMENSIONS = {value: name for name, value in DIMENSION_VALUES.items()}
 PRESENCE_KINDS = frozenset({"player.join", "player.leave", "player.chat"})
 CHAT_LIMIT = 256
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# One block's states in an occurrence, as compact JSON. An `events` frame holds at most 256 occurrences in 1 MiB, so
+# two of these each leave room; a vanilla block has a handful of short states.
+MAX_STATES_BYTES = 1024
+# Block permutations whose states are remembered; beyond it the memory starts again (a permutation is read again).
+MAX_REMEMBERED_STATES = 1024
+
+
+def block_states(block) -> dict:
+    """A block's states as ``bot:block()`` returns them: names to booleans, numbers or strings."""
+    states = getattr(block.data, "block_states", None) or {}
+    return {str(key): value if isinstance(value, (bool, int, float, str)) else str(value)
+            for key, value in dict(states).items()}
 
 
 def phase_at(time_of_day: int) -> str:
@@ -70,10 +89,12 @@ class BlockChangeSource:
         self.tick = 0
         # The interest set's kinds: block.change drives the poll, bot.died the death listener.
         self._kinds: set[str] = set()
-        # (dimension value, x, y, z) -> (runtime id, block type) or None while its chunk has not been read.
+        # (dimension value, x, y, z) -> (runtime id, block type, states) or None while its chunk has not been read.
         self._baseline: dict[tuple, tuple | None] = {}
+        # Runtime id -> that permutation's states (None when they cannot be reported): one read per permutation.
+        self._states: dict[int, dict | None] = {}
         self._phases: list[list[tuple]] = [[] for _ in range(POLL_TICKS)]
-        self._confirm: list[tuple[int, tuple, str, str | None, str | None]] = []
+        self._confirm: list[tuple[int, tuple, str, str | None, str | None, dict | None]] = []
         self._pending: list[dict] = []
         self._dropped = 0
         self._dimensions: set[str] = set()
@@ -124,7 +145,8 @@ class BlockChangeSource:
         bot = None if player is None or str(getattr(player, "xuid", "") or "") else str(player.name)
         # What the event saw before the action: the `from` when the position had no baseline read yet.
         before = getattr(block, "type", None)
-        self._confirm.append((self.tick + 1, key, cause, bot, before if isinstance(before, str) else None))
+        states = self._block_states(block) if self._baseline[key] is None and isinstance(before, str) else None
+        self._confirm.append((self.tick + 1, key, cause, bot, before if isinstance(before, str) else None, states))
 
     def player_presence(self, kind: str, player, message: str | None = None) -> None:
         """A human player joined, left or chatted publicly; Bots are left out (bot.* kinds cover them)."""
@@ -183,8 +205,8 @@ class BlockChangeSource:
         loaded = self._loaded()  # only on ticks that read something
         if due:
             self._confirm = [item for item in self._confirm if item[0] > self.tick]
-            for _, key, cause, bot, before in due:
-                self._check(key, loaded, cause, bot, before)
+            for _, key, cause, bot, before, before_states in due:
+                self._check(key, loaded, cause, bot, before, before_states)
         for key in phase:
             self._check(key, loaded, "poll", None)
 
@@ -205,9 +227,26 @@ class BlockChangeSource:
         if entry is None or (math.floor(x / 16), math.floor(z / 16)) not in entry[1]:
             return None
         block = entry[0].get_block_at(x, y, z)
-        return block.data.runtime_id, block.type
+        return block.data.runtime_id, block.type, self._block_states(block)
 
-    def _check(self, key: tuple, loaded: dict, cause: str, bot: str | None, before: str | None = None) -> None:
+    def _block_states(self, block) -> dict | None:
+        """The block's states, read once per permutation; None when they cannot be read or are too large."""
+        try:
+            runtime_id = block.data.runtime_id
+            if runtime_id in self._states:
+                return self._states[runtime_id]
+            states = block_states(block)
+            if len(json.dumps(states, separators=(",", ":"))) > MAX_STATES_BYTES:
+                states = None
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            return None
+        if len(self._states) >= MAX_REMEMBERED_STATES:
+            self._states.clear()
+        self._states[runtime_id] = states
+        return states
+
+    def _check(self, key: tuple, loaded: dict, cause: str, bot: str | None, before: str | None = None,
+               before_states: dict | None = None) -> None:
         if key not in self._baseline:
             return
         current = self._read(key, loaded)
@@ -219,14 +258,19 @@ class BlockChangeSource:
             # No baseline read yet: a poll only takes one; a confirmed player action reports from what it saw.
             if before is None or before == current[1]:
                 return
-            source = before
+            source, source_states = before, before_states
         elif previous[0] == current[0]:
             return
         else:
-            source = previous[1]
+            source, source_states = previous[1], previous[2]
         dimension, x, y, z = key
         item = {"kind": KIND, "x": x, "y": y, "z": z, "dimension": dimension,
                 "from": source, "to": current[1], "cause": cause}
+        # A copy each: the remembered states are shared by every position holding that permutation.
+        if source_states is not None:
+            item["fromStates"] = dict(source_states)
+        if current[2] is not None:
+            item["toStates"] = dict(current[2])
         if bot is not None:
             item["bot"] = bot
         self._pending.append(item)

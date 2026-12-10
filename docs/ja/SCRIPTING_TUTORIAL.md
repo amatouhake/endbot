@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING_TUTORIAL.md 6f457b7b7d578680d32d2f6ed0b6e68dda580b9f -->
+<!-- source: docs/SCRIPTING_TUTORIAL.md 7870352f81289134c432fac3af867819ed9b18d6 -->
 
 <a id="writing-bot-scripts-a-tutorial"></a>
 # Bot のスクリプトを書こう: チュートリアル
@@ -228,7 +228,7 @@ end
 
 `0 64 0` のブロックを壊したり置いたりすると、Bob がオフラインになったり戻ってきたりします。`trigger add` は、まずスクリプトの宣言を見せて、あなたの承認を記録します。`name=...` を付けない限り、トリガーの名前はスクリプトの名前になります。コマンドを使わなくても、`/botscript menu` → **トリガー...** やウェブから同じことができます。
 
-- `a.event` には、起きた出来事の内容が入っています。`block.change` なら、`x`、`y`、`z`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、Bot がしたときは `bot`、そして `missed` (前回始まってから落とした出来事の数) があります。`/botscript run bob_toggle` で手で実行すると `a.event` は `nil` になるので、1 つのスクリプトをどちらの使い方にも使えます。
+- `a.event` には、起きた出来事の内容が入っています。`block.change` なら、`x`、`y`、`z`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、Bot がしたときは `bot`、`fromStates` と `toStates` (変わる前と後のブロックの状態。ドアの `open_bit` など)、そして `missed` (前回始まってから落とした出来事の数) があります。`/botscript run bob_toggle` で手で実行すると `a.event` は `nil` になるので、1 つのスクリプトをどちらの使い方にも使えます。
 - 絞り込み (フィルター) で、トリガーの対象を狭められます。`to=air` はブロックが取り除かれたときだけ、`from=air` はブロックが置かれたときだけ発動します:
 
   ```text

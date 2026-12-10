@@ -51,7 +51,8 @@ field:
   },
   "require": [["area"]],
   "payload": {"x": "integer", "y": "integer", "z": "integer", "dimension": "string",
-              "from": "block", "to": "block", "cause": "string", "bot": "string?"},
+              "from": "block", "to": "block", "cause": "string", "bot": "string?",
+              "fromStates": "states?", "toStates": "states?"},
   "guarantee": {"class": "persist", "ticks": null, "each": [], "record": "EVENT_MEASUREMENTS.md#block-changes"}
 }
 ```
@@ -66,7 +67,8 @@ field:
   bound (`maxBlocks`) states it here, and every surface enforces it from here. A `bot` or `player` filter compares
   names without regard to case, as commands do. A `dimension` filter takes the spellings commands take and the names
   `status` gives (`Overworld`, `Nether`, `TheEnd`), in any case, and is stored as `overworld`, `nether` or `end`.
-- `payload`: the fields a run sees in `r.data` or `a.event`; `?` marks an optional field.
+- `payload`: the fields a run sees in `r.data` or `a.event`; `?` marks an optional field. `states` is a block's
+  states as `bot:block()` returns them: an object of state names to booleans, numbers or strings.
 
 **Versioning.** Kinds are additive: a released kind may gain optional payload fields and optional filters, never lose
 or retype one. An incompatible change is a new kind name. No per-kind version number: the link already refuses a
@@ -111,6 +113,13 @@ that, `guarantee.class` is one of:
   A watch that would exceed either fails at creation with the limit named.
 - **Who did it** (S1): `cause` is `player-break`, `player-place`, another measured cause, or `poll`; `bot` is set
   when a Bot did it. A human player's name is not in the payload, because it would reveal that player's position.
+- **States** (#306 Q-C7): `fromStates` and `toStates` are the block's states before and after, in the shape
+  `bot:block()` returns `states` (`{}` for a block without states). `from` and `to` are equal when only a state
+  changed (a door, a lever, a crop), and the states tell which way. The plugin reads the states once per block
+  permutation, not on every poll read, so the measured cost of the poll stands. Both fields are optional: one is
+  left out when the block's states are larger than 1024 bytes as JSON (a vanilla block has a handful of short
+  states), so that a full `events` frame of 256 occurrences stays inside the 1 MiB link frame.
+  There is no filter on states; a script compares them.
 
 ### E4. Delivery through the link
 

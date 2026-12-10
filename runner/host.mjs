@@ -22,7 +22,7 @@ export function parameters(schema, args) {
     if (typeof spec.name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(spec.name)) throw new Error('Invalid script parameter name');
     if (names.has(spec.name)) throw new Error('Duplicate script parameter name');
     names.add(spec.name);
-    if (!['string', 'number', 'boolean', 'bot', 'group', 'pos', 'choice'].includes(spec.type)) throw new Error('Unknown script parameter type');
+    if (!['string', 'number', 'boolean', 'bot', 'group', 'pos', 'choice', 'event'].includes(spec.type)) throw new Error('Unknown script parameter type');
     if (spec.type === 'choice' && (!Array.isArray(spec.choices) || spec.choices.length < 1 || spec.choices.length > 32
       || spec.choices.some(c => typeof c !== 'string' || c.length < 1 || c.length > 64)
       || new Set(spec.choices).size !== spec.choices.length)) throw new Error('Invalid script parameter declarations');
@@ -44,6 +44,10 @@ export function parameters(schema, args) {
       const coordinates = typeof value === 'string' ? value.split(/\s+/).map(Number) : [];
       if (coordinates.length !== 3 || coordinates.some(v => !Number.isFinite(v))) throw new Error(`invalid argument: ${key}`);
       value = Object.fromEntries(['x', 'y', 'z'].map((axis, i) => [axis, coordinates[i]]));
+    } else if (descriptor.type === 'event') {
+      // A trigger fills it with the occurrence; a manual run leaves it out (nil in Luau).
+      if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error(`invalid argument: ${key}`);
+      if (value === undefined) continue;
     } else if (descriptor.type === 'choice') {
       if (!descriptor.choices.includes(value)) throw new Error(`invalid argument: ${key}`);
     } else if (typeof value !== (['bot', 'group'].includes(descriptor.type) ? 'string' : descriptor.type)

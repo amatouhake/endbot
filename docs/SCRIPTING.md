@@ -659,7 +659,7 @@ All kinds, their payloads and what delivery each guarantees:
 <!-- BEGIN GENERATED EVENTS -->
 | Kind | Required filters (at least one) | Payload | Guarantee |
 | --- | --- | --- | --- |
-| `block.change` | area: area (max 512 blocks) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string? | At most once, after the fact, in source order. A change that lasts at least 4 ticks is delivered; player-break and player-place are delivered individually. |
+| `block.change` | area: area (max 512 blocks) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string?, fromStates: states?, toStates: states? | At most once, after the fact, in source order. A change that lasts at least 4 ticks is delivered; player-break and player-place are delivered individually. |
 | `player.join` | none | player: string | At most once, after the fact, in source order. Every occurrence is delivered while the source is connected. |
 | `player.leave` | none | player: string | At most once, after the fact, in source order. Every occurrence is delivered while the source is connected. |
 | `player.chat` | none | player: string, message: string | At most once, after the fact, in source order. Every occurrence is delivered while the source is connected. |
@@ -732,9 +732,22 @@ What `data` holds:
 
 | Kind | `data` |
 | --- | --- |
-| `block.change` | `x`, `y`, `z`, `dimension`, `from`, `to`, `cause` (`player-break`, `player-place` or `poll`), and `bot` when a Bot did it. A human player's name is never given |
+| `block.change` | `x`, `y`, `z`, `dimension`, `from`, `to`, `cause` (`player-break`, `player-place` or `poll`), `bot` when a Bot did it, and `fromStates` and `toStates`: the block's states before and after, as `bot:block()` returns `states`. A human player's name is never given |
 | `schedule` | `at`: the local time of the tick that fired |
 | `world.time` | `phase` and `time` (the level time of day, 0-23999); it fires when the day cycle enters another phase |
+
+Block states:
+
+- `from` and `to` are block types, so they are equal when only a state changed: a door or a lever
+  (`open_bit`), a crop (`growth`). Compare the states to tell which way it went:
+
+  ```lua
+  local r = w:wait{timeout = 1200}
+  if r.ok and r.data.toStates and r.data.toStates.open_bit then log("opened") end
+  ```
+
+- A block without states gives `{}`. A field is missing only for a block whose states are too large to report
+  (over 1 KB; no vanilla block), so check it before reading a state. Filters do not take states.
 
 Players and chat:
 

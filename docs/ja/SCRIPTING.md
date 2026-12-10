@@ -597,7 +597,7 @@ job:wait{}
 <!-- BEGIN GENERATED EVENTS -->
 | 種類 | 必須のフィルター (1 つ以上) | ペイロード | 保証 |
 | --- | --- | --- | --- |
-| `block.change` | area: area (最大 512 ブロック) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string? | 最大 1 回、事後に、発生元の順で届きます。4 tick 以上続いた変化が届きます。player-break と player-place は 1 件ずつ届きます。 |
+| `block.change` | area: area (最大 512 ブロック) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string?, fromStates: states?, toStates: states? | 最大 1 回、事後に、発生元の順で届きます。4 tick 以上続いた変化が届きます。player-break と player-place は 1 件ずつ届きます。 |
 | `player.join` | なし | player: string | 最大 1 回、事後に、発生元の順で届きます。発生元が接続している間は、すべての発生が届きます。 |
 | `player.leave` | なし | player: string | 最大 1 回、事後に、発生元の順で届きます。発生元が接続している間は、すべての発生が届きます。 |
 | `player.chat` | なし | player: string, message: string | 最大 1 回、事後に、発生元の順で届きます。発生元が接続している間は、すべての発生が届きます。 |
@@ -658,9 +658,20 @@ local n = watch("world.time", {phase = "night"})   -- 夜になるたび
 
 | 種類 | `data` |
 | --- | --- |
-| `block.change` | `x`、`y`、`z`、`dimension`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、そして Bot がしたときは `bot`。人間のプレイヤーの名前は決して渡しません |
+| `block.change` | `x`、`y`、`z`、`dimension`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、Bot がしたときは `bot`、そして `fromStates` と `toStates` (変わる前と後のブロックの状態。形は `bot:block()` が返す `states` と同じ)。人間のプレイヤーの名前は決して渡しません |
 | `schedule` | `at`: 発動した tick のローカル時刻 |
 | `world.time` | `phase` と `time` (その日のレベル時刻、0-23999)。昼夜の周期が別の段階に入ったときに発動します |
+
+ブロックの状態:
+
+- `from` と `to` はブロックの種類なので、状態だけが変わったときは同じになります。ドアやレバー (`open_bit`)、作物 (`growth`) などです。どちらに変わったかは、状態を比べて確かめます:
+
+  ```lua
+  local r = w:wait{timeout = 1200}
+  if r.ok and r.data.toStates and r.data.toStates.open_bit then log("opened") end
+  ```
+
+- 状態のないブロックでは `{}` になります。フィールドがなくなるのは、状態が大きすぎて渡せないブロック (1 KB 超。バニラにはありません) のときだけなので、状態を読む前に確かめてください。フィルターに状態は指定できません。
 
 プレイヤーとチャット:
 

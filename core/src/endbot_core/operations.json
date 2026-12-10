@@ -1095,7 +1095,9 @@
         "from": "block",
         "to": "block",
         "cause": "string",
-        "bot": "string?"
+        "bot": "string?",
+        "fromStates": "states?",
+        "toStates": "states?"
       },
       "guarantee": {
         "class": "persist",

@@ -253,9 +253,9 @@ first and records your approval; the trigger is named after the script unless yo
 available without commands from `/botscript menu` → **Triggers...** and on the web.
 
 - `a.event` holds the occurrence: for `block.change` it has `x`, `y`, `z`, `from`, `to`, `cause` (`player-break`,
-  `player-place` or `poll`), `bot` when a Bot did it, and `missed` (how many occurrences were dropped since the last
-  start). Run the script by hand with `/botscript run bob_toggle` and `a.event` is `nil`, so one script works both
-  ways.
+  `player-place` or `poll`), `bot` when a Bot did it, `fromStates` and `toStates` (the block's states before and
+  after, such as a door's `open_bit`), and `missed` (how many occurrences were dropped since the last start). Run
+  the script by hand with `/botscript run bob_toggle` and `a.event` is `nil`, so one script works both ways.
 - Filters narrow the trigger. `to=air` fires only when the block is removed, `from=air` only when one is placed:
 
   ```text

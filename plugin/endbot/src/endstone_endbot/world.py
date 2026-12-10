@@ -12,6 +12,7 @@ from endbot_core.script_books import book_pages, fill_book
 from endstone.level import Location
 
 from endstone_endbot.block_properties import NO_COLLISION, SEE_THROUGH, UNBREAKABLE
+from endstone_endbot.block_source import block_states
 from endstone_endbot.inventory_sync import inventory_snapshot, item_summary
 
 DIMENSIONS = {
@@ -125,10 +126,6 @@ REFUSALS = {
     "out_of_reach": "Target block is out of reach (maximum {reach} blocks)",
     "blocked": "Target is blocked by another block",
 }
-
-
-def _state_value(value):
-    return value if isinstance(value, (bool, int, float, str)) else str(value)
 
 
 # Vanilla's world border; larger coordinates are typos, and floats near 1e308 break block math.
@@ -695,10 +692,10 @@ class EndstoneWorld:
         position = [math.floor(value) for value in self._resolve_coordinates(coordinates, bot.location)]
         location = bot.location
         block = location.dimension.get_block_at(*position)
-        states = getattr(block.data, "block_states", None) or {}
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
+        # The same shape a block.change occurrence gives in fromStates and toStates.
         return {"x": position[0], "y": position[1], "z": position[2], "type": str(block.type),
-                "states": {str(key): _state_value(value) for key, value in dict(states).items()},
+                "states": block_states(block),
                 **self._public_reach(self._reach(location.dimension, eye, position))}
 
     def _known_block(self, block_type: str) -> None:

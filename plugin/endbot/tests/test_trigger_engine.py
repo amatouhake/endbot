@@ -127,6 +127,25 @@ class EngineTests(unittest.TestCase):
         ended = [event for event in self.events if event.kind == "run.ended"]
         self.assertEqual(len(ended), 1)
 
+    def test_the_block_states_of_an_occurrence_reach_the_run_as_they_were_reported(self):
+        # #306 Q-C7: fromStates and toStates are nested values; the run's event argument carries them whole.
+        runners = []
+
+        def factory(*args):
+            runners.append(FakeRunner([{"type": "done"}], schema=self.declaration.schema))
+            return runners[-1]
+
+        self.scripts.process_factory = factory
+        self.engine.start()
+        trigger = self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA)
+        states = {"fromStates": {"open_bit": False, "direction": 1, "facing": "north"},
+                  "toStates": {"open_bit": True, "direction": 1, "facing": "north"}}
+        self.hub.raise_occurrence("plugin", {**change(), "to": "minecraft:stone", **states})
+        self.assertTrue(self.settle(lambda: self.trigger_store.get(trigger.owner, "guard").stats["starts"] == 1))
+        (runner,) = runners
+        self.assertEqual(runner.replies[0]["args"], {"event": {**change(), "to": "minecraft:stone", **states,
+                                                               "missed": 0}})
+
     def test_a_script_without_param_event_cannot_be_armed(self):
         self.declaration = Declaration([], ())
         with self.assertRaisesRegex(LocalizedError, "no param.event"):

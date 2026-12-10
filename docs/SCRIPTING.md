@@ -797,6 +797,15 @@ end
 - A trigger is private unless `visibility=shared`, which only makes it visible in other people's `list` and `show`;
   it does not let them change it.
 
+Changing a trigger:
+
+- Only its policy (`trigger set`) and its visibility (`trigger visibility`) can be changed. The web offers the same
+  two; the trigger screen in the menu offers neither, so type the commands there.
+- Its kind, filter, script, arguments and name are fixed when it is added. To change one, remove the trigger and add
+  it again.
+- Renaming a script does not carry its triggers. Each one still names the old script and is paused as
+  `script unavailable` at its next occurrence; remove it and add it again for the new name.
+
 Addressing:
 
 - You address your own triggers by `<name>`, and see shared ones as `<owner>/<name>` in `list` and `show`.
@@ -832,7 +841,7 @@ concurrent-run limit.
 | --- | --- |
 | `declaration grew` | The script's declaration grows |
 | `arguments no longer valid` | Its parameters no longer accept the stored arguments |
-| `script unavailable` | Its owner can no longer run the script |
+| `script unavailable` | Its owner can no longer run the script, or the script was deleted or renamed |
 | `script changed` | Someone else's script it runs gets a new revision |
 | `owner revoked` | The owner's access is revoked; the trigger is disabled. A regrant does not re-enable it by itself; after a regrant, `trigger enable` arms it again |
 

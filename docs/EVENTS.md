@@ -182,8 +182,13 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - The script declares `param.event("event")` in `params{}`; binding a script without it is refused. A manual run gets
   `a.event = nil`, so one script works both ways. `a.event` carries the payload, `kind` and `missed`.
 - `arguments` are validated against the params schema at approval, like a form run.
-- Ownership follows PERMISSIONS: the owner edits, enables, disables and removes; `shared` only makes the trigger
-  visible in other people's lists; the console can do everything and reassign owners.
+- Ownership follows PERMISSIONS: the owner enables, disables and removes the trigger and changes its policy and
+  visibility; `shared` only makes the trigger visible in other people's lists; the console can do everything and
+  reassign owners.
+- **Nothing else is edited in place.** A trigger's kind, filter, script, arguments and name are fixed when it is
+  made, on every surface: to change one, remove the trigger and add it again, which approves the script's
+  declaration again. Renaming a script does not carry its triggers: each one still names the old script and is
+  paused `script unavailable` at its next occurrence (E7).
 
 ### E7. Approval, authority and pausing
 
@@ -202,9 +207,10 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - **Telling the owner** (S18): a pause, a disable by the engine (`owner revoked`) and a start refused at the owner's
   run limit are told to the owner in chat when online and in the Event log; the refusal once until a start succeeds.
   A triggered run that ends cleanly is logged but not shown in chat; any other end is shown as for any run.
-- **Other pauses and disables**: the script deleted or no longer runnable by the owner → paused; the kind no longer in
-  the registry (only possible across a rollback) → paused `kind unavailable`; the owner revoked → disabled, not
-  deleted, and a regrant does not re-enable it by itself (PERMISSIONS Revocation).
+- **Other pauses and disables**: the script deleted, renamed or no longer runnable by the owner → paused
+  `script unavailable`; the kind no longer in the registry (only possible across a rollback) → paused
+  `kind unavailable`; the owner revoked → disabled, not deleted, and a regrant does not re-enable it by itself
+  (PERMISSIONS Revocation).
 
 ### E8. Rate limits and runaway chains
 
@@ -253,8 +259,9 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - **Web**: the web protocol (WEB P2) carries `trigger.list|get|create|update|enable|disable|remove` and
   `event.kinds` (the registry `events` object); `subscribe trigger:<name>` pushes state and
   stats, and `subscribe triggers` the same for every visible trigger, for the list. Each message calls the same endbotd trigger operation as the command, so authorization is identical
-  (principle 1). The UI lists the triggers the principal may see and edits their own, with the editor generated from
-  the registry like the Bot control forms, and shows the declaration before enabling.
+  (principle 1). The UI lists the triggers the principal may see. For their own it changes the policy and the
+  visibility, enables, disables and removes (E6: nothing else is edited in place); the form that makes a trigger is
+  generated from the registry like the Bot control forms, and the declaration is shown before enabling.
 - The web's registry-driven form generator takes a field list, so the trigger editor reuses it for filters. The web
   never shows occurrences live.
 

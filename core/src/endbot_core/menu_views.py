@@ -170,7 +170,8 @@ def menu_view(result, principal, scripting: bool = False):
                        for group in data.get("groups", ()))
         return BotListView(tuple(data["bots"]), groups, scripting)
     if menu == "bot":
-        view = BotView(data["name"], data["summary"], data["status"], data.get("observed"))
+        view = BotView(data["name"], data["summary"], data["status"], data.get("observed"),
+                       owned=data.get("owned"))
         group, member = data.get("group"), data.get("member")
         if group is None:
             return view

@@ -193,10 +193,48 @@ class ScreenTests(unittest.TestCase):
         modal = actions["Teleport..."].screen
         destinations = modal.controls[0].options
         self.assertEqual(destinations, ("Steve", "Some Name", forms.TELEPORT_COORDINATES))
-        (command,) = submit(modal, 1, "")
+        (command,) = submit(modal, 1, "", 0)
         self.assertEqual(parse_command(list(command)).parameters, {"target": "Some Name"})
-        (command,) = submit(modal, 2, " 10 ~ -3 ")
+        (command,) = submit(modal, 2, " 10 ~ -3 ", 0)
         self.assertEqual(command, ("Alice", "tp", "10", "~", "-3"))
+
+    def test_the_spawn_and_teleport_forms_name_a_dimension_for_coordinates(self):
+        for modal, start in ((forms.teleport_modal("Alice", ("Steve",)), ("Alice", "tp")),
+                             (forms.spawn_at_modal("Alice", "en", ("Steve",)), ("Alice", "spawn", "at"))):
+            with self.subTest(command=start[1]):
+                dimension = modal.controls[-1]
+                self.assertEqual(dimension.options, ("Default (where the command puts it)", "Overworld",
+                                                     "Nether", "The End"))
+                self.assertEqual(dimension.default_index, 0)
+                # The first choice writes what the form always wrote.
+                self.assertEqual(submit(modal, 1, "1 64 2", 0), ((*start, "1", "64", "2"),))
+                for index, word in ((1, "overworld"), (2, "nether"), (3, "the_end")):
+                    (command,) = submit(modal, 1, "1 64 2", index)
+                    self.assertEqual(command, (*start, "1", "64", "2", "in", word))
+                    self.assertEqual(parse_command(list(command)).parameters["dimension"], word)
+                # A player is where they are, so the choice is not written.
+                self.assertEqual(submit(modal, 0, "~ ~ ~", 2), ((*start, "Steve"),))
+                with self.assertRaises(forms.FormResponseError):
+                    submit(modal, 1, "1 64 2", 4)
+        group = forms.spawn_at_modal("#miners")
+        self.assertEqual(submit(group, "1 64 2", 3), (("#miners", "spawn", "at", "1", "64", "2", "in", "the_end"),))
+
+    def test_only_the_owner_is_offered_the_visibility_of_a_bot(self):
+        def profile(owned):
+            view = forms.BotView("Alice", "Alice: online", ONLINE, OBSERVED, owned=owned)
+            return buttons(at(forms.bot_screen(view, "Steve"), "Bot...", "Profile..."))
+
+        for owned in (None, {"owner": "Alex", "visibility": "shared", "own": False},
+                      {"owner": None, "visibility": "shared", "own": False}):
+            with self.subTest(owned=owned):
+                self.assertEqual({"Make private", "Share with controllers"} & set(profile(owned)), set())
+        mine = profile({"owner": "Steve", "visibility": "shared", "own": True})
+        self.assertEqual(mine["Make private"].commands, (("Alice", "visibility", "private"),))
+        self.assertNotIn("Share with controllers", mine)
+        private = profile({"owner": "Steve", "visibility": "private", "own": True})
+        self.assertEqual(private["Share with controllers"].commands, (("Alice", "visibility", "shared"),))
+        for command in (*mine["Make private"].commands, *private["Share with controllers"].commands):
+            self.assertEqual(parse_command(list(command)).operation, "visibility")
 
     def test_every_modal_produces_commands_the_parser_accepts(self):
         actions = buttons(self.online_screen())
@@ -210,8 +248,10 @@ class ScreenTests(unittest.TestCase):
             ("Selected one / stack...", (1,), [("Alice", "drop", "stack")]),
             ("Chunk radius...", (False, 16.0), [("Alice", "radius", "16")]),
             ("Chunk radius...", (True, 16.0), [("Alice", "radius", "default")]),
-            ("Spawn at coordinates...", (2, "~1 64 ~2"), [("Alice", "spawn", "at", "~1", "64", "~2")]),
-            ("Spawn at coordinates...", (1, "~ ~ ~"), [("Alice", "spawn", "at", "'Some Name'")]),
+            ("Spawn at coordinates...", (2, "~1 64 ~2", 0), [("Alice", "spawn", "at", "~1", "64", "~2")]),
+            ("Spawn at coordinates...", (2, "1 64 2", 2), [("Alice", "spawn", "at", "1", "64", "2", "in", "nether")]),
+            # A player is where they are: the dimension choice is for coordinates only.
+            ("Spawn at coordinates...", (1, "~ ~ ~", 3), [("Alice", "spawn", "at", "'Some Name'")]),
             ("Interact with entity...", (" @Cow ",), [("Alice", "interact", "@cow")]),
         ]
         actions.update(buttons(forms.drop_screen("Alice")))

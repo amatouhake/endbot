@@ -317,6 +317,24 @@ class GroupOwnerCommandTests(unittest.TestCase):
         self.assertTrue(self.service.execute_group(["remove", "#open", "Mine"], self.bob).accepted)
         self.assertTrue(self.service.execute_group(["delete", "#open"], self.bob).accepted)
 
+    def test_the_group_screen_offers_its_visibility_to_the_owner_only(self):
+        def offered(sender):
+            view = self.service.execute_group(["menu", "#crew"], sender).view
+            return {item.text: item.action for item in group_screen(view).items if hasattr(item, "action")}
+
+        self.assertEqual({"Make private", "Share with controllers"} & set(offered(self.bob)), set())
+        action = offered(self.alice)["Make private"]
+        self.assertEqual((action.command, action.commands), ("botgroup", (("visibility", "#crew", "private"),)))
+        self.assertTrue(self.service.execute_group(list(action.commands[0]), self.alice).accepted)
+        action = offered(self.alice)["Share with controllers"]
+        self.assertEqual(action.commands, (("visibility", "#crew", "shared"),))
+        self.assertTrue(self.service.execute_group(list(action.commands[0]), self.alice).accepted)
+        self.assertIn("Make private", offered(self.alice))
+        # A Group with no owner has nobody to switch it but the console, by command.
+        self.service.execute_group(["create", "#open"])
+        view = self.service.execute_group(["menu", "#open"], self.alice).view
+        self.assertNotIn("Make private", [getattr(item, "text", None) for item in group_screen(view).items])
+
     def test_the_group_screen_offers_delete_and_the_last_removal_to_its_owner_only(self):
         def buttons(sender):
             view = self.service.execute_group(["menu", "#crew"], sender).view

@@ -347,6 +347,7 @@ Example:
 #### Visibility and owner
 
 - `visibility`, `forget` and `rename` are for the Bot's owner or the console.
+- In the menu, the owner finds **Make private** or **Share with controllers** under **Bot...**, **Profile...**.
 - An unowned Bot stays shared: `visibility` is refused with a pointer to the console's `owner` command, so a player
   cannot claim an older Bot by making it private.
 - `owner` (console only) assigns the Bot to the named online player or controller. It keeps the Bot's visibility, or
@@ -369,6 +370,8 @@ Move a Bot to a player, coordinates, or another dimension.
 - Dimensions: `overworld`, `nether` and `end` (their Minecraft namespaced IDs), or a raw namespaced ID.
 - `in <dimension>` comes last, as in `spawn`. The dimension may also lead: `tp in <dimension> <x> <y> <z>` and
   `spawn in <dimension> at <x> <y> <z>` mean the same.
+- The **Teleport...** and **Spawn at coordinates...** forms have a **Dimension** list for coordinates. Its first
+  choice writes no `in <dimension>`; with a player chosen as the destination it is not used.
 - `~` in the destination and in `facing` are measured from the same moment.
 - `facing <yaw> <pitch>` sets the angles ([Looking](#looking)). `facing <x> <y> <z>` turns the Bot's eyes to that
   point, and `facing <player>` to that player's eyes. One word after `facing` is always a player's name.

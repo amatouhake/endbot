@@ -23,6 +23,9 @@ DIRECTIONS = ("forward", "backward", "left", "right", "stop")
 FACES = ("down", "up", "north", "south", "west", "east")
 FLAG_CHOICES = ("no change", "on", "off")
 TELEPORT_COORDINATES = "coordinates below"
+# The dimension choices of the spawn and teleport forms, with the word `in <dimension>` takes.
+PLACE_DIMENSIONS = (("Default (where the command puts it)", None), ("Overworld", "overworld"),
+                    ("Nether", "nether"), ("The End", "the_end"))
 # Formatting codes that render as nothing, put before the label of a TextInput that wants several lines.
 # The optional Endbot UI resource pack (ui-pack/) shows such inputs as a tall field that keeps line breaks;
 # without the pack the client shows its usual field, which drops them.
@@ -73,6 +76,8 @@ class BotView:
     back: Run | None = None
     back_label: str = "Back to Bot list"
     management: Run | None = None
+    # The Bot's owner name, visibility and whether it is the viewer's; None while ownership is not kept.
+    owned: dict | None = None
 
 
 # Controls. Field order mirrors the endstone.form constructors.
@@ -270,8 +275,14 @@ def bot_screen(
         Button(label("Status"), run((name, "status"))),
     ]
     if not group:
+        # Only its owner switches a Bot's visibility (the console does it by command), so only they are offered it.
+        owned = view.owned if view.owned is not None and view.owned["own"] else None
+        change = None if owned is None else "private" if owned["visibility"] == "shared" else "shared"
         lifecycle.append(Button(label("Profile..."), category(
             "profile", Button(label("Rename..."), Show(rename_modal(name, lang))),
+            *(() if change is None else (
+                Button(label("Make private" if change == "private" else "Share with controllers"),
+                       run((name, "visibility", change))),)),
             Button(label("Forget..."), Show(forget_confirm(name, lang))),
         )))
     if state == "online" or group:
@@ -379,21 +390,34 @@ def spawn_modal(lang: str = "en") -> ModalScreen:
     )
 
 
+def _dimension_control(lang: str) -> Dropdown:
+    """Which dimension coordinates are in; the first choice leaves the clause out, as the bare command does."""
+    return Dropdown(tr(lang, "Dimension (for coordinates)"),
+                    tuple(tr(lang, label) for label, _ in PLACE_DIMENSIONS))
+
+
+def _dimension(value) -> Argv:
+    """The ``in <dimension>`` clause a dimension choice means; nothing for the first choice."""
+    word = dict(PLACE_DIMENSIONS)[_option(tuple(label for label, _ in PLACE_DIMENSIONS), value)]
+    return ("in", word) if word else ()
+
+
 def spawn_at_modal(name: str, lang: str = "en", players: tuple[str, ...] = ()) -> ModalScreen:
-    """``/bot <name> spawn at <x> <y> <z>``, or ``at <player>`` when there are players to pick from."""
+    """``/bot <name> spawn at <x> <y> <z> [in <dimension>]``, or ``at <player>`` when there are players."""
     place = TextInput(tr(lang, "x y z (coordinates only; ~ is relative to you)"), "~ ~ ~")
     options = (*players, TELEPORT_COORDINATES)
 
     def build(values):
         if players and _option(options, values[0]) != TELEPORT_COORDINATES:
             return ((name, "spawn", "at", shlex.quote(_option(options, values[0]))),)
-        return ((name, "spawn", "at", *_coordinates(_text(values[-1]))),)
+        return ((name, "spawn", "at", *_coordinates(_text(values[-2])), *_dimension(values[-1])),)
 
     if not players:
-        return ModalScreen(f"{name}: spawn at", (place,), build, tr(lang, "Spawn"))
+        return ModalScreen(f"{name}: spawn at", (place, _dimension_control(lang)), build, tr(lang, "Spawn"))
     # The same picker as Teleport, opening on the coordinates this form has always asked for.
     return ModalScreen(f"{name}: spawn at", (
         Dropdown(tr(lang, "Destination"), (*players, tr(lang, TELEPORT_COORDINATES)), len(players)), place,
+        _dimension_control(lang),
     ), build, tr(lang, "Spawn"))
 
 
@@ -758,10 +782,10 @@ def teleport_modal(name: str, players: tuple[str, ...], lang: str = "en") -> Mod
     options = (*players, TELEPORT_COORDINATES)
 
     def build(values):
-        destination_value, target = values
+        destination_value, target, dimension = values
         destination = _option(options, destination_value)
         if destination == TELEPORT_COORDINATES:
-            return ((name, "tp", *_coordinates(_text(target))),)
+            return ((name, "tp", *_coordinates(_text(target)), *_dimension(dimension)),)
         return ((name, "tp", shlex.quote(destination)),)
 
     return ModalScreen(
@@ -769,6 +793,7 @@ def teleport_modal(name: str, players: tuple[str, ...], lang: str = "en") -> Mod
         (
             Dropdown(tr(lang, "Destination"), (*players, tr(lang, TELEPORT_COORDINATES))),
             TextInput(tr(lang, "x y z (coordinates only; ~ is relative to you)"), "~ ~ ~"),
+            _dimension_control(lang),
         ),
         build,
         tr(lang, "Teleport"),

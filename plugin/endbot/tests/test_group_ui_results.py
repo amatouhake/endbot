@@ -325,7 +325,7 @@ class GroupUiResultTests(unittest.TestCase):
         self.click("Teleport...")
         self.click("Teleport...")
         # No player list in this fixture: index zero selects explicit coordinates.
-        self.player.forms[-1].kwargs["on_submit"](self.player, json.dumps([0, "~1 64 ~2"]))
+        self.player.forms[-1].kwargs["on_submit"](self.player, json.dumps([0, "~1 64 ~2", 0]))
         self.assertEqual(self.submissions[-1][0], ["#miners", "tp", "~1", "64", "~2"])
         self.assertEqual([entry[0] for entry in teleports], list(self.store.get("miners").members))
         self.assertTrue(all(entry[1]["coordinates"] == [("relative", 1.0), 64.0, ("relative", 2.0)]

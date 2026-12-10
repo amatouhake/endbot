@@ -977,6 +977,10 @@ class OwnershipEnforcementTests(unittest.TestCase):
         self.assertEqual((status.data["owner"], status.data["visibility"]), ("Alice", "private"))
         self.ownership.set_visibility("bots", self.identity, "shared")
         self.assertIn("owner Alice (shared)", strip_colors(self.service.execute(["Mine", "status"], self.bob).message))
+        # The menu carries the same, so the owner's screen can offer the visibility switch.
+        self.assertEqual(self.service.execute(["Mine", "menu"], self.alice).data["owned"],
+                         {"owner": "Alice", "visibility": "shared", "own": True})
+        self.assertIs(self.service.execute(["Mine", "menu"], self.bob).data["owned"]["own"], False)
         free = self.service.execute(["Free", "status"], self.bob)
         self.assertIn("no owner (shared)", strip_colors(free.message))
         self.assertEqual((free.data["owner"], free.data["visibility"]), (None, "shared"))

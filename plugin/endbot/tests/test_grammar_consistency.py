@@ -402,16 +402,17 @@ class SpawnAtPlayerTests(unittest.TestCase):
 
     def test_the_form_offers_players_and_opens_on_coordinates(self):
         modal = forms.spawn_at_modal("Alice", "en", ("Steve", "Some Name"))
-        picker, _place = modal.controls
+        picker, _place, _dimension = modal.controls
         self.assertEqual(picker.options, ("Steve", "Some Name", forms.TELEPORT_COORDINATES))
         self.assertEqual(picker.default_index, 2)
-        self.assertEqual(forms.modal_commands(modal, '[2, "1 64 ~2"]'), (("Alice", "spawn", "at", "1", "64", "~2"),))
-        self.assertEqual(forms.modal_commands(modal, '[1, "~ ~ ~"]'), (("Alice", "spawn", "at", "'Some Name'"),))
+        self.assertEqual(forms.modal_commands(modal, '[2, "1 64 ~2", 0]'),
+                         (("Alice", "spawn", "at", "1", "64", "~2"),))
+        self.assertEqual(forms.modal_commands(modal, '[1, "~ ~ ~", 0]'), (("Alice", "spawn", "at", "'Some Name'"),))
         self.assertEqual(parameters("spawn", "at", "'Some Name'"), {"target": "Some Name"})
-        # Without players to pick from (a group's form) it is the one field it was.
+        # Without players to pick from (a group's form) it asks for the place and its dimension only.
         alone = forms.spawn_at_modal("#miners", "en")
-        self.assertEqual(len(alone.controls), 1)
-        self.assertEqual(forms.modal_commands(alone, '["1 64 2"]'), (("#miners", "spawn", "at", "1", "64", "2"),))
+        self.assertEqual(len(alone.controls), 2)
+        self.assertEqual(forms.modal_commands(alone, '["1 64 2", 0]'), (("#miners", "spawn", "at", "1", "64", "2"),))
 
 
 COW = {"runtimeId": "7", "type": "minecraft:cow", "distance": 3.2}

@@ -114,9 +114,20 @@ These kinds are raised by endbotd, not by the plugin, so their guarantees were c
   `bot.online` and `bot.offline` watch and trigger.
 - `bot.offline`: the same poll, when a Bot that was `online` is no longer `online`. `reason` is the new
   `connectionState` (`offline`, `connecting`, `reconnecting`, ...), or `removed` when the profile is gone.
-- `job.finished`: raised when the command service publishes a `job.ended` Event. `bot` is the Event's Bot name,
-  `job` the job kind (the only job Events published today are mining jobs, reported as `mining`), and `reason` the
-  Event's reason rendered in English.
+- `job.finished`: one occurrence when a job ends by itself or is ended by endbotd. `job` is the job kind: `move`,
+  `jump`, `attack`, `use`, `interact`, `tp` or `mining`. A job that a command stopped or replaced raises nothing.
+  - A `mining` job is reported by the command service, which watches it: its `job.ended` Event becomes the
+    occurrence, with the Event's reason in English. A single `destroy` that broke its block has no Event and is
+    reported as `completed`.
+  - The other kinds end inside the runtime, which has no push channel. The command service records every job it
+    starts. While a watch or trigger wants `job.finished`, endbotd reads the status of each Bot with a recorded
+    job four times a second and reports a job once it is no longer the one running, with the reason the runtime
+    kept (`duration elapsed`, `count reached`, `mining started`, `died`, `disconnected`, ...). A `tp` job is
+    reported as `arrived` once the Bot has acknowledged the teleport.
+  - A watch or trigger made after the last reading that saw the job running does not receive its end, since the
+    end may predate it. A job that was started and ended while nothing wanted the kind is never reported.
+  - A job endbotd ends itself (the controller's permission was revoked, the Bot became private, the plugin could
+    not be reached) is reported with that reason, not as `stopped`.
 - `server.started`: raised on the first link of a plugin process: the plugin makes one boot id per enable and says
   in its `hello` whether this is that process's first link, so a reconnect, or endbotd restarting under a running
   BDS, raises nothing, while a restarted BDS (a new plugin process) raises once.

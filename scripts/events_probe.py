@@ -168,6 +168,57 @@ def exercise_events(output: Path, console, control, wait, log, report) -> dict:
     return results
 
 
+JOBS_SOURCE = """params {{}}
+local w = watch("job.finished", {{bot = "{bot}"}})
+log("watching jobs")
+for i = 1, {count} do
+    local r = w:wait{{timeout = 600}}
+    local d = r.data or {{}}
+    log("job " .. i .. " " .. tostring(r.ok) .. " " .. tostring(d.job) .. " " .. tostring(d.reason))
+end
+log("more " .. w:wait{{timeout = 40}}.code)
+"""
+
+
+def exercise_jobs(output: Path, console, wait, log, report) -> dict:
+    """job.finished for jobs other than mining (issue 306 C1): each ends by itself and is delivered once; a
+    job a command stopped is not."""
+    from mining_probe import mining_state
+    from scripting_probe import save_script, start_script_run
+
+    results = report.setdefault("events", {}).setdefault("job_finished", [])
+    # Back to where the fixture stood the Bot: the console has no position for `~`.
+    home = " ".join(f"{value:.2f}" for value in mining_state(output)["position"])
+    steps = (
+        ("move forward for 10", "move duration elapsed"),
+        ("jump count 2", "jump count reached"),
+        (f"tp {home}", "tp arrived"),
+        # A commanded stop in between must not be delivered, or the next line would name it.
+        ("move forward", None),
+        ("move stop", None),
+        ("jump for 10", "jump duration elapsed"),
+        # After a teleport the runtime must find the ground again before a jump counts.
+        ("jump count 1", "jump count reached"),
+    )
+    expected = [step for step in steps if step[1]]
+    save_script(output, wait, log, "eventjobs", JOBS_SOURCE.format(bot=BOT, count=len(expected)))
+    _, offset = start_script_run(console, wait, log, "eventjobs")
+    wait("script log 'watching jobs'", lambda: "watching jobs" in log()[offset:], 30)
+    index = 0
+    for command, outcome in steps:
+        console(f"bot {BOT} {command}")
+        if outcome is None:
+            time.sleep(1)
+            continue
+        index += 1
+        line = f"job {index} true {outcome}"
+        wait(f"script log {line!r}", lambda line=line: line in log()[offset:], 30)
+        results.append({"command": command, "delivered": outcome})
+    wait("no further job.finished", lambda: "more timeout" in log()[offset:], 30)
+    results.append({"command": "move forward, then move stop", "delivered": None})
+    return results
+
+
 TRIGGER_SOURCE = """local a = params { param.event("event") }
 local e = a.event
 if e == nil then log("manual run") return end
@@ -219,7 +270,7 @@ def exercise_triggers(output: Path, console, control, wait, log, report, kill_en
     seen("triggered minecraft:air poll", offset)
     results["restart"] = {"armed_after_restart": True, "started_again": True}
 
-    # 3. A trigger that fires faster than its start cap is disabled and says why.
+    # 3. A trigger that fires faster than its start cap is throttled, says so once, and stays armed.
     command("botscript trigger set guardtrig cooldown=0 startsPerMinute=2 concurrency=parallel",
             "Trigger guardtrig of console:")
     offset = len(log())
@@ -230,11 +281,12 @@ def exercise_triggers(output: Path, console, control, wait, log, report, kill_en
         _request(output, wait, {"id": f"cap-{index}-off", "action": "fill", "from": [x, y, z], "to": [x, y, z],
                                 "block": "minecraft:air"})
         time.sleep(0.4)
-    seen("disabled: rate limit", offset)
-    command("botscript trigger show guardtrig", "disabled")
-    results["start_cap"] = {"disabled": "rate limit"}
+    seen("throttled at 2 starts per minute", offset)
+    command("botscript trigger show guardtrig", "armed")
+    results["start_cap"] = {"throttled": "2 starts per minute", "still_armed": True}
 
-    # 4. Enabling again re-arms it; removing it ends it.
+    # 4. Disabling and enabling again re-arms it; removing it ends it.
+    command("botscript trigger disable guardtrig", "Trigger guardtrig of console disabled")
     command("botscript trigger enable guardtrig", "Trigger guardtrig of console armed")
     command("botscript trigger remove guardtrig", "Trigger guardtrig of console removed")
     command("botscript trigger list", "No triggers")

@@ -7,9 +7,18 @@ is the baseline: no occurrence. After that, a Bot that becomes ``online`` raises
 ``bot.online``; a Bot that was ``online`` and is no longer (including a removed
 profile) raises ``bot.offline``, with the new state (or ``removed``) as reason.
 
-``job.finished`` is raised from the ``job.ended`` Event the command service
-publishes. ``server.started`` is raised by ``OccurrenceHub.link_changed`` from
-the plugin's boot id and needs no poll. None of these kinds reaches the plugin:
+``job.finished`` covers every job a Bot keeps doing after its command returns:
+``move``, ``jump``, ``attack``, ``use``, ``interact``, ``tp`` and ``mining``.
+A mining job reports its own end as a ``job.ended`` Event, which becomes the
+occurrence. The others end inside the runtime, which also has no push channel,
+so the command service tells this monitor about each start (``started``) and
+the monitor reads the Bot's status while a watch or trigger wants the kind,
+until the job is no longer the one running. A job a command stopped or
+replaced raises nothing, as a mining job never has; a job endbotd itself
+ended (``finished``) is reported with endbotd's reason.
+
+``server.started`` is raised by ``OccurrenceHub.link_changed`` from the
+plugin's boot id and needs no poll. None of these kinds reaches the plugin:
 all four are sourced by endbotd (``bot.*`` and ``job.finished`` here,
 ``server.started`` in the hub), never by the plugin.
 """
@@ -20,7 +29,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from endbot_core.control import bot_profiles
+from endbot_core.control import RuntimeControlError, bot_profiles
 from endbot_core.events import Event, reason_text
 
 POLL_SECONDS = 1.0
@@ -28,6 +37,10 @@ POLL_SECONDS = 1.0
 IDLE_SECONDS = 0.25
 RUNTIME_KINDS = ("bot.online", "bot.offline")
 JOB_EVENT = "job.ended"
+JOB_KIND = "job.finished"
+# Ends a command asked for. They raise nothing: the next command is already the controller's answer to them, and
+# a trigger whose script starts the job again would otherwise start itself.
+COMMANDED_ENDS = frozenset({"stopped", "replaced"})
 # job.ended names the operation; both mining operations are one mining job to a script.
 JOB_KINDS = {"destroy": "mining", "destroy continuous": "mining"}
 
@@ -50,6 +63,9 @@ class RuntimeKinds:
         self._thread: threading.Thread | None = None
         self._sampled: float | None = None
         self._failure: str | None = None
+        # (identityId, job kind) -> (Bot name, job id, when it was last known to be running). One job per Bot and
+        # kind: a newer one replaces it in the runtime too.
+        self._jobs: dict[tuple[str, str], tuple[str, int, float]] = {}
 
     def start(self) -> RuntimeKinds:
         self._thread = threading.Thread(target=self._loop, name="endbotd-runtime-kinds", daemon=True)
@@ -62,16 +78,23 @@ class RuntimeKinds:
             self._thread.join(5)
 
     def _loop(self) -> None:
+        due = 0.0
         while not self._closed.is_set():
-            if not self._hub.has_interest(*RUNTIME_KINDS):
+            wait = self._idle_seconds
+            if self._hub.has_interest(*RUNTIME_KINDS):
+                if time.monotonic() >= due:
+                    self.poll()
+                    due = time.monotonic() + self._poll_seconds
+                wait = max(0.0, due - time.monotonic())
+            else:
                 # No one is watching: the next poll after interest returns is a fresh baseline.
                 with self._lock:
                     self._profiles = None
-                if self._closed.wait(self._idle_seconds):
-                    return
-                continue
-            self.poll()
-            if self._closed.wait(self._poll_seconds):
+                due = 0.0
+            if self.sample_jobs():
+                # A job's end is looked for more often than a Bot's presence: a script may be waiting on it.
+                wait = min(wait, self._idle_seconds)
+            if self._closed.wait(wait):
                 return
 
     def poll(self) -> bool:
@@ -137,13 +160,128 @@ class RuntimeKinds:
             elif now[1] != "online":
                 raise_({"kind": "bot.offline", "bot": now[0], "reason": now[1]})
 
+    def wanted(self) -> bool:
+        """Whether a watch or trigger wants job.finished; nothing reads a Bot's status for it otherwise."""
+        return self._hub.has_interest(JOB_KIND)
+
+    def started(self, name: str, identity: str, kind: str, job: int) -> None:
+        """The command service started ``job`` on a Bot. It is recorded even while no one watches, so a watch
+        made while it runs still learns of its end."""
+        if isinstance(identity, str) and identity and type(job) is int:
+            with self._lock:
+                self._jobs[(identity, kind)] = (name, job, time.perf_counter())
+
+    def superseding(self, name: str, kind: str, status) -> None:
+        """Before a command that takes the channel of a recorded job: read how that job stands, so one that has
+        already ended by itself is reported and not mistaken for one the command replaced. ``status`` is called
+        only when it is needed."""
+        if not self.wanted():
+            return
+        with self._lock:
+            known = any(key[1] == kind and entry[0].casefold() == name.casefold()
+                        for key, entry in self._jobs.items())
+        if not known:
+            return
+        sampled = time.perf_counter()
+        try:
+            self.settle(status(), sampled)
+        except (RuntimeError, ValueError):
+            pass  # The command that follows reports what is wrong with the Bot.
+
+    def finished(self, identity: str, kind: str, job: int, reason: str) -> None:
+        """endbotd ended this job itself. Called before it stops the job in the runtime, so the stop is not
+        taken for a command's. A job that is no longer the recorded one has reported its own end."""
+        with self._lock:
+            entry = self._jobs.get((identity, kind))
+            if entry is None or entry[1] != job:
+                return
+            del self._jobs[(identity, kind)]
+        self._raise(entry[0], kind, reason, entry[2])
+
+    def finish(self, name: str, kind: str, reason: str) -> None:
+        """A job that is not sampled here (mining) ended in a way its job.ended Event does not report."""
+        self._raise(name, kind, reason, None)
+
+    def sample_jobs(self) -> bool:
+        """Read the status of every Bot with a recorded job; False when nothing wants the kind or none is
+        recorded."""
+        if not self.wanted():
+            return False
+        with self._lock:
+            bots = {identity: entry[0] for (identity, _), entry in self._jobs.items()}
+        for identity, name in bots.items():
+            sampled = time.perf_counter()
+            try:
+                status = self._control.request("status", name=name)
+            except RuntimeControlError as error:
+                if error.code == "not_found":
+                    self._forget(identity)  # Forgotten or renamed: bot.offline tells of a removed Bot.
+                continue
+            except Exception:  # noqa: BLE001 - the next sample asks again; the jobs stay recorded
+                continue
+            if not isinstance(status, dict) or status.get("identityId") != identity:
+                self._forget(identity)
+                continue
+            self.settle(status, sampled)
+        return bool(bots)
+
+    def settle(self, status: dict, sampled: float) -> None:
+        """Report the recorded jobs of one Bot that its status, read at ``sampled``, no longer shows running."""
+        identity = status.get("identityId")
+        ended = []
+        with self._lock:
+            for key in [key for key in self._jobs if key[0] == identity]:
+                name, job, seen = self._jobs[key]
+                reason = self._outcome(status, key[1], job)
+                if reason is None:
+                    self._jobs[key] = (status.get("name") or name, job, sampled)
+                else:
+                    del self._jobs[key]
+                    ended.append((status.get("name") or name, key[1], reason, seen))
+        for name, kind, reason, seen in ended:
+            self._raise(name, kind, reason, seen)
+
+    @staticmethod
+    def _outcome(status: dict, kind: str, job: int) -> str | None:
+        """Why ``job`` ended, or None while it runs. The same reading as a script's ``job:wait``."""
+        inputs = status.get("inputs") if isinstance(status.get("inputs"), dict) else {}
+        online = status.get("connectionState") == "online"
+        if kind == "tp":
+            arrived = inputs.get("teleports")
+            if type(arrived) is int and arrived >= job:
+                return "arrived"
+            return None if online else "disconnected"
+        running = (inputs.get("movementJob") if kind == "move"
+                   else ((inputs.get("actions") or {}).get(kind) or {}).get("job"))
+        if running == job:
+            return None
+        end = (inputs.get("ended") or {}).get(kind) or {}
+        if end.get("job") == job and isinstance(end.get("reason"), str):
+            return end["reason"]
+        # The runtime keeps one end per kind, and none across its own restart.
+        return "ended" if online else "disconnected"
+
+    def _forget(self, identity: str) -> None:
+        with self._lock:
+            for key in [key for key in self._jobs if key[0] == identity]:
+                del self._jobs[key]
+
+    def _raise(self, name: str, kind: str, reason: str, since: float | None) -> None:
+        if reason in COMMANDED_ENDS:
+            return
+        item = {"kind": JOB_KIND, "bot": name, "job": kind, "reason": reason}
+        if since is not None:
+            # The job was running then. A watch made later may have been made after it ended, so it is skipped.
+            item["_since"] = since
+        self._hub.raise_occurrence("endbotd", item)
+
     def on_event(self, event: Event) -> None:
-        """The service's Event hook: one job.ended Event becomes one job.finished occurrence."""
+        """The service's Event hook: one job.ended Event of a mining job becomes one job.finished occurrence."""
         if event.kind != JOB_EVENT:
             return
         data = event.data if isinstance(event.data, dict) else {}
         if data.get("occurrence") is False:
-            return  # A notice for chat and the log only.
+            return  # A notice for chat and the log; the job's own record above raises its occurrence.
         bot, job = data.get("bot"), data.get("job")
         if not isinstance(bot, str) or not bot or not isinstance(job, str) or not job:
             return

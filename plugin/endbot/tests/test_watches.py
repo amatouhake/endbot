@@ -53,6 +53,16 @@ class FilterTests(unittest.TestCase):
                          ("minecraft:air", "minecraft:stone", "nether"))
         self.assertEqual(canonical["area"]["within"]["shape"], "box")
 
+    def test_the_job_filter_takes_only_the_job_kinds(self):
+        for kind in ("move", "jump", "attack", "use", "interact", "tp", "mining"):
+            with self.subTest(kind=kind):
+                self.assertEqual(validate_filter("job.finished", {"job": kind}, ()),
+                                 ("job.finished", {"job": kind}))
+        # `destroy` is the command; its job is `mining`. A word that can never match is refused, not stored.
+        for value in ("destroy", "zzz", "Move", ""):
+            with self.subTest(value=value), self.assertRaisesRegex(LocalizedError, "job"):
+                validate_filter("job.finished", {"job": value}, ())
+
     def test_a_dimension_filter_takes_the_names_commands_and_status_use(self):
         # #306 C4: `status` and script data say Overworld, Nether and TheEnd, and commands take more spellings; the
         # filter takes them all and keeps the value an occurrence carries.

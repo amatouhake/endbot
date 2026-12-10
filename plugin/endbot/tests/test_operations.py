@@ -365,7 +365,8 @@ class EventRegistryTests(unittest.TestCase):
         self.assertEqual(EVENTS["bot.online"]["payload"], {"bot": "string"})
         self.assertEqual(EVENTS["bot.offline"]["payload"], {"bot": "string", "reason": "string?"})
         self.assertEqual(EVENTS["job.finished"]["filters"],
-                         {"bot": {"type": "bot"}, "job": {"type": "string"}})
+                         {"bot": {"type": "bot"}, "job": {"type": "string", "choices": [
+                             "move", "jump", "attack", "use", "interact", "tp", "mining"]}})
         self.assertEqual(EVENTS["job.finished"]["payload"],
                          {"bot": "string", "job": "string", "reason": "string"})
         self.assertEqual((EVENTS["server.started"]["filters"], EVENTS["server.started"]["payload"]), ({}, {}))

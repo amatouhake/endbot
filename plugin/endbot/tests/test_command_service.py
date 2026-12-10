@@ -376,6 +376,30 @@ class CommandServiceTests(unittest.TestCase):
         notices = self.service.poll_mining(lambda _: False)
         self.assertIn("control permission revoked", notices[0][2])
 
+
+    def test_a_single_destroy_that_broke_its_block_tells_the_job_record_only(self):
+        finished = []
+
+        class Jobs:
+            def finish(self, name, kind, reason):
+                finished.append((name, kind, reason))
+
+        self.service.jobs = Jobs()
+        self.service.execute(["Alice", "spawn"])
+        stone = {"blockPosition": [1, 64, 2], "blockName": "minecraft:stone"}
+        self.service.execute(["Alice", "destroy"], object())
+        self.control.bots["Alice"]["mining"] = {**stone, "state": "completed", "reason": "BDS changed target block"}
+        self.assertEqual(self.service.poll_mining(lambda _: True), [])  # chat stays silent
+        self.assertEqual(finished, [("Alice", "mining", "completed")])
+        # A failure is a notice, which becomes the occurrence; a replaced job is neither.
+        self.service.execute(["Alice", "destroy"], object())
+        self.control.bots["Alice"]["mining"] = {**stone, "state": "failed", "reason": "target moved out of reach"}
+        self.assertEqual(len(self.service.poll_mining(lambda _: True)), 1)
+        self.service.execute(["Alice", "destroy"], object())
+        self.control.bots["Alice"]["mining"] = {"blockPosition": [9, 64, 9], "state": "active"}
+        self.assertEqual(self.service.poll_mining(lambda _: True), [])
+        self.assertEqual(finished, [("Alice", "mining", "completed")])
+
     def test_continuous_mining_stops_on_revocation_and_does_not_adopt_new_session(self):
         self.service.execute(["Alice", "spawn"])
         self.service.execute(["Alice", "destroy", "continuous"])

@@ -165,7 +165,8 @@ export function filterFields(filters: Record<string, Spec>, require: string[][] 
       name, spec, required: required.has(name), label: name,
       hint: spec.type === "duration" ? "duration" : spec.type === "time" ? "time" : undefined,
       placeholder: spec.type === "block" ? "minecraft:stone" : undefined,
-      blank: spec.type === "dimension",
+      // A filter is optional, so a list of choices needs a way to choose none.
+      blank: spec.type === "dimension" || Boolean(spec.choices),
     });
   }
   return fields;

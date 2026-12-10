@@ -1140,7 +1140,16 @@
           "type": "bot"
         },
         "job": {
-          "type": "string"
+          "type": "string",
+          "choices": [
+            "move",
+            "jump",
+            "attack",
+            "use",
+            "interact",
+            "tp",
+            "mining"
+          ]
         }
       },
       "require": [],

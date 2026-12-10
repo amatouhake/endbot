@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 8686655bf8f28e54e9209a1d23b8e8fe929e067f -->
+<!-- source: docs/SCRIPTING.md 455a786b56a25601782a89f13bae3e713b65ea52 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -636,12 +636,13 @@ local n = watch("world.time", {phase = "night"})   -- 夜になるたび
 | `world.time` | 省略可能な `phase`: `day`、`sunset`、`night`、`sunrise` のどれか |
 | `player.join`、`player.leave`、`player.chat` | 省略可能な `player` |
 | `bot.online`、`bot.offline`、`bot.died` | 省略可能な `bot` |
-| `job.finished` | 省略可能な `bot`、`job` |
+| `job.finished` | 省略可能な `bot`、`job` (`move`、`jump`、`attack`、`use`、`interact`、`tp`、`mining` のどれか) |
 | `server.started` | なし |
 
 - `watch(kind, filter)` は、返す前に、種類、すべてのフィルターの名前と値、必須のフィルター、種類の capability を `requires {}` と照らし合わせて確認します。間違いがあると、そのフィールドを示すメッセージで実行が止まります。
 - ブロック名の `minecraft:` は省略できます。
 - `bot` と `player` は名前を取り、コマンドと同じく大文字と小文字を区別しません。`bot = "alice"` は Bot `Alice` に一致します。
+- `job.finished` は、ジョブがひとりでに終わったとき (`duration elapsed`、`count reached`、`arrived`、`completed`、`died`、`disconnected` など) と、endbotd が終わらせたとき (`control permission revoked` など) に 1 回届きます。コマンドで止めたジョブと、別のコマンドに置き換えられたジョブは届きません。`data.job` はジョブの種類で、`r.job.kind` と同じ語です。`data.reason` は `job:wait` が返す理由と同じです。これ以外の `job` の値は、監視やトリガーを作るときに拒否されます。
 - `dimension` は `overworld`、`nether`、`end` のどれかです。`status()` が返す名前 (`Overworld`、`Nether`、`TheEnd`) や、コマンドが受け付けるほかの書き方 (`the_end` や `minecraft:nether` など) も、大文字と小文字を問わず使えます。発生の `data.dimension` は、常に `overworld`、`nether`、`end` のどれかです。
 - `block.change` は、`area.cell`、`area.box`、`area.sphere` で作った `area` (`:minus` は 16 個まで) を取り、大きさは 512 ブロックまでです。監視には基準になる Bot がないので、`~` と Bot を中心とする球は拒否されます。Bot の `status()` の座標など、位置から範囲を作ってください。
 

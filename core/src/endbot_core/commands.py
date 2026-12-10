@@ -668,6 +668,8 @@ MINING_BATCH_RESULT_ERROR = "resolve_mining_batch returned an unexpected result"
 
 # Mining ends caused by a command; their reply already told the operator.
 COMMANDED_MINING_STOPS = {"stopped", "continuous mining restarted", "target changed"}
+# A single destroy that broke its block: no notice, but the job.finished event kind hears of it.
+BLOCK_BROKEN = object()
 
 # Runtime mining reasons are protocol-level; status shows player-facing wording.
 MINING_REASONS = {
@@ -1306,6 +1308,9 @@ class BotCommandService:
         # it is waiting. `label` is the target as typed. Entries are replaced, never mutated, like
         # the mining loops.
         self._input_watches = {}
+        # endbotd's record of running jobs, for the job.finished event kind: started(), superseding(),
+        # finished() and finish() (endbotd.runtime_kinds). None where nothing raises occurrences.
+        self.jobs = None
         # Per watch entry: consecutive polls without a click, then whether its notice was sent.
         self._input_waiting = {}
         self._input_polls = 0
@@ -1428,6 +1433,11 @@ class BotCommandService:
                 if reason is False:
                     continue  # still breaking
                 if self._take_mining_loop(key, entry) and reason:
+                    if reason is BLOCK_BROKEN:
+                        # The command's reply said what it would break, so chat has no more to hear.
+                        if self.jobs is not None:
+                            self.jobs.finish(name, "mining", "completed")
+                        continue
                     level = "info" if reason in EXPECTED_MINING_ENDS else "warning"
                     notices.append(self._mining_notice(entry, level, reason))
             except RuntimeControlError as error:
@@ -1506,12 +1516,12 @@ class BotCommandService:
             try:
                 if target is not None and not authorize(source):
                     # Each click is resolved for this player, so it ends with their permission.
-                    if self._end_input_watch(key, entry):
+                    if self._end_input_watch(key, entry, "control permission revoked"):
                         notices.append(self._input_notice(entry, "control permission revoked"))
                     continue
                 if (target is not None and self.ownership is not None and owner_key(source) is not None
                         and not self.ownership.visible_to("bots", identity, source)):
-                    if self._end_input_watch(key, entry):
+                    if self._end_input_watch(key, entry, "the Bot became private"):
                         notices.append(self._input_notice(entry, "the Bot became private"))
                     continue
                 if target is None:
@@ -1538,9 +1548,10 @@ class BotCommandService:
                     continue
                 # The runtime ends the job itself when its lease runs out.
                 if self._take_input_watch(key, entry) and target is not None:
+                    self._job_finished(entry, error)
                     notices.append(self._input_notice(entry, error))
             except (RuntimeError, ValueError) as error:
-                if self._end_input_watch(key, entry) and target is not None:
+                if self._end_input_watch(key, entry, error if target is not None else None) and target is not None:
                     notices.append(self._input_notice(entry, error))
         results, failure = None, None
         if requests:
@@ -1577,9 +1588,10 @@ class BotCommandService:
                 if error.code == "unavailable" and self._unreachable(key, entry) < UNREACHABLE_POLL_LIMIT:
                     continue
                 if self._take_input_watch(key, entry):
+                    self._job_finished(entry, error)
                     notices.append(self._input_notice(entry, error))
             except (RuntimeError, ValueError) as error:
-                if self._end_input_watch(key, entry):
+                if self._end_input_watch(key, entry, error):
                     notices.append(self._input_notice(entry, error))
         return notices
 
@@ -1595,9 +1607,15 @@ class BotCommandService:
             self._input_waiting.pop(key, None)
             return self._input_watches.pop(key)
 
-    def _end_input_watch(self, key, entry):
-        """Forget a watch and stop its job in the runtime, unless a newer job took the channel."""
+    def _end_input_watch(self, key, entry, cause=None):
+        """Forget a watch and stop its job in the runtime, unless a newer job took the channel.
+
+        ``cause`` is why this worker ends it; without one (a clean shutdown) the job ends as stopped.
+        """
         entry = self._take_input_watch(key, entry)
+        if entry and cause is not None:
+            # Before the stop below, which the job's record would read as a command's.
+            self._job_finished(entry, cause)
         if entry and entry[5] is not None:
             name, channel, job = entry[0], entry[2], entry[3]
             try:
@@ -1623,10 +1641,17 @@ class BotCommandService:
         """The command text of a watched job, as its notices name it."""
         return " ".join(part for part in (entry[2], entry[7]) if part)
 
+    def _job_finished(self, entry, cause) -> None:
+        """Tell the job record that this worker ended a watched job, with the reason its notice gives."""
+        if self.jobs is not None:
+            from endbot_core.events import reason, reason_text
+
+            self.jobs.finished(entry[1], entry[2], entry[3], reason_text(reason(cause)))
+
     @classmethod
     def _input_notice(cls, entry, cause):
-        """A warning that the poll worker ended a job. It reaches chat and the log only: the
-        job.finished event kind covers mining, and what else it should cover is undecided."""
+        """A warning that the poll worker ended a job, for chat and the log. Its job.finished occurrence is
+        raised by the job record (``_job_finished``), which knows the job's kind."""
         from endbot_core.events import Event, reason
 
         return Event(entry[4], "job.ended", {"bot": entry[0], "job": cls._input_command(entry),
@@ -1746,7 +1771,7 @@ class BotCommandService:
         if mining.get("state") == "active":
             return False
         if mining.get("state") == "completed":
-            return None
+            return BLOCK_BROKEN
         return cls._mining_end_reason(status, mining)
 
     def _take_mining_loop(self, key, entry=None):
@@ -1990,12 +2015,16 @@ class BotCommandService:
             return say(verb, result["name"])
         if command.operation == "teleport":
             status = control.request("status", name=command.name)
+            if self.jobs is not None:
+                self.jobs.superseding(status["name"], "tp", lambda: status)
             location = self.world.teleport(status["identityId"], command.parameters, sender)
             arrived = (status.get("inputs") or {}).get("teleports")
             if isinstance(arrived, int):
                 # The job ends when the Bot has acknowledged one more server teleport.
                 started.update(name=status["name"], identityId=status["identityId"],
                                job={"kind": "tp", "id": arrived + 1})
+                if self.jobs is not None:
+                    self.jobs.started(status["name"], status["identityId"], "tp", arrived + 1)
             return say("teleported to {location}", status["name"], location=location)
         if command.operation == "radius":
             result = control.request("radius", name=command.name, **command.parameters)
@@ -2286,6 +2315,12 @@ class BotCommandService:
             if command.operation == "forget" and self.ownership is not None:
                 self.ownership.forget("bots", status["identityId"])
         else:
+            if self.jobs is not None and command.operation in {"move", "action"}:
+                # Through the service's own control: a Group member's ``control`` only replays its batch reply.
+                # Its batch has already run, which reads the same: the runtime keeps the older job's end.
+                self.jobs.superseding(
+                    command.name, "move" if command.operation == "move" else command.parameters.get("action"),
+                    lambda: self.control.request("status", name=command.name))
             result = control.request(command.operation, name=command.name, **command.parameters)
         name = result.get("name", command.name)
         state = Text(result.get("connectionState", command.operation))
@@ -2294,6 +2329,8 @@ class BotCommandService:
         job = self.input_job(result, channel) if command.operation in {"move", "action"} else None
         if job is not None:
             started.update(name=name, identityId=result.get("identityId"), job={"kind": channel, "id": job})
+            if self.jobs is not None:
+                self.jobs.started(name, result.get("identityId"), channel, job)
         if (job is not None and command.operation == "action" and "target" in parameters
                 and parameters["mode"] in {"continuous", "interval"}):
             label = _target_text(parameters["target"])

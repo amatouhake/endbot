@@ -2109,11 +2109,12 @@ class BotCommandService:
                 return CommandResult(True, data={"menu": "bots", "bots": list(bot_profiles(control))})
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
-            summary = self._status_reply(status, observed, lang, self._owned(status["identityId"], sender))
+            owned = self._owned(status["identityId"], sender)
+            summary = self._status_reply(status, observed, lang, owned)
             if reserved(status["name"]):
                 summary += "\n" + tr(lang, "{name} is a reserved name; rename this Bot", name=status["name"])
             return CommandResult(True, data={"menu": "bot", "name": status["name"], "status": status,
-                                             "observed": observed, "summary": summary})
+                                             "observed": observed, "summary": summary, "owned": owned})
         if command.operation == "list":
             bots = bot_profiles(control)
             # Whose each Bot is, and who sees it: a private Bot is listed for everyone and refused when operated.

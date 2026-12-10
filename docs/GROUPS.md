@@ -61,6 +61,8 @@ visibility. From here you can add and remove members and delete the Group (with 
 - Add and remove forms name the Group and submit with **Add** and **Remove**. The delete form names the Group in its
   title, text and button. The Bots stay registered.
 - **Delete group...** is shown only to the Group's owner, and so is **Remove member...** when one member is left.
+- **Make private** or **Share with controllers** is shown only to the Group's owner and sets the Group's own
+  visibility, as `/botgroup visibility` does.
 
 ### How forms behave
 

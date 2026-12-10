@@ -340,7 +340,10 @@ class JapaneseFormTests(unittest.TestCase):
         self.assertEqual(forms.modal_commands(drop, "[1]"), (("Alice", "drop", "stack"),))
         teleport = forms.teleport_modal("Alice", ("Steve",), "ja")
         self.assertEqual(teleport.controls[0].options, ("Steve", "下の座標"))
-        self.assertEqual(forms.modal_commands(teleport, '[1, "1 2 3"]'), (("Alice", "tp", "1", "2", "3"),))
+        self.assertEqual(teleport.controls[2].options[1:], ("オーバーワールド", "ネザー", "ジ・エンド"))
+        self.assertEqual(forms.modal_commands(teleport, '[1, "1 2 3", 0]'), (("Alice", "tp", "1", "2", "3"),))
+        self.assertEqual(forms.modal_commands(teleport, '[1, "1 2 3", 3]'),
+                         (("Alice", "tp", "1", "2", "3", "in", "the_end"),))
         destroy = forms.destroy_coordinates_modal("Alice", "ja")
         self.assertEqual(forms.modal_commands(destroy, '["1 2 3", 0]'), (("Alice", "destroy", "1", "2", "3"),))
 

@@ -107,6 +107,11 @@ def group_screen(view, lang="en"):
                                 f.Button(tr(lang, "Delete {name}", name=name), run("delete", name)),
                                 f.Button(tr(lang, "Cancel"), run("menu", name)),
                             ))
+    if view.owned is not None and view.owned["own"]:
+        # Only its owner switches a Group's visibility (the console does it by command).
+        change = "private" if view.owned["visibility"] == "shared" else "shared"
+        items.append(f.Button(tr(lang, "Make private" if change == "private" else "Share with controllers"),
+                              run("visibility", name, change)))
     if view.manageable:
         items.append(f.Button(tr(lang, "Delete group..."), f.Show(delete)))
     items.extend((f.Button(tr(lang, "Group operations..."), f.Run((f.menu_argv(name),),

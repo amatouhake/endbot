@@ -268,7 +268,8 @@ int main(int argc, char** argv)
             throw std::runtime_error("invalid limits");
         std::string source = input.at("source"), bootstrap = input.at("bootstrap");
         size_t sourceLimit = limits.value("maxSourceBytes", size_t(65536));
-        if (sourceLimit > 65536 || source.size() > sourceLimit || bootstrap.size() > 16384)
+        // The bootstrap is the host's own api.luau. Its bound leaves room for a checkout with CRLF line endings.
+        if (sourceLimit > 65536 || source.size() > sourceLimit || bootstrap.size() > 32768)
             throw std::runtime_error("source too large");
         std::unique_ptr<lua_State, decltype(&lua_close)> state(lua_newstate(allocate, &run), lua_close);
         if (!state) throw std::runtime_error("cannot allocate VM");

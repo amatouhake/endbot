@@ -160,6 +160,14 @@ test('bounded host replies, memory allocation, and output', async () => {
   assert.match((await output.done).message, /message budget/);
 });
 
+test('the API source fits the runner bound for it, also with CRLF line endings', async () => {
+  // A Windows checkout once made api.luau larger than the bound, and every run ended with "source too large".
+  const source = (await readFile(new URL('./api.luau', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const native = await readFile(new URL('./main.cpp', import.meta.url), 'utf8');
+  const bound = Number(/bootstrap\.size\(\) > (\d+)/.exec(native)[1]);
+  assert.ok(Buffer.byteLength(source.replaceAll('\n', '\r\n')) <= bound);
+});
+
 test('native protocol rejects stale reply ids and host EOF', async () => {
   const bootstrap = await readFile(new URL('./api.luau', import.meta.url), 'utf8');
   for (const mode of ['stale', 'eof']) {

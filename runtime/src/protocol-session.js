@@ -1272,11 +1272,13 @@ export class BedrockSession extends EventEmitter {
     }
   }
 
+  // The entity nearest the crosshair, within 20 degrees of the look and 4.5 blocks.
+  // this.position is already the eye (see EYE_HEIGHT); an entity's is its feet.
   #target (state) {
     const look = this.#lookVector(state)
     let best
     for (const entity of this.entities.values()) {
-      const delta = { x: entity.position.x - this.position.x, y: entity.position.y + 1 - (this.position.y + 1.62), z: entity.position.z - this.position.z }
+      const delta = { x: entity.position.x - this.position.x, y: entity.position.y + 1 - this.position.y, z: entity.position.z - this.position.z }
       const distance = Math.hypot(delta.x, delta.y, delta.z)
       if (distance > 4.5 || distance < 0.01) continue
       const alignment = (delta.x * look.x + delta.y * look.y + delta.z * look.z) / distance

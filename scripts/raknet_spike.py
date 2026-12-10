@@ -315,7 +315,7 @@ def check_locked_endstone() -> dict:
 def exercise(
     output: Path, node: str, report: dict, *, mining=False, inventory=False, inventory_stack=False,
     item_use=False, groups=False, scripting=False, entity=False, endbotd_failures=False, block_events=False, events=False,
-    transport="nethernet", server: Path | None = None,
+    aim=False, transport="nethernet", server: Path | None = None,
 ) -> None:
     needs_scripting_fixture = scripting or endbotd_failures or events
     scripting_runner = None
@@ -483,7 +483,8 @@ def exercise(
         [str(ROOT / "plugin/endbot/src"), str(ROOT / "core/src"), str(ROOT / "cli/endbot/src")]
     )
     environment["PYTHONIOENCODING"] = "utf-8"
-    if mining or inventory or item_use or inventory_stack or needs_scripting_fixture or entity or block_events:
+    if (mining or inventory or item_use or inventory_stack or needs_scripting_fixture or entity or block_events
+            or aim):
         from mining_probe import configure_fixture
         configure_fixture(ROOT, output, environment)
     if item_use:
@@ -492,6 +493,9 @@ def exercise(
     if entity:
         from entity_probe import configure_fixture as configure_entity
         configure_entity(ROOT, output, environment)
+    if aim:
+        from aim_probe import configure_fixture as configure_aim
+        configure_aim(ROOT, output, environment)
     if block_events:
         from block_events_probe import configure_fixture as configure_block_events
         configure_block_events(ROOT, output, environment)
@@ -848,6 +852,15 @@ def exercise(
 
                 report["stage"] = "entity interaction"
                 exercise_entity(
+                    output, lambda line: console(bds, line),
+                    lambda method, **params: control_request(control_port, token, method, name=BOT, **params),
+                    lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), report, logtext,
+                )
+            if aim:
+                from aim_probe import exercise_aim
+
+                report["stage"] = "aiming and repeating interact (issue 306)"
+                exercise_aim(
                     output, lambda line: console(bds, line),
                     lambda method, **params: control_request(control_port, token, method, name=BOT, **params),
                     lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), report, logtext,
@@ -1262,6 +1275,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--events", action="store_true",
                         help="watch block changes from a script: Bot break, missed, link gap, limits (BOT-022)")
     parser.add_argument("--entity", action="store_true", help="feed a cow and ride/dismount stationary and moving minecarts (BOT-012)")
+    parser.add_argument("--aim", action="store_true",
+                        help="record where looks and crosshair attacks land, and repeating interact and use count")
     parser.add_argument("--groups", action="store_true", help="validate shared Group commands through real BDS")
     parser.add_argument("--scripting", action="store_true", help="enable scripting only in the disposable instance and validate native runs/stop/budgets with BDS observations")
     parser.add_argument(
@@ -1309,7 +1324,7 @@ def main() -> int:
     try:
         options = {"mining": args.mining, "inventory": args.inventory, "inventory_stack": args.inventory_stack,
                    "item_use": args.item_use,
-                   "groups": args.groups, "scripting": args.scripting, "entity": args.entity, "block_events": args.block_events, "events": args.events,
+                   "groups": args.groups, "scripting": args.scripting, "entity": args.entity, "aim": args.aim, "block_events": args.block_events, "events": args.events,
                    "endbotd_failures": args.endbotd_failures, "transport": args.transport}
         if args.server_dir is None:
             exercise(output, args.node, report, **options)

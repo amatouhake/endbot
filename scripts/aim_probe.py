@@ -1,0 +1,321 @@
+"""Opt-in aiming and repeat check for raknet_spike --aim (issue 306, sections A and B).
+
+Never installed in the product. Fixture blocks, items and actors are confined
+to the disposable smoke world; outcomes are read from BDS through the SDK.
+It records what happens and judges nothing about which convention is right:
+the report is the evidence.
+"""
+
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+EYE = 1.62
+# The fence gate a repeating block interact clicks, relative to the origin.
+GATE = (1, 200, 1)
+# One block type per height, four blocks in front of the Bot, to read where a look lands.
+COLUMN = ("iron_block", "gold_block", "diamond_block", "emerald_block", "lapis_block")
+
+
+def install_probe(plugin_class):
+    from endstone.inventory import ItemStack
+    from endstone.level import Location
+
+    original_enable = plugin_class.on_enable
+
+    def enable(self):
+        original_enable(self)
+        base = Path(os.environ["ENDBOT_AIM_PROBE"])
+        self._aim_probe = None
+
+        def sample():
+            player = self.server.get_player("RakNetSpike")
+            if player is None:
+                return
+            try:
+                request = json.loads((base / "aim-request.json").read_text())
+            except (OSError, ValueError):
+                return
+            if self._aim_probe is None or self._aim_probe["id"] != request["id"]:
+                if self._aim_probe is None:
+                    loc = player.location
+                    self._aim_origin = (math.floor(loc.x), math.floor(loc.z))
+                x, z = self._aim_origin
+                dimension = player.location.dimension
+                for dx in range(-4, 5):
+                    for dz in range(-4, 10):
+                        dimension.get_block_at(x + dx, 199, z + dz).set_type("minecraft:stone")
+                        for y in range(200, 206):
+                            dimension.get_block_at(x + dx, y, z + dz).set_type("minecraft:air")
+                for actor in dimension.actors:
+                    if actor.type != "minecraft:player":
+                        actor.remove()
+                player.inventory.clear()
+                for slot, (item, count) in enumerate(request.get("items", [])):
+                    player.inventory.set_item(slot, ItemStack(item, count))
+                player.inventory.held_item_slot = 0
+                player.teleport(Location(dimension, x + 0.5, 200, z + 0.5, 0, 0))
+                if request.get("column"):
+                    for index, block in enumerate(COLUMN):
+                        dimension.get_block_at(x, 200 + index, z + 4).set_type(f"minecraft:{block}")
+                if request.get("gate"):
+                    gx, gy, gz = GATE
+                    dimension.get_block_at(x + gx, gy, z + gz).set_type("minecraft:fence_gate")
+                if request.get("cow") is not None:
+                    distance = float(request["cow"])
+                    if request.get("boxed"):
+                        # A sealed stone box around the cow's cell: no line of sight and no way out.
+                        cz = z + math.floor(0.5 + distance)
+                        for dx in (-1, 0, 1):
+                            for dy in (200, 201, 202):
+                                for dz in (-1, 0, 1):
+                                    inside = dx == 0 and dz == 0 and dy < 202
+                                    dimension.get_block_at(x + dx, dy, cz + dz).set_type(
+                                        "minecraft:air" if inside else "minecraft:stone")
+                    dimension.spawn_actor(Location(dimension, x + 0.5, 200, z + 0.5 + distance, 0, 0), "minecraft:cow")
+                self._aim_probe = {"id": request["id"], "toggles": 0, "open": None}
+            loc = player.location
+            x0, z0 = self._aim_origin
+            gate = loc.dimension.get_block_at(x0 + GATE[0], GATE[1], z0 + GATE[2])
+            states = dict(getattr(gate.data, "block_states", None) or {})
+            is_open = bool(states.get("open_bit")) if str(gate.type) == "minecraft:fence_gate" else None
+            if is_open is not None and self._aim_probe["open"] is not None and is_open != self._aim_probe["open"]:
+                self._aim_probe["toggles"] += 1
+            self._aim_probe["open"] = is_open
+            actors = [
+                {"type": actor.type, "runtime_id": str(actor.runtime_id),
+                 "health": getattr(actor, "health", None),
+                 "position": [actor.location.x, actor.location.y, actor.location.z]}
+                for actor in loc.dimension.actors if actor.type != "minecraft:player"
+            ]
+            placed = sum(
+                str(loc.dimension.get_block_at(x0 + dx, y, z0 + dz).type) == "minecraft:cobblestone"
+                for dx in range(-4, 5) for dz in range(-4, 10) for y in range(200, 206))
+            state = {
+                **self._aim_probe,
+                "origin": [x0, z0],
+                "player": [loc.x, loc.y, loc.z],
+                "rotation": [loc.yaw, loc.pitch],
+                "actors": actors,
+                "placed": placed,
+                "items": [
+                    None if (item := player.inventory.get_item(slot)) is None
+                    else {"name": item.type.id, "count": item.amount}
+                    for slot in range(9)
+                ],
+            }
+            temporary = base / "aim-state.tmp"
+            temporary.write_text(json.dumps(state), encoding="utf-8")
+            try:
+                temporary.replace(base / "aim-state.json")
+            except PermissionError:
+                pass
+
+        self.server.scheduler.run_task(self, sample, delay=1, period=1)
+
+    plugin_class.on_enable = enable
+
+
+def configure_fixture(root: Path, output: Path, environment: dict):
+    import shutil
+
+    source = output / "mining-plugin"
+    shutil.copy2(root / "scripts/aim_probe.py", source / "_endbot_aim_probe.py")
+    with (source / "endstone_endbot/plugin.py").open("a", encoding="utf-8") as stream:
+        stream.write(
+            "\nfrom _endbot_aim_probe import install_probe as install_aim_probe\n"
+            "install_aim_probe(EndbotPlugin)\n"
+        )
+    environment["ENDBOT_AIM_PROBE"] = str(output)
+
+
+def exercise_aim(output: Path, console, control, wait, report, log):
+    """Drive the product commands through the native parser; record outcomes read from BDS."""
+    last = {}
+    results = {}
+    report["aim"] = results
+
+    def state():
+        nonlocal last
+        try:
+            last = json.loads((output / "aim-state.json").read_text())
+        except (OSError, ValueError):
+            pass
+        return last
+
+    def request(data):
+        temporary = output / "aim-request.tmp"
+        temporary.write_text(json.dumps(data))
+        temporary.replace(output / "aim-request.json")
+
+    def command(line, expected, timeout=10):
+        offset = len(log())
+        console(f"bot RakNetSpike {line}")
+        wait(f"reply to {line}", lambda: expected in log()[offset:], timeout)
+        return log()[offset:]
+
+    def reply(line, marker="RakNetSpike: "):
+        """The Bot's reply to a command, whatever it says."""
+        text = command(line, marker)
+        return next(row for row in text.splitlines() if marker in row).split(marker, 1)[1].strip()[-200:]
+
+    def prepare(label, **fixture):
+        control("stop")
+        request({"id": label, **fixture})
+        wait(f"{label} fixture ready", lambda: state().get("id") == label, 10)
+        if fixture.get("cow") is not None:
+            wait(f"{label}: BDS has the cow", lambda: cows(), 10)
+            wait(f"{label}: Bot tracks the cow", lambda: any(
+                entry["type"] == "minecraft:cow" for entry in control("entities")["entities"]), 10)
+        time.sleep(0.5)
+
+    def cows():
+        return [actor for actor in state()["actors"] if actor["type"] == "minecraft:cow"]
+
+    def angles(target):
+        """Yaw and pitch from the Bot's BDS eye position to a point."""
+        px, py, pz = state()["player"]
+        dx, dy, dz = target[0] - px, target[1] - (py + EYE), target[2] - pz
+        return math.degrees(math.atan2(-dx, dz)) % 360, -math.degrees(math.atan2(dy, math.hypot(dx, dz)))
+
+    def damaged(before, seconds=3):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if any(cow["health"] < before for cow in cows()):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def job(channel):
+        return ((control("status")["inputs"].get("actions") or {}).get(channel) or {}).get("job")
+
+    def ended(channel):
+        return (control("status")["inputs"].get("ended") or {}).get(channel)
+
+    # B2: which height does the runtime hold as the Bot's position? Its entity distance is measured
+    # from that position to the entity's position + 0.5; BDS gives both positions.
+    convention = []
+    for distance in (1.0, 2.0):
+        prepare(f"convention-{distance}", cow=distance)
+        cow = cows()[0]
+        px, py, pz = state()["player"]
+        cx, cy, cz = cow["position"]
+        listed = next(entry for entry in control("entities")["entities"] if entry["type"] == "minecraft:cow")
+        convention.append({
+            "bds_player_feet": [px, py, pz], "bds_cow": [cx, cy, cz], "runtime_distance": listed["distance"],
+            "expected_if_runtime_position_is_eye": round(math.hypot(cx - px, cy + 0.5 - (py + EYE), cz - pz), 2),
+            "expected_if_runtime_position_is_feet": round(math.hypot(cx - px, cy + 0.5 - py, cz - pz), 2),
+        })
+    results["runtime_position_convention"] = convention
+
+    # B2: a crosshair attack, aimed from BDS positions, one fresh cow per try so a hit cow's panic
+    # cannot move the next target. "body" looks at the cow's middle, "level" keeps pitch 0.
+    crosshair = []
+    for distance in (1.5, 2.0, 3.0, 4.0):
+        for mode in ("body", "level"):
+            outcome = {"distance": distance, "mode": mode, "tries": []}
+            for attempt in range(3):
+                prepare(f"crosshair-{distance}-{mode}-{attempt}", cow=distance)
+                cow = cows()[0]
+                yaw, pitch = angles([cow["position"][0], cow["position"][1] + 0.7, cow["position"][2]])
+                if mode == "level":
+                    pitch = 0.0
+                control("look", yaw=yaw, pitch=pitch)
+                time.sleep(0.4)
+                health = cow["health"]
+                answer = reply("attack")
+                hit = damaged(health)
+                outcome["tries"].append({"yaw": round(yaw, 1), "pitch": round(pitch, 1), "reply": answer, "hit": hit,
+                                         "cow_start": cow["position"], "cow_end": (cows() or [cow])[0]["position"]})
+                if hit:
+                    break
+            outcome["hit"] = outcome["tries"][-1]["hit"]
+            crosshair.append(outcome)
+    results["crosshair_attack"] = crosshair
+
+    # B1: where does the view land after `look at` and `tp ... facing` a point? The point is the
+    # centre of the gold block, four blocks ahead and one up.
+    prepare("look-at", column=True)
+    ox, oz = state()["origin"]
+    point = f"{ox + 0.5} 201.5 {oz + 4.5}"
+    looked = reply(f"look at {point}")
+    time.sleep(0.5)
+    results["look_at"] = {"point": point, "column_bottom_to_top": list(COLUMN), "reply": looked,
+                          "bds_rotation": state()["rotation"], "target": reply("target")}
+    control("look", yaw=90, pitch=0)
+    time.sleep(0.5)
+    teleported = reply(f"tp {ox + 0.5} 200 {oz + 0.5} facing {point}")
+    time.sleep(1.0)
+    results["tp_facing"] = {"reply": teleported, "bds_rotation": state()["rotation"], "target": reply("target")}
+
+    # B3: a cow sealed in stone two blocks away. Does BDS let each kind of click through?
+    wall = {}
+    prepare("wall-entity-attack", cow=2.0, boxed=True)
+    health = cows()[0]["health"]
+    wall["attack_at_entity"] = {"reply": reply("attack @cow"), "bds_damaged": damaged(health)}
+    prepare("wall-crosshair", cow=2.0, boxed=True)
+    cow = cows()[0]
+    yaw, pitch = angles([cow["position"][0], cow["position"][1] + 0.7, cow["position"][2]])
+    control("look", yaw=yaw, pitch=pitch)
+    time.sleep(0.4)
+    wall["target_sees"] = reply("target")
+    wall["crosshair_attack"] = {"reply": reply("attack"), "bds_damaged": damaged(cow["health"])}
+    prepare("wall-entity-interact", cow=2.0, boxed=True, items=[["minecraft:wheat", 5]])
+    answer = reply("interact @cow")
+    time.sleep(2)
+    wall["interact_at_entity"] = {"reply": answer, "wheat_left": (state()["items"][0] or {}).get("count")}
+    results["through_a_wall"] = wall
+
+    # Section A: a repeating interact on a block, by coordinates and by type. Each click toggles the gate.
+    repeat = {}
+    prepare("gate-coordinates", gate=True)
+    gate = f"{ox + GATE[0]} {GATE[1]} {oz + GATE[2]}"
+    started = reply(f"interact {gate} interval 10 count 3")
+    wait("the counted interact on coordinates ends", lambda: job("interact") is None, 15)
+    time.sleep(0.5)
+    repeat["coordinates"] = {"reply": started, "ended": ended("interact"), "gate_toggles": state()["toggles"],
+                             "gate_open": state()["open"]}
+    prepare("gate-type", gate=True)
+    started = reply("interact fence_gate count 2")
+    wait("the counted interact on a block type ends", lambda: job("interact") is None, 15)
+    time.sleep(0.5)
+    repeat["block_type"] = {"reply": started, "ended": ended("interact"), "gate_toggles": state()["toggles"],
+                            "gate_open": state()["open"]}
+    # The crosshair: holding cobblestone and looking down ahead places one block per click that lands.
+    prepare("crosshair-place", items=[["minecraft:cobblestone", 8]])
+    control("look", yaw=0, pitch=50)
+    time.sleep(0.5)
+    started = reply("interact interval 10 count 3")
+    wait("the counted crosshair interact ends", lambda: job("interact") is None, 15)
+    time.sleep(0.5)
+    repeat["crosshair"] = {"reply": started, "ended": ended("interact"), "blocks_placed": state()["placed"],
+                           "cobblestone_left": (state()["items"][0] or {}).get("count")}
+    # Nothing to click: one notice, and the job keeps waiting.
+    prepare("waiting")
+    offset = len(log())
+    started = reply("interact diamond_block continuous")
+    wait("a waiting block interact says so", lambda: "is waiting" in log()[offset:], 15)
+    repeat["waiting_block"] = {"reply": started, "still_running": job("interact") is not None, "notice": next(
+        row for row in log()[offset:].splitlines() if "is waiting" in row)[-120:]}
+    reply("interact stop")
+    offset = len(log())
+    started = reply("attack @zombie continuous")
+    wait("a waiting entity attack says so", lambda: "is waiting" in log()[offset:], 15)
+    repeat["waiting_entity"] = {"reply": started, "still_running": job("attack") is not None, "notice": next(
+        row for row in log()[offset:].splitlines() if "is waiting" in row)[-120:]}
+    reply("attack stop")
+    results["repeating_interact"] = repeat
+
+    # Section A: `use hold <ticks> count <n>` counts presses. Two charged bow shots use two arrows.
+    prepare("use-count", items=[["minecraft:bow", 1], ["minecraft:arrow", 8]])
+    control("look", yaw=0, pitch=-20)
+    time.sleep(0.5)
+    started = reply("use hold 25 count 2")
+    wait("the counted use ends", lambda: job("use") is None, 20)
+    time.sleep(2)
+    results["use_count"] = {"reply": started, "ended": ended("use"),
+                            "arrows_left": (state()["items"][1] or {}).get("count"),
+                            "arrows": [actor["type"] for actor in state()["actors"]]}
+    control("stop")

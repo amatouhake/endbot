@@ -375,9 +375,9 @@ Notes:
 - Handle refused calls explicitly, for example `assert(r.ok, r.reason)`.
 - Group operations include counts in `data`. A partial failure has `ok=false`, and the Group's `code` is its first
   failed member's. Each query row also carries its member's `code`.
-- An operation or a wait on a Group that does not exist returns `code="not_found"`, like one on a Bot that does not
-  exist, and the run goes on. Two things still end the run: `group:members()` on a Group that does not exist (it
-  returns handles, not a result), and a Group that is deleted or replaced after the run first used it.
+- An operation or a `waitOnline` on a Group that does not exist returns `code="not_found"`, like one on a Bot that
+  does not exist, and the run goes on. Two things still end the run: `group:members()` on a Group that does not
+  exist (it returns handles, not a result), and a Group that is deleted or replaced after the run first used it.
 - Revocation, the run deadline, protocol errors and more than `4 × operations-per-second` messages in one
   second (logs and zero waits count) end the run instead of returning.
 - An operation over `operations-per-second` does not fail: it waits for a free slot, and the run log notes the

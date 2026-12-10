@@ -689,6 +689,7 @@ class LifecycleTests(unittest.TestCase):
         results = self.results()
         self.assertEqual((results[2], results[3]), (missing, missing))
         self.assertEqual(results[4], {**missing, "reason": "Group NoGroup does not exist"})
+        # A mining or job wait reports it as its failed status query, as it does for a Bot that does not exist.
         self.assertEqual((results[5]["ok"], results[5]["reason"]), (False, "Group nogroup does not exist"))
         # The run went on: the script read the code and decided.
         self.assertTrue(results[6]["ok"])

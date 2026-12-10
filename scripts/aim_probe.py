@@ -351,9 +351,9 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     grammar["entities"] = {line: reply(line) for line in ("entities", "entities @cow limit 1", "entities @zombie")}
     grammar["case"] = {line: reply(line) for line in ("hold Stone", "drop STACK")}
     grammar["items_after_case"] = state()["items"][:2]
-    # A face as the fourth value, which interact always took and destroy now takes too.
+    # A face as the fourth value in chat, for both; the registry now writes it the same way for both.
     grammar["face"] = {line: reply(line) for line in (f"destroy {ox} 200 {oz + 4} up",
-                                                        f"destroy {ox} 200 {oz + 4} face=up")}
+                                                        f"interact {ox} 200 {oz + 4} north")}
     control("stop")
     # Last, since it reconnects the Bot: spawn with the dimension first and a point to face.
     reply("despawn")

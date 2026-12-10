@@ -12,6 +12,7 @@ from endbot_core import forms
 from endbot_core.commands import BLOCK_FACES, MINING_REASONS, CommandSyntaxError, parse_command
 from endbot_core.groups import GroupCommandService, GroupStore
 from endbot_core.operations import OPERATIONS, Operation, parse_operation
+from endbot_core.principal import Principal
 from plain_service import PlainCommandService
 from test_command_service import FakeControl, FakeWorld
 from test_groups import GroupControl
@@ -20,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[3]
 
 REL = "relative"
 # What these lines parsed to before any of this (at 193c4f0), generated from the parser then. They must not change.
+# One of them means something else now, by owner decision (#306 Q-E1a): `tp ... facing me`. It parses to the same
+# command, but the world reads `me` after `facing` as whoever sent it, as in `tp me`, where it used to look for a
+# player called me. That is the only old form whose meaning changed.
 OLD_FORMS = (
     ("spawn", "spawn", {}),
     ("spawn at 1 2 3", "spawn", {"coordinates": [1.0, 2.0, 3.0]}),
@@ -56,6 +60,8 @@ OLD_FORMS = (
     # A player may be called in or facing.
     ("tp 1 2 3 facing in", "teleport", {"coordinates": [1.0, 2.0, 3.0], "facingTarget": "in"}),
     ("tp 1 2 3 facing facing", "teleport", {"coordinates": [1.0, 2.0, 3.0], "facingTarget": "facing"}),
+    # The approved change of meaning (see above): the same command, and `me` is now the sender.
+    ("tp 1 2 3 facing me", "teleport", {"coordinates": [1.0, 2.0, 3.0], "facingTarget": "me"}),
     ("tp in nether 1 2 3", "teleport", {"coordinates": [1.0, 2.0, 3.0], "dimension": "nether"}),
     ("tp IN nether 1 2 3", "teleport", {"coordinates": [1.0, 2.0, 3.0], "dimension": "nether"}),
     ("tp in in 1 2 3", "teleport", {"coordinates": [1.0, 2.0, 3.0], "dimension": "in"}),
@@ -296,6 +302,9 @@ class FacingTests(unittest.TestCase):
                 # One token is always a player, whatever it looks like.
                 (["90"], {"facingTarget": "90"}),
                 (["in"], {"facingTarget": "in"}),
+                # `me` is kept as typed, as `tp me` keeps it: the world reads it as whoever sent the command.
+                (["me"], {"facingTarget": "me"}),
+                (["ME"], {"facingTarget": "ME"}),
             ):
                 with self.subTest(place=place, aim=aim):
                     self.assertEqual(parameters(*place, "1", "2", "3", "facing", *aim),
@@ -493,9 +502,29 @@ class LookAtTests(unittest.TestCase):
         result = self.service.execute(["Alice", "look", "at", "Steve"], object())
         self.assertTrue(result.accepted, result.messages)
         self.assertEqual(self.world.look_targets, [(self.identity, {"player": "Steve"})])
+        # A named player needs nobody else: the sender is not sent along.
+        self.assertEqual(self.world.look_senders, [()])
         self.assertEqual([call[0] for call in self.control.calls], ["status", "look"])
         self.assertEqual(self.control.calls[-1], ("look", {"name": "Alice", "yaw": 90.0, "pitch": -10.0}))
         self.assertIn("look set to yaw=90.0 pitch=-10.0", result.message)
+
+    def test_look_at_me_goes_to_the_world_with_who_asked(self):
+        """`me` is whoever sent the command, as in `tp me` (#306 Q-E1a); the world turns it into a player."""
+        sender = object()
+        for word in ("me", "ME"):
+            with self.subTest(word=word):
+                self.world.look_targets.clear()
+                self.world.look_senders.clear()
+                result = self.service.execute(["Alice", "look", "at", word], sender)
+                self.assertTrue(result.accepted, result.messages)
+                self.assertEqual(self.world.look_targets, [(self.identity, {"player": word})])
+                self.assertEqual(self.world.look_senders, [(sender,)])
+        # No other look carries the sender, so none of them starts to depend on who asked.
+        for tail in (["at", "1", "64", "2"], ["at", "@cow"], ["at", "men"], ["90", "-10"]):
+            with self.subTest(tail=tail):
+                self.world.look_senders.clear()
+                self.assertTrue(self.service.execute(["Alice", "look", *tail], sender).accepted)
+                self.assertEqual([given for given in self.world.look_senders if given], [])
 
     def test_an_entity_is_found_as_entity_finds_it_and_aimed_half_a_block_up(self):
         for word, selector in (("@cow", {"type": "minecraft:cow"}), ("@nearest", {}), ("@7", {"runtimeId": "7"})):
@@ -532,13 +561,17 @@ class LookAtTests(unittest.TestCase):
         for name in ("Alice", "Bob"):
             service.execute_group(["add", "#miners", name])
         members = [control.bots[name]["identityId"] for name in ("Alice", "Bob")]
-        for word, target in (("Steve", {"player": "Steve"}), ("@cow", [4.0, 64.5, -2.0])):
+        steve = Principal("player", name="Steve", player_id="00000000-0000-4000-8000-000000000002")
+        for word, target in (("Steve", {"player": "Steve"}), ("@cow", [4.0, 64.5, -2.0]), ("me", {"player": "me"})):
             with self.subTest(word=word):
                 control.calls.clear()
                 world.look_targets.clear()
-                result = service.execute(["#miners", "look", "at", word])
+                world.look_senders.clear()
+                result = service.execute(["#miners", "look", "at", word], steve)
                 self.assertIn("accepted 2, failed 0", "\n".join(result.messages))
                 self.assertEqual(world.look_targets, [(identity, target) for identity in members])
+                # Every member turns to the one who sent `look at me`; no other look says who asked.
+                self.assertEqual(world.look_senders, [(steve,) if word == "me" else ()] * 2)
                 (batch,) = [p for op, p in control.calls if op == "groupInputBatch"]
                 # The batch carries angles only: the runtime never sees who was named.
                 self.assertEqual([(entry["method"], entry["params"]["yaw"], entry["params"]["pitch"])
@@ -552,7 +585,8 @@ class LookAtTests(unittest.TestCase):
             ("", ("Alice", "look", "90", "-15")),
             ("1 64 ~2", ("Alice", "look", "at", "1", "64", "~2")),
             ("Steve", ("Alice", "look", "at", "Steve")),
-            ("Some Name", ("Alice", "look", "at", "'Some Name'")),
+            ("me", ("Alice", "look", "at", "me")),
+            ("Some Name",("Alice", "look", "at", "'Some Name'")),
             ("A Longer Name", ("Alice", "look", "at", "'A Longer Name'")),
             (" @Cow ", ("Alice", "look", "at", "@cow")),
             ("@nearest", ("Alice", "look", "at", "@nearest")),

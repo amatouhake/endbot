@@ -375,6 +375,8 @@ Move a Bot to a player, coordinates, or another dimension.
 - `~` in the destination and in `facing` are measured from the same moment.
 - `facing <yaw> <pitch>` sets the angles ([Looking](#looking)). `facing <x> <y> <z>` turns the Bot's eyes to that
   point, and `facing <player>` to that player's eyes. One word after `facing` is always a player's name.
+- `me` in place of a player's name is you, wherever a player is named: `tp me`, `spawn at me`, `facing me` and
+  `look at me`. It needs you in the game, so the server console is refused.
 - `facing` and `in <dimension>` mean the same in `spawn` and `tp`, and go together:
   `tp 100 64 -20 facing Steve in nether`.
 - `tp` also takes the angles without the word: `tp <x> <y> <z> <yaw> <pitch>`.
@@ -468,7 +470,8 @@ Turn the Bot to an angle, or toward a point, a player or an entity.
   or `target` after it therefore acts on the block that holds the point. Whole numbers are a block's corner: name a
   point inside the block, such as `1.5 64.5 2.5` for the block at `1 64 2`.
 - `look at <player>` turns to that player's eyes, as `tp ... facing <player>` does; the player must be online. One
-  word after `at` is a player's name unless it starts with `@`.
+  word after `at` is a player's name unless it starts with `@`, and `look at me` turns to you, as `tp me` comes to
+  you.
 - `look at @<type|id|nearest>` picks an entity the way [`entity @...`](#looking-around) does, within 16 blocks, and
   aims half a block above its feet, where `attack @...` and `interact @...` aim.
 - Both turn once, toward where the player or entity is at that moment. The Bot does not keep following.
@@ -1206,7 +1209,8 @@ Link your own account to the Endbot web from the game.
 - The web must be enabled on the server.
 - A new code replaces an earlier one.
 - Unlinking leaves the controller grant as it is.
-- On the web, "To my position" in Teleport is `tp me`; it works while you are online in the game.
+- On the web, "To my position" in Teleport is `tp me`; it works while you are online in the game. So does `me` typed
+  as the target of `look at`.
 
 How the web works: [WEB.md](WEB.md).
 

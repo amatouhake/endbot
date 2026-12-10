@@ -994,6 +994,9 @@ How options map to the typed command:
   `dimension` becomes the `in` clause.
 - Three-argument `look(x, y, z)` is `look at`, relative to the Bot as in commands. One-argument `look(target)` is
   `look at <player>`, or `look at @<type|id|nearest>` when the text starts with `@`.
+- `"me"` in place of a player's name (`tp("me")`, `spawn("me")`, `{facing = "me"}`, `look("me")`) is the player the
+  run acts for: whoever started it, or a trigger's owner. It works while that player is in the game, and fails
+  otherwise, as it does for a run the console started.
 - A block face is the fourth argument or the `face` option, in both `interact` and `destroy`:
   `:destroy(x, y, z, "up")` is `:destroy(x, y, z, {face="up"})`.
 - `sprint` and `sneak` take booleans.

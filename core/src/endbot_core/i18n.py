@@ -1360,6 +1360,8 @@ JA.update({
     "Spawn accepts no arguments or: at <player>, at <x> <y> <z> ...":
         "spawn は引数なしか at <player>、at <x> <y> <z> ... で使います",
     "spawn at me requires a player command source": "spawn at me はプレイヤーだけが使えます",
+    "facing me requires a player command source": "facing me はプレイヤーだけが使えます",
+    "look at me requires a player command source": "look at me はプレイヤーだけが使えます",
     "look at <player> or @<entity> turns once toward where it is now; it does not follow.":
         "look at <player> と @<entity> は、その時点の相手の位置に一度だけ向きます。追いかけ続けることはありません。",
     "Or look at x y z, a player or @entity (overrides the sliders; ~ is relative to the Bot)":

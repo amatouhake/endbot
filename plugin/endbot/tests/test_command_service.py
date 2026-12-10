@@ -75,6 +75,7 @@ class FakeWorld:
         self.collisions = {}
         self.invalid_dimensions = set()
         self.look_targets = []
+        self.look_senders = []
         # The BDS rotation observe() reports, or None for a Bot BDS does not have (BOT-029 waits for it).
         self.rotation = None
 
@@ -123,8 +124,10 @@ class FakeWorld:
     def describe_entities(self, identity_id, runtime_ids):
         return {}
 
-    def look_at(self, identity_id, coordinates):
+    def look_at(self, identity_id, coordinates, *sender):
         self.look_targets.append((identity_id, coordinates))
+        # Who asked comes along only for `look at me`.
+        self.look_senders.append(sender)
         return (90.0, -10.0)
 
     def assert_name_available(self, name, identity_id=None):

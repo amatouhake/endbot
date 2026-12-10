@@ -47,7 +47,9 @@ export class InputState {
   // marks a click due, and the controller supplies it (a block or an entity)
   // and renews the job's lease while it runs.
   // `count` ends the action after that many triggers took effect: a jump that
-  // left the ground, or an attack or interaction that reached its target.
+  // left the ground, an attack or interaction that reached its target, or a
+  // use press that was released. A plain held use is one press with nothing
+  // to count, so use takes a count only with interval or hold.
   // `reason` is why a running job of this action ends when this call stops it.
   setAction (action, mode = 'once', intervalTicks = undefined, durationTicks = undefined, holdTicks = undefined,
     target = undefined, count = undefined, reason = 'stopped') {
@@ -59,9 +61,10 @@ export class InputState {
     if (target?.supplied && (action !== 'interact' || mode === 'once')) {
       throw new Error('A supplied target needs interact with continuous or interval')
     }
-    if (count !== undefined && (action === 'use' || mode === 'once' || mode === 'stop' ||
+    if (count !== undefined && (mode === 'once' || mode === 'stop' ||
+        (action === 'use' && mode !== 'interval' && holdTicks === undefined) ||
         !Number.isSafeInteger(count) || count < 1 || count > 72_000)) {
-      throw new Error('Count requires jump, attack or interact, continuous or interval, and an integer from 1 to 72000')
+      throw new Error('Count requires continuous or interval (use: interval or hold) and an integer from 1 to 72000')
     }
     if (!['once', 'continuous', 'interval', 'stop'].includes(mode)) throw new Error(`Unsupported action mode: ${mode}`)
     if (durationTicks !== undefined && (mode === 'once' || mode === 'stop' || !validTicks(durationTicks))) {

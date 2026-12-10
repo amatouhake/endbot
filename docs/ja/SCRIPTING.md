@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md b92b3c3248a1d202e30f89fd649f38c2d508ec58 -->
+<!-- source: docs/SCRIPTING.md 9070c7f0a7cf399bd1be15873410e3b3e3d4455a -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -495,7 +495,7 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 - エンティティの `selector` (`"@9"`) を `:interact(e.selector)` や `:attack(e.selector)` に渡してください。エンティティには常に `@` を付けます。
 - 繰り返しは、最後のオプションテーブルで指定します: `bot:interact("@cow", {count=5})`、`bot:attack("@zombie", {interval=20, ticks=200})`、`bot:destroy("oak_log", {count=10})`。
 - `interact` は、どの対象でも同じように繰り返せます。照準なら `bot:interact({mode="continuous", count=16})`、座標なら `bot:interact(1, 64, 2, {interval=20})`、ブロックの種類なら `bot:interact("chest", {interval=20, ticks=200})` です。どれも `interact` のジョブを返します。ブロックと照準へのクリックは 4 tick に 1 回までです ([理由](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities))。
-- `count` は、繰り返しの `jump` (跳んだ回数) と照準への `attack` (当たった回数) も終わらせます: `bot:jump({interval=10, count=3})`。
+- `count` は、繰り返しの `jump` (跳んだ回数)、照準への `attack` (当たった回数)、`hold` か `interval` を付けた `use` (押した回数) も終わらせます: `bot:jump({interval=10, count=3})`、`bot:use({mode="continuous", hold=30, count=3})`。
 
 <a id="world-queries"></a>
 ### ワールドのクエリ
@@ -867,7 +867,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:jump()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
-| `:use()` | なし | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer |
+| `:use()` | なし | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer, count: integer |
 | `:sprint()` | value: boolean | なし |
 | `:sneak()` | value: boolean | なし |
 | `:list()` | なし | なし |

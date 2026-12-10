@@ -546,7 +546,8 @@ Queries about Bots and the world, and how blocks and areas are chosen.
   `bot:interact(1, 64, 2, {interval=20})`, `bot:interact("chest", {interval=20, ticks=200})`. Each returns an
   `interact` job. A block or the crosshair is clicked at most once every 4 ticks
   ([why](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities)).
-- `count` also ends a repeating `jump` (jumps) and a crosshair `attack` (hits): `bot:jump({interval=10, count=3})`.
+- `count` also ends a repeating `jump` (jumps), a crosshair `attack` (hits) and a `use` with `hold` or `interval`
+  (presses): `bot:jump({interval=10, count=3})`, `bot:use({mode="continuous", hold=30, count=3})`.
 
 ### World queries
 
@@ -949,7 +950,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
-| `:use()` | none | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer |
+| `:use()` | none | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer, count: integer |
 | `:sprint()` | value: boolean | none |
 | `:sneak()` | value: boolean | none |
 | `:list()` | none | none |

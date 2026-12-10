@@ -4,7 +4,7 @@
   import registry from "../../../core/src/endbot_core/operations.json";
   import type { Connection } from "./api";
   import { confirmDialog } from "./dialogs.svelte";
-  import { convert, type Field, type Spec } from "./fields";
+  import { modesOf, operationFields, operationParams, shownOptions, type Field, type Mode, type Variant } from "./fields";
   import FieldInput from "./FieldInput.svelte";
   import { fieldLabel, opLabel, refusalText, t } from "./i18n";
 
@@ -16,8 +16,6 @@
     onchanged: (op: string, fields: Record<string, unknown>, target: string) => void;
   } = $props();
 
-  type Variant = { positional: [string, Spec][]; options: Record<string, Spec>; prefix: string[] };
-  type Mode = "once" | "continuous" | "interval" | "stop";
   const OPERATIONS = (registry as unknown as { operations: Record<string, Variant[]> }).operations;
 
   type SectionKey = "catMove" | "catLook" | "catTp" | "catAct" | "catInventory" | "catInfo" | "catBot" | "catOther";
@@ -45,13 +43,7 @@
   const WHEN_BETWEEN = new Set([...WHEN_OFFLINE, "reconnect", "despawn", "status"]);
   // The grammar takes these two together.
   const PAIRED: Record<string, string> = { yaw: "pitch", pitch: "yaw" };
-  // Left to the typed command, as in the in-game forms.
-  const COMMAND_ONLY = new Set(["facing", "facingX", "facingY", "facingZ"]);
   const TICK_FIELDS = new Set(["ticks", "hold", "interval"]);
-  // Each mode takes only its own clauses: `interval` replaces once and continuous, and `once` has no duration.
-  const MODE_FIELDS: Record<Mode, string[]> = {
-    once: ["hold"], continuous: ["hold", "ticks", "count"], interval: ["interval", "hold", "ticks"], stop: [],
-  };
 
   const RECENT_KEY = "endbot.recentOps";
   const CATEGORY_KEY = "endbot.opCategory";
@@ -97,6 +89,9 @@
   const toggle = $derived(shapes.length === 1 && shapes[0].positional.length === 1 && shapes[0].positional[0][1].type === "boolean");
   const inputs = $derived(toggle || !shape ? [] : inputsOf(shape));
   const entityTarget = $derived(String(fields.target ?? "").trim().startsWith("@"));
+  // The server paces a repeat on a block or the crosshair; an entity is clicked as often as asked.
+  const paced = $derived(active === "interact" && !entityTarget && !!shape
+    && ["continuous", "interval"].includes(modeOf(shape) ?? ""));
   const recentShown = $derived(recent.filter((op) => (op === "move" ? botState === "online" : available(op))));
 
   function available(op: string): boolean {
@@ -108,21 +103,6 @@
     return op === "move" ? "catMove" : sections.find((item) => item.operations.includes(op))?.key;
   }
 
-  function shownOptions(item: Variant): [string, Spec][] {
-    return Object.entries(item.options).filter(([name, spec]) => spec.type !== "area" && !COMMAND_ONLY.has(name));
-  }
-
-  /** Interact's one target is an entity or a block type: modes belong to the first and an area to the second. */
-  function blockTarget(item: Variant): boolean {
-    return active === "interact" && item.positional.some(([name]) => name === "target") && !entityTarget;
-  }
-
-  /** The grammar takes an area with a block type, or with continuous destroying. */
-  function areaOffered(item: Variant): boolean {
-    if (!item.options.area) return false;
-    return item.positional.length ? !entityTarget : modeOf(item) === "continuous";
-  }
-
   function modeOf(item: Variant): Mode | null {
     return mode && modesOf(item).includes(mode) ? mode : null;
   }
@@ -131,37 +111,16 @@
     return item.positional.length > 0 || shownOptions(item).length > 0;
   }
 
-  /** The command's modes as buttons, as on the in-game menu's first screen. */
-  function modesOf(item: Variant | undefined): Mode[] {
-    if (!item?.options.mode?.choices || blockTarget(item)) return [];
-    const named = item.options.mode.choices as Mode[];
-    return item.options.interval ? [...named.filter((name) => name !== "stop"), "interval", "stop"] : named;
-  }
-
   function targetHint(): string | undefined {
     if (active === "interact") return t("interactTargetHint");
     if (active === "attack") return t("attackTargetHint");
     return undefined;
   }
 
+  /** Interact's one target is an entity or a block type: both repeat, and only the block type takes an area. */
   function inputsOf(item: Variant): Field[] {
-    const positional = item.positional.map(([name, spec]): Field => ({ name, spec, required: true, blank: true }));
-    const area = areaOffered(item) ? [{ name: "area", spec: item.options.area, required: false, blank: true,
-      placeholder: "within 6 except ~ ~-1 ~" }] : [];
-    const chosen = modeOf(item);
-    if (modesOf(item).length) {
-      return [...positional, ...(chosen === null ? [] : MODE_FIELDS[chosen]
-        .filter((name) => item.options[name])
-        .map((name): Field => ({ name, spec: item.options[name], required: name === "interval", blank: true }))), ...area];
-    }
-    return [
-      ...positional,
-      // Repeating belongs to an entity: the grammar takes none of it with a block type.
-      ...(blockTarget(item) ? [] : shownOptions(item)).filter(([name]) => name !== "mode")
-        .map(([name, spec]): Field => ({ name, spec, required: false, blank: true,
-          placeholder: name === "target" ? targetHint() : undefined })),
-      ...area,
-    ];
+    return operationFields(item, modeOf(item), entityTarget)
+      .map((field) => (field.name === "target" ? { ...field, placeholder: targetHint() } : field));
   }
 
   function requiredOf(field: Field): boolean {
@@ -179,14 +138,7 @@
   }
 
   function parameters(): Record<string, unknown> {
-    const chosen = shape ? modeOf(shape) : null;
-    const given: Record<string, unknown> = chosen && chosen !== "interval" ? { mode: chosen } : {};
-    for (const { name, spec } of inputs) {
-      const value = fields[name];
-      if (value === undefined || value === "" || (spec.type === "boolean" && value === false)) continue;
-      given[name] = convert(value, spec);
-    }
-    return given;
+    return operationParams(inputs, shape ? modeOf(shape) : null, fields);
   }
 
   export async function send(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -338,6 +290,7 @@
                           onchange={(next) => { fields[field.name] = next; }} />
             {/each}
             {#if inputs.some(({ name }) => TICK_FIELDS.has(name))}<p class="quiet">{t("ticksHint")}</p>{/if}
+            {#if paced}<p class="quiet">{t("interactPaceHint")}</p>{/if}
             <button class="primary" disabled={busy}>{t("opRun", { op: opLabel(active) })}</button>
           </form>
         {/if}

@@ -5,8 +5,14 @@ import unittest
 
 from endbot_core import forms
 from endbot_core.command_runner import AsyncCommandRunner
-from endbot_core.commands import BotCommandService, CommandResult, parse_command, strip_colors
-from endbot_core.i18n import tr
+from endbot_core.commands import (
+    BotCommandService,
+    CommandResult,
+    CommandSyntaxError,
+    parse_command,
+    strip_colors,
+)
+from endbot_core.i18n import JA, tr
 from endbot_core.menu_views import menu_view
 from endbot_core.principal import Principal
 from plain_service import PlainCommandService
@@ -154,7 +160,11 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(actions["Reconnect"], forms.Run((("Alice", "reconnect"),)))
         confirm = actions["Despawn..."].screen
         self.assertEqual(confirm.action, forms.Run((("Alice", "despawn"),)))
-        self.assertIn("Interact with block...", actions)
+        self.assertEqual(
+            [item.text for item in at(screen, "Gameplay...").items],
+            ["Attack...", "Use item...", "Destroy blocks...", "Interact...", "Interact with entity...", "Dismount",
+             "Look around...", "Back to Bot"],
+        )
         profile = at(screen, "Bot...", "Profile...")
         self.assertIn("Rename...", buttons(profile))
         self.assertIn("Forget...", buttons(profile))
@@ -201,7 +211,7 @@ class ScreenTests(unittest.TestCase):
             ("Chunk radius...", (False, 16.0), [("Alice", "radius", "16")]),
             ("Chunk radius...", (True, 16.0), [("Alice", "radius", "default")]),
             ("Spawn at coordinates...", ("~1 64 ~2",), [("Alice", "spawn", "at", "~1", "64", "~2")]),
-            ("Interact with block...", ("1 64 2", 1), [("Alice", "interact", "1", "64", "2", "up")]),
+            ("Interact with entity...", (" @Cow ",), [("Alice", "interact", "@cow")]),
         ]
         actions.update(buttons(forms.drop_screen("Alice")))
         for button, values, expected in cases:
@@ -229,12 +239,27 @@ class ScreenTests(unittest.TestCase):
         )
         destroy = at(screen, "Gameplay...", "Destroy blocks...")
         self.assertEqual(
-            [item.text for item in destroy.items], ["once", "continuous...", "x y z...", "stop", "Back to Bot"]
+            [item.text for item in destroy.items],
+            ["once", "continuous...", "x y z...", "<block type>...", "stop", "Back to Bot"],
+        )
+        attack = at(screen, "Gameplay...", "Attack...")
+        self.assertEqual(
+            [item.text for item in attack.items],
+            ["once", "continuous...", "interval...", "@<entity>...", "stop", "Back to Bot"],
+        )
+        interact = at(screen, "Gameplay...", "Interact...")
+        self.assertEqual(
+            [item.text for item in interact.items],
+            ["once", "continuous...", "interval...", "x y z...", "<block type>...", "@<entity>...", "stop",
+             "Back to Bot"],
         )
         immediate = [
             (jump, "once", ("Alice", "jump", "once")),
             (jump, "stop", ("Alice", "jump", "stop")),
-            (at(screen, "Gameplay...", "Attack..."), "once", ("Alice", "attack", "once")),
+            (attack, "once", ("Alice", "attack", "once")),
+            (attack, "stop", ("Alice", "attack", "stop")),
+            (interact, "once", ("Alice", "interact", "once")),
+            (interact, "stop", ("Alice", "interact", "stop")),
             (use, "stop", ("Alice", "use", "stop")),
             (destroy, "once", ("Alice", "destroy", "once")),
             (destroy, "stop", ("Alice", "destroy", "stop")),
@@ -246,43 +271,74 @@ class ScreenTests(unittest.TestCase):
             (("Movement...", "Move..."), (0, ""), ("Alice", "move", "forward")),
             (("Movement...", "Move..."), (1, " 40 "), ("Alice", "move", "backward", "for", "40")),
             (("Movement...", "Move..."), (4, ""), ("Alice", "move", "stop")),
-            (("Movement...", "Jump...", "continuous..."), ("",), ("Alice", "jump", "continuous")),
-            (("Movement...", "Jump...", "continuous..."), ("100",), ("Alice", "jump", "continuous", "for", "100")),
+            (("Movement...", "Jump...", "continuous..."), ("", ""), ("Alice", "jump", "continuous")),
+            (("Movement...", "Jump...", "continuous..."), ("100", ""), ("Alice", "jump", "continuous", "for", "100")),
+            (("Movement...", "Jump...", "continuous..."), ("", "3"), ("Alice", "jump", "continuous", "count", "3")),
             (
                 ("Movement...", "Jump...", "interval..."),
-                ("20", "100"),
+                ("20", "100", ""),
                 ("Alice", "jump", "interval", "20", "for", "100"),
             ),
-            (("Gameplay...", "Attack...", "interval..."), (" 40 ", ""), ("Alice", "attack", "interval", "40")),
+            (
+                ("Movement...", "Jump...", "interval..."),
+                ("20", "", "5"),
+                ("Alice", "jump", "interval", "20", "count", "5"),
+            ),
+            (("Gameplay...", "Attack...", "interval..."), (" 40 ", "", ""), ("Alice", "attack", "interval", "40")),
+            (
+                ("Gameplay...", "Attack...", "continuous..."),
+                ("200", "10"),
+                ("Alice", "attack", "continuous", "for", "200", "count", "10"),
+            ),
+            (("Gameplay...", "Interact...", "continuous..."), ("", ""), ("Alice", "interact", "continuous")),
+            (
+                ("Gameplay...", "Interact...", "continuous..."),
+                ("", "4"),
+                ("Alice", "interact", "continuous", "count", "4"),
+            ),
+            (
+                ("Gameplay...", "Interact...", "interval..."),
+                ("10", "200", "4"),
+                ("Alice", "interact", "interval", "10", "for", "200", "count", "4"),
+            ),
             (("Gameplay...", "Use item...", "once..."), ("",), ("Alice", "use", "once")),
             (("Gameplay...", "Use item...", "once..."), ("30",), ("Alice", "use", "once", "hold", "30")),
-            (("Gameplay...", "Use item...", "continuous..."), ("", ""), ("Alice", "use", "continuous")),
+            (("Gameplay...", "Use item...", "continuous..."), ("", "", ""), ("Alice", "use", "continuous")),
             (
                 ("Gameplay...", "Use item...", "continuous..."),
-                ("25", "200"),
+                ("25", "200", ""),
                 ("Alice", "use", "continuous", "hold", "25", "for", "200"),
             ),
             (
                 ("Gameplay...", "Use item...", "interval..."),
-                ("30", "20", "80"),
+                ("30", "20", "80", ""),
                 ("Alice", "use", "interval", "30", "hold", "20", "for", "80"),
             ),
             (("Gameplay...", "Use item...", "for..."), ("40",), ("Alice", "use", "for", "40")),
-            (("Gameplay...", "Destroy blocks...", "continuous..."), ("", ""), ("Alice", "destroy", "continuous")),
             (
                 ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("200", ""),
+                ("", "", "", ""),
+                ("Alice", "destroy", "continuous"),
+            ),
+            (
+                ("Gameplay...", "Destroy blocks...", "continuous..."),
+                ("200", "", "", ""),
                 ("Alice", "destroy", "continuous", "for", "200"),
             ),
             (
                 ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("", "64"),
+                ("", "64", "", ""),
                 ("Alice", "destroy", "continuous", "count", "64"),
             ),
             (
                 ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("200", "64"),
+                ("200", "64", "", ""),
                 ("Alice", "destroy", "continuous", "for", "200", "count", "64"),
+            ),
+            (
+                ("Gameplay...", "Destroy blocks...", "continuous..."),
+                ("", "20", " 6 ", "~ ~-1 ~"),
+                ("Alice", "destroy", "continuous", "count", "20", "within", "6", "except", "~", "~-1", "~"),
             ),
             (
                 ("Gameplay...", "Destroy blocks...", "x y z..."),
@@ -301,11 +357,203 @@ class ScreenTests(unittest.TestCase):
                 self.assertEqual(tuple(command), expected)
                 parse_command(list(command))
         for path, values in (
-            (("Movement...", "Jump...", "interval..."), (" ", "")),
+            (("Movement...", "Jump...", "interval..."), (" ", "", "")),
             (("Gameplay...", "Use item...", "for..."), ("",)),
         ):
             with self.subTest(path=path), self.assertRaisesRegex(forms.FormResponseError, "enter"):
                 submit(at(screen, *path), *values)
+
+    def test_use_counts_presses_and_optional_fields_start_blank(self):
+        screen = self.online_screen()
+        held = at(screen, "Gameplay...", "Use item...", "continuous...")
+        pressed = at(screen, "Gameplay...", "Use item...", "interval...")
+        self.assertEqual(held.controls[-1].label, forms.HELD_PRESSES_FIELD)
+        self.assertEqual(pressed.controls[-1].label, forms.PRESSES_FIELD)
+        self.assertEqual(len(held.controls), 3)
+        self.assertEqual(len(pressed.controls), 4)
+        self.assertEqual(submit(held, "30", "", "3"), (("Alice", "use", "continuous", "hold", "30", "count", "3"),))
+        self.assertEqual(submit(pressed, "40", "", "", "5"), (("Alice", "use", "interval", "40", "count", "5"),))
+        for argv in (("use", "continuous", "hold", "30", "count", "3"), ("use", "interval", "40", "count", "5")):
+            parse_command(["Alice", *argv])
+        with self.assertRaisesRegex(CommandSyntaxError, "needs hold or interval"):
+            parse_command(["Alice", "use", "continuous", "count", "3"])
+        for path in (("Movement...", "Jump..."), ("Gameplay...", "Attack..."), ("Gameplay...", "Interact...")):
+            continuous = at(screen, *path, "continuous...")
+            self.assertEqual([control.label for control in continuous.controls],
+                             [tr("en", forms.FOR_FIELD, ticks=forms.TICKS), forms.TIMES_FIELD])
+            self.assertEqual([control.default_value for control in continuous.controls], ["", ""])
+        for path in (("Attack...", "@<entity>..."), ("Interact...", "x y z..."), ("Interact...", "<block type>..."),
+                     ("Interact...", "@<entity>..."), ("Destroy blocks...", "<block type>...")):
+            modal = at(screen, "Gameplay...", *path)
+            optional = [control for control in modal.controls[1:] if isinstance(control, forms.TextInput)]
+            self.assertEqual([control.default_value for control in optional], [""] * len(optional), path)
+
+    def test_target_forms_build_every_typed_target_and_repeat(self):
+        screen = self.online_screen()
+        once, continuous, interval = 0, 1, 2
+        cases = [
+            # interact <x> <y> <z> [face]: automatic leaves the face out, as destroy's form does.
+            (("Interact...", "x y z..."), ("1 64 2", 0, once, "", "", ""), "interact 1 64 2 once"),
+            (("Interact...", "x y z..."), ("1 64 2", 2, once, "", "", ""), "interact 1 64 2 up once"),
+            (("Interact...", "x y z..."), ("~ ~-1 ~", 0, continuous, "", "", ""), "interact ~ ~-1 ~ continuous"),
+            (("Interact...", "x y z..."), ("~ ~-1 ~", 1, continuous, "", "100", "8"),
+             "interact ~ ~-1 ~ down continuous for 100 count 8"),
+            (("Interact...", "x y z..."), ("1 64 2", 0, interval, " 10 ", "", "3"),
+             "interact 1 64 2 interval 10 count 3"),
+            # interact <block type> [within <area>] [except <area>]
+            (("Interact...", "<block type>..."), (" Lever ", once, "", "", "", "", ""), "interact lever once"),
+            (("Interact...", "<block type>..."), ("oak_door", once, "", "", "", "3", "~ ~-1 ~"),
+             "interact oak_door once within 3 except ~ ~-1 ~"),
+            (("Interact...", "<block type>..."), ("minecraft:lever", continuous, "", "", "5", "4 of 1 64 2", ""),
+             "interact minecraft:lever continuous count 5 within 4 of 1 64 2"),
+            (("Interact...", "<block type>..."), ("lever", interval, "20", "200", "", "0 60 0 4 70 4", "2"),
+             "interact lever interval 20 for 200 within 0 60 0 4 70 4 except 2"),
+            # A bare command word in the block type field stays a block type.
+            (("Interact...", "<block type>..."), ("stop", once, "", "", "", "", ""),
+             "interact minecraft:stop once"),
+            # interact @<type|id|nearest> and attack @<type|id|nearest>
+            (("Interact...", "@<entity>..."), ("nearest", once, "", "", ""), "interact @nearest once"),
+            (("Interact...", "@<entity>..."), ("Cow", continuous, "", "", "2"), "interact @cow continuous count 2"),
+            (("Interact...", "@<entity>..."), ("@9", interval, "40", "400", ""), "interact @9 interval 40 for 400"),
+            (("Attack...", "@<entity>..."), ("zombie", once, "", "", ""), "attack @zombie once"),
+            (("Attack...", "@<entity>..."), ("nearest", continuous, "", "", ""), "attack @nearest continuous"),
+            (("Attack...", "@<entity>..."), ("12", continuous, "", "600", "5"),
+             "attack @12 continuous for 600 count 5"),
+            (("Attack...", "@<entity>..."), ("minecraft:zombie", interval, "10", "", "20"),
+             "attack @minecraft:zombie interval 10 count 20"),
+            # destroy <block type> [once|continuous] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+            (("Destroy blocks...", "<block type>..."), ("oak_log", once, "", "", "", ""), "destroy oak_log once"),
+            (("Destroy blocks...", "<block type>..."), ("oak_log", once, "", "", "6", ""),
+             "destroy oak_log once within 6"),
+            (("Destroy blocks...", "<block type>..."), ("acacia_log", continuous, "", "20", "6", "~ ~-1 ~"),
+             "destroy acacia_log continuous count 20 within 6 except ~ ~-1 ~"),
+            (("Destroy blocks...", "<block type>..."), ("stone", continuous, "400", "", "", "1 64 2 3 66 4"),
+             "destroy stone continuous for 400 except 1 64 2 3 66 4"),
+            (("Destroy blocks...", "<block type>..."), ("count", continuous, "", "", "", ""),
+             "destroy minecraft:count continuous"),
+        ]
+        for path, values, typed in cases:
+            with self.subTest(typed=typed):
+                (command,) = submit(at(screen, "Gameplay...", *path), *values)
+                self.assertEqual(command, ("Alice", *typed.split()))
+                parse_command(list(command))
+        # A form and the shortest typed command mean the same thing.
+        same = [
+            ("interact 1 64 2 once", "interact 1 64 2"),
+            ("interact oak_door once within 3 except ~ ~-1 ~", "interact oak_door within 3 except ~ ~-1 ~"),
+            ("interact minecraft:lever continuous count 5 within 4 of 1 64 2",
+             "interact lever within 4 of 1 64 2 count 5"),
+            ("interact @nearest once", "interact @nearest"),
+            ("attack @12 continuous for 600 count 5", "attack @12 for 600 count 5"),
+            ("destroy oak_log once within 6", "destroy oak_log within 6"),
+            ("destroy acacia_log continuous count 20 within 6 except ~ ~-1 ~",
+             "destroy acacia_log within 6 except ~ ~-1 ~ count 20"),
+            ("destroy continuous count 20 within 6 except ~ ~-1 ~", "destroy count 20 within 6 except ~ ~-1 ~"),
+        ]
+        for built, typed in same:
+            with self.subTest(built=built):
+                self.assertEqual(parse_command(["Alice", *built.split()]), parse_command(["Alice", *typed.split()]))
+
+    def test_target_forms_leave_contradictions_to_the_parser(self):
+        screen = self.online_screen()
+        once, continuous, interval = 0, 1, 2
+        # The mode stays in the command, so once with a limit or a stray interval is refused, never guessed.
+        refused = [
+            (("Interact...", "x y z..."), ("1 64 2", 0, once, "", "100", "")),
+            (("Interact...", "x y z..."), ("1 64 2", 0, once, "", "", "3")),
+            (("Interact...", "x y z..."), ("1 64 2", 0, continuous, "20", "", "")),
+            (("Interact...", "<block type>..."), ("lever", once, "", "", "3", "", "")),
+            (("Interact...", "<block type>..."), ("lever", once, "", "", "", "6 7", "")),
+            (("Interact...", "@<entity>..."), ("cow", once, "", "100", "")),
+            (("Attack...", "@<entity>..."), ("cow", once, "", "", "3")),
+            (("Attack...", "@<entity>..."), ("cow", continuous, "20", "", "")),
+            (("Destroy blocks...", "<block type>..."), ("oak_log", once, "100", "", "", "")),
+            (("Destroy blocks...", "<block type>..."), ("oak_log", once, "", "5", "", "")),
+            (("Destroy blocks...", "<block type>..."), ("oak_log", continuous, "", "", "64", "")),
+            (("Destroy blocks...", "continuous..."), ("", "", "", "1 2")),
+        ]
+        for path, values in refused:
+            with self.subTest(path=path, values=values):
+                (command,) = submit(at(screen, "Gameplay...", *path), *values)
+                with self.assertRaises(CommandSyntaxError):
+                    parse_command(list(command))
+        rejected = [
+            (("Interact...", "x y z..."), ("1 64 2", 0, interval, " ", "", ""), "enter"),
+            (("Interact...", "x y z..."), ("1 64", 0, once, "", "", ""), "three coordinates"),
+            (("Interact...", "x y z..."), ("1 64 2", 7, once, "", "", ""), "not understood"),
+            (("Interact...", "x y z..."), ("1 64 2", 0, 3, "", "", ""), "not understood"),
+            (("Interact...", "<block type>..."), ("oak door", once, "", "", "", "", ""), "Enter one block type"),
+            (("Interact...", "<block type>..."), ("", once, "", "", "", "", ""), "Enter one block type"),
+            (("Interact...", "@<entity>..."), ("cow pig", once, "", "", ""), "Enter one entity"),
+            (("Attack...", "@<entity>..."), ("cow", interval, "", "", ""), "enter"),
+            (("Destroy blocks...", "<block type>..."), ("oak_log", interval, "", "", "", ""), "not understood"),
+            (("Destroy blocks...", "<block type>..."), ("@cow", once, "", "", "", ""), "Enter one block type"),
+        ]
+        for path, values, message in rejected:
+            with self.subTest(path=path, values=values), self.assertRaisesRegex(forms.FormResponseError, message):
+                submit(at(screen, "Gameplay...", *path), *values)
+
+    def test_group_counts_are_labelled_per_bot(self):
+        screen = forms.bot_screen(forms.BotView("#miners", "summary", ONLINE, OBSERVED), "Steve")
+        for path, label in (
+            (("Movement...", "Jump...", "continuous..."), "count <n> (optional; per Bot)"),
+            (("Gameplay...", "Attack...", "interval..."), "count <n> (optional; per Bot)"),
+            (("Gameplay...", "Attack...", "@<entity>..."), "count <n> (optional; per Bot)"),
+            (("Gameplay...", "Interact...", "<block type>..."), "count <n> (optional; per Bot)"),
+            (("Gameplay...", "Destroy blocks...", "continuous..."), "count <blocks> (optional; per Bot)"),
+            (("Gameplay...", "Destroy blocks...", "<block type>..."), "count <blocks> (optional; per Bot)"),
+        ):
+            with self.subTest(path=path):
+                self.assertIn(label, [control.label for control in at(screen, *path).controls])
+        (command,) = submit(at(screen, "Gameplay...", "Interact...", "@<entity>..."), "cow", 1, "", "", "2")
+        self.assertEqual(command, ("#miners", "interact", "@cow", "continuous", "count", "2"))
+        parse_command(list(command))
+
+    def test_new_labels_are_translated_and_command_words_stay_english(self):
+        # test_i18n scans the plugin sources only, so the labels these forms add are checked here.
+        for template in (forms.TIMES_FIELD, forms.MODE_INTERVAL_FIELD, forms.WITHIN_FIELD, forms.EXCEPT_FIELD,
+                         "count <n> (optional; per Bot)", "count <blocks> (optional; per Bot)", "Interact..."):
+            self.assertIn(template, JA)
+        for name in ("Alice", "#miners"):
+            english, japanese = (
+                forms.bot_screen(forms.BotView(name, "summary", ONLINE, OBSERVED), "Steve", lang=lang)
+                for lang in ("en", "ja")
+            )
+            gameplay = tr("ja", "Gameplay...")
+            for category, path in (
+                ("Interact...", ("continuous...",)), ("Interact...", ("interval...",)), ("Interact...", ("x y z...",)),
+                ("Interact...", ("<block type>...",)), ("Interact...", ("@<entity>...",)),
+                ("Attack...", ("continuous...",)), ("Attack...", ("@<entity>...",)),
+                ("Destroy blocks...", ("continuous...",)), ("Destroy blocks...", ("<block type>...",)),
+            ):
+                with self.subTest(name=name, category=category, path=path):
+                    plain = at(english, "Gameplay...", category, *path)
+                    translated = at(japanese, gameplay, tr("ja", category), *path)
+                    self.assertEqual(translated.title, plain.title)
+                    for ours, theirs in zip(translated.controls, plain.controls, strict=True):
+                        if isinstance(ours, forms.TextInput):
+                            self.assertNotEqual(ours.label, theirs.label)
+                        elif ours.label != "face":
+                            # mode and its choices are the command words themselves.
+                            self.assertEqual((ours.label, ours.options), ("mode", theirs.options))
+        modal = forms.block_type_modal("Alice", "interact", "ja")
+        self.assertEqual(
+            [control.label for control in modal.controls],
+            [
+                "ブロックの種類",
+                "mode",
+                "interval <ticks> (mode が interval のときだけ。20 で 1 秒)",
+                "for <ticks> (任意。20 で 1 秒。空欄なら止めるまで)",
+                "count <n> (任意。その回数に達したら停止)",
+                "within <area> (任意。r、r of x y z、x y z、x1 y1 z1 x2 y2 z2 のどれか。/bot help area を参照)",
+                "except <area> (任意。書き方は同じ。その範囲のブロックを除く)",
+            ],
+        )
+        self.assertEqual(forms.interact_modal("Alice", "ja").controls[1].options, ("自動", *forms.FACES))
+        self.assertEqual(
+            forms.modal_commands(forms.interact_modal("Alice", "ja"), '["1 2 3", 0, 0, "", "", ""]'),
+            (("Alice", "interact", "1", "2", "3", "once"),),
+        )
 
     def test_modal_defaults_reflect_current_bot_state(self):
         actions = buttons(self.online_screen())
@@ -597,7 +845,7 @@ class PresenterTests(unittest.TestCase):
         self.player.forms[-1].kwargs["on_close"](self.player)
         self.assertEqual(self.player.forms[-1].kwargs["title"], "Alice: use")
         modes["interval..."](self.player)
-        self.player.forms[-1].kwargs["on_submit"](self.player, json.dumps(["30", "20", "80"]))
+        self.player.forms[-1].kwargs["on_submit"](self.player, json.dumps(["30", "20", "80", ""]))
         self.assertEqual(self.submitted, [["Alice", "use", "interval", "30", "hold", "20", "for", "80"]])
         self.assertEqual(
             strip_colors(self.player.messages[-1]), "/bot Alice use interval 30 hold 20 for 80"

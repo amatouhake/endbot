@@ -1188,6 +1188,8 @@ export class BedrockSession extends EventEmitter {
     this.releaseItemUseNextTick = false
     if (use.holdTicks !== undefined) this.inputs?.finishHold(use.revision)
     if (use.starting) return // A deferred use has not pressed the button yet.
+    // A press counts when it ends, so the last counted hold is not cut short.
+    this.inputs?.countHit('use', use.revision)
     if (!this.client || this.transportClosed || this.client.status !== 4 || !this.position) return
     this.client.queue('inventory_transaction', createReleaseTransaction({
       hotbarSlot: use.hotbarSlot,
@@ -1259,6 +1261,7 @@ export class BedrockSession extends EventEmitter {
       this.activeItemUse = undefined
       this.releaseItemUseNextTick = false
       if (use.holdTicks !== undefined) this.inputs?.finishHold(use.revision)
+      if (!use.starting) this.inputs?.countHit('use', use.revision)
       // An interval action is a repeating command, not one press for this stack:
       // it keeps its schedule and uses whatever is held at the next trigger.
       if (this.inputs?.actionMode('use') !== 'interval' &&

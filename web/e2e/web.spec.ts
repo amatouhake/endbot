@@ -353,13 +353,15 @@ test("a Bot's state is laid out, and operations ask only what the command needs"
   await expect(panel.getByLabel(/^interval/)).toHaveAttribute("required");
   await panel.getByLabel(/^interval/).fill("40");
   await panel.getByLabel(/^ticks/).fill("80");
+  // A repeat ends after a time, a number of clicks, or both, whichever way it repeats.
+  await panel.getByLabel(/^count/).fill("3");
   await shot(page, "12-bot-form");
   // Run stays on screen with the fields filled in.
   await expect(panel.getByRole("button", { name: "Run attack" })).toBeInViewport({ ratio: 1 });
   await panel.getByRole("button", { name: "Run attack" }).click();
   await expect(page.locator(".results li").first()).not.toHaveClass(/failed/);
   await tab(page, "History");
-  await expect(page.getByText("attack interval 40 for 80").locator("visible=true").first()).toBeVisible();
+  await expect(page.getByText("attack interval 40 for 80 count 3").locator("visible=true").first()).toBeVisible();
   await tab(page, "Bots");
 
   // With a target the modes are the same buttons, and the target stays typed when the mode changes.
@@ -385,16 +387,35 @@ test("a Bot's state is laid out, and operations ask only what the command needs"
   await expect(page.getByText("destroy continuous within 6 except").locator("visible=true").first()).toBeVisible();
   await tab(page, "Bots");
 
-  // Interact's target decides: an entity has modes, a block type an area.
+  // Interact repeats on every target, the crosshair first; only a block type takes an area, and stopping takes none.
+  await pace();
   await operations.getByRole("button", { name: "interact" }).click();
+  await expect(panel.getByRole("button", { name: "Continuously" })).toBeVisible();
+  await panel.getByRole("button", { name: "x y z", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "At intervals" })).toBeVisible();
   await panel.getByRole("button", { name: "target", exact: true }).click();
   await panel.getByLabel(/^target/).fill("stone");
   await expect(panel.getByLabel(/^area/)).toBeVisible();
-  await expect(panel.getByRole("button", { name: "Continuously" })).toHaveCount(0);
   await expect(panel.getByLabel(/^ticks/)).toHaveCount(0);
+  await panel.getByRole("button", { name: "At intervals" }).click();
+  await expect(panel.getByLabel(/^target/)).toHaveValue("stone");
+  await panel.getByLabel(/^interval/).fill("40");
+  await panel.getByLabel(/^count/).fill("3");
+  await panel.getByLabel(/^area/).fill("within 6");
+  await expect(panel.getByText("at most once every 4 ticks")).toBeVisible();
+  await panel.getByRole("button", { name: "Run interact" }).click();
+  await tab(page, "History");
+  await expect(page.getByText("interact stone interval 40 count 3 within 6").locator("visible=true").first()).toBeVisible();
+  await tab(page, "Bots");
+  await panel.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(panel.getByLabel(/^target/)).toHaveValue("stone");
+  await expect(panel.getByLabel(/^area/)).toHaveCount(0);
+  await panel.getByRole("button", { name: "Continuously" }).click();
+  await expect(panel.getByLabel(/^area/)).toBeVisible();
   await panel.getByLabel(/^target/).fill("@nearest");
   await expect(panel.getByLabel(/^area/)).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "Continuously" })).toBeVisible();
+  await expect(panel.getByLabel(/^count/)).toBeVisible();
+  await expect(panel.getByText("at most once every 4 ticks")).toHaveCount(0);
 
   // What sent nothing but a form with a free-text box before.
   await pace();

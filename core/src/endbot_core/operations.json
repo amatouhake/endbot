@@ -840,6 +840,10 @@
           "ticks": {
             "type": "integer",
             "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
           }
         },
         "prefix": []

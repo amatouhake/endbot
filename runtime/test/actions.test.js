@@ -233,7 +233,7 @@ test('a supplied interact job marks clicks due, counts the ones sent and needs i
   assert.equal(inputs.actionMode('interact'), 'continuous')
 })
 
-test('count needs no target, never applies to use, and a repeat without a target reports waiting', () => {
+test('count needs no target, counts use presses only with interval or hold, and a repeat without a target reports waiting', () => {
   const inputs = new InputState()
   inputs.setAction('jump', 'continuous', undefined, undefined, undefined, undefined, 2)
   const jump = inputs.actionRevision('jump')
@@ -243,7 +243,17 @@ test('count needs no target, never applies to use, and a repeat without a target
   assert.deepEqual(inputs.snapshot().ended.jump, { job: jump, reason: 'count reached' })
   inputs.setAction('attack', 'interval', 5, undefined, undefined, undefined, 72_000)
   assert.equal(inputs.snapshot().actions.attack.remainingCount, 72_000)
-  assert.throws(() => inputs.setAction('use', 'interval', 5, undefined, undefined, undefined, 2), /Count/)
+  // A plain held use is one press with nothing to count.
+  assert.throws(() => inputs.setAction('use', 'continuous', undefined, undefined, undefined, undefined, 2), /Count/)
+  assert.throws(() => inputs.setAction('use', 'continuous', undefined, 100, undefined, undefined, 2), /Count/)
+  assert.throws(() => inputs.setAction('use', 'once', undefined, undefined, 10, undefined, 2), /Count/)
+  inputs.setAction('use', 'continuous', undefined, undefined, 10, undefined, 2)
+  assert.equal(inputs.snapshot().actions.use.remainingCount, 2)
+  inputs.setAction('use', 'interval', 5, undefined, undefined, undefined, 2)
+  const use = inputs.actionRevision('use')
+  inputs.countHit('use', use)
+  inputs.countHit('use', use)
+  assert.deepEqual(inputs.snapshot().ended.use, { job: use, reason: 'count reached' })
   assert.throws(() => inputs.setAction('jump', 'once', undefined, undefined, undefined, undefined, 2), /Count/)
   assert.throws(() => inputs.setAction('jump', 'continuous', undefined, undefined, undefined, undefined, 72_001), /Count/)
 

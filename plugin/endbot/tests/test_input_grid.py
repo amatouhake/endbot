@@ -63,10 +63,24 @@ class GrammarTests(unittest.TestCase):
         self.assertEqual(parameters("attack", "continuous", "for", "50", "count", "2"),
                          {"action": "attack", "mode": "continuous", "durationTicks": 50, "count": 2})
         self.assertEqual(parameters("jump"), {"action": "jump", "mode": "once"})
-        for arguments in (["jump", "once", "count", "2"], ["attack", "stop", "count", "2"], ["use", "count", "3"],
-                          ["use", "interval", "20", "count", "3"], ["jump", "count", "72001"]):
+        for arguments in (["jump", "once", "count", "2"], ["attack", "stop", "count", "2"], ["jump", "count", "72001"]):
             with self.subTest(arguments=arguments), self.assertRaises(CommandSyntaxError):
                 parse_command(["Alice", *arguments])
+
+    def test_use_counts_presses_so_it_needs_hold_or_interval(self):
+        self.assertEqual(parameters("use", "interval", "20", "count", "3"),
+                         {"action": "use", "mode": "interval", "intervalTicks": 20, "count": 3})
+        self.assertEqual(parameters("use", "hold", "30", "count", "3"),
+                         {"action": "use", "mode": "continuous", "holdTicks": 30, "count": 3})
+        self.assertEqual(parameters("use", "count", "2", "interval", "40", "hold", "30", "for", "200"),
+                         {"action": "use", "mode": "interval", "intervalTicks": 40, "holdTicks": 30,
+                          "durationTicks": 200, "count": 2})
+        self.assertEqual(parameters("use", "hold", "30"), {"action": "use", "mode": "once", "holdTicks": 30})
+        # A plain held use is one press, however long it lasts.
+        for arguments in (["count", "3"], ["continuous", "count", "3"], ["for", "100", "count", "3"],
+                          ["once", "hold", "30", "count", "3"], ["stop", "count", "3"]):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(CommandSyntaxError, "use"):
+                parse_command(["Alice", "use", *arguments])
 
     def test_one_count_limit_for_every_action(self):
         self.assertEqual(parameters("attack", "@9", "count", "72000")["count"], 72000)
@@ -91,13 +105,13 @@ class GrammarTests(unittest.TestCase):
             Operation("attack", "Alice", {"mode": "continuous", "count": 2}),
             Operation("destroy", "Alice", {"type": "oak_log", "mode": "stop"}),
             Operation("destroy", "Alice", {"type": "oak_log", "mode": "once"}),
+            Operation("use", "Alice", {"interval": 20, "count": 3}),
+            Operation("use", "Alice", {"mode": "continuous", "hold": 30, "count": 3}),
         ):
             with self.subTest(operation=operation):
                 argv = operation.argv()
                 self.assertEqual(parse_operation(argv), operation)
                 parse_command(argv)  # the command parser accepts what the registry writes
-        with self.assertRaises(ValueError):
-            Operation("use", "Alice", {"interval": 20, "count": 3}).argv()
 
 
 class Runtime:

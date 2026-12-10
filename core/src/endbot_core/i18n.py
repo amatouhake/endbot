@@ -159,7 +159,7 @@ JA: dict[str, str] = {
     "Forget": "登録を削除",
     "Forget {name}? Requires an offline Bot. Its world player data stays intact.":
         "{name} の登録を削除しますか? オフラインの Bot が対象です。ワールド内のプレイヤーデータは残ります。",
-    "Interact with block...": "ブロックを操作...",
+    "Interact...": "操作 (interact)...",
     "List nearby entities": "近くのエンティティを一覧表示",
     "Interact with entity...": "エンティティを操作...",
     "Dismount": "降りる",
@@ -229,6 +229,7 @@ JA: dict[str, str] = {
     "not run": "未実行",
     "missing": "プロファイルなし",
     "count <blocks> (optional; per Bot)": "count <blocks> (任意、各 Bot あたりのブロック数)",
+    "count <n> (optional; per Bot)": "count <n> (任意、各 Bot あたりの回数)",
     "missing Bot profile": "Bot プロファイルなし",
     "other errors": "その他のエラー",
     "permission revoked or plugin stopped": "権限取消またはプラグイン停止",
@@ -397,6 +398,9 @@ JA: dict[str, str] = {
     "hold charges each press (bow, trident) and releases; for limits the repeats.": (
         "hold は押すたびにため (弓、トライデント)、離します。for で繰り返す長さを決めます。"
     ),
+    "count ends it after that many presses; it needs hold or interval.": (
+        "count は、その回数だけ押したら終わります。hold か interval が必要です。"
+    ),
     "With an empty hand it is a safe no-op; blocks need interact.": (
         "手が空なら何も起きません。ブロックへの操作は interact を使います。"
     ),
@@ -447,6 +451,7 @@ JA: dict[str, str] = {
         "interact の繰り返しには continuous、interval <ticks>、for <ticks>、count <n> を使います",
     "{action} count <n> needs continuous or interval":
         "{action} count <n> には continuous か interval が必要です",
+    "use count <n> needs hold or interval": "use count <n> には hold か interval が必要です",
     "Count must be an integer from 1 to 72000": "count は 1 から 72000 の整数で指定してください",
     "Use destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]":
         "destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] の形で指定してください",
@@ -871,6 +876,18 @@ JA: dict[str, str] = {
     ),
     "hold <ticks> (optional; charge each press, then release)": "hold <ticks> (任意。押すたびにこの長さためてから離す)",
     "interval <ticks> ({ticks})": "interval <ticks> ({ticks})",
+    "count <n> (optional; stop after that many times)": "count <n> (任意。その回数に達したら停止)",
+    "count <n> (optional; stop after that many presses)": "count <n> (任意。その回数だけ押したら停止)",
+    "count <n> (optional; needs hold; stop after that many presses)": (
+        "count <n> (任意。hold が必要。その回数だけ押したら停止)"
+    ),
+    "interval <ticks> (only with mode interval; {ticks})": "interval <ticks> (mode が interval のときだけ。{ticks})",
+    "within <area> (optional; r, r of x y z, x y z or x1 y1 z1 x2 y2 z2; see /bot help area)": (
+        "within <area> (任意。r、r of x y z、x y z、x1 y1 z1 x2 y2 z2 のどれか。/bot help area を参照)"
+    ),
+    "except <area> (optional; same forms; leaves those blocks out)": (
+        "except <area> (任意。書き方は同じ。その範囲のブロックを除く)"
+    ),
     "for <ticks> ({ticks})": "for <ticks> ({ticks})",
     "Pick a mode, as in the typed command. Ticks: {ticks}.": "コマンドと同じ mode を選んでください。tick: {ticks}。",
     "enter {clause} <ticks>": "{clause} <ticks> を入力してください",

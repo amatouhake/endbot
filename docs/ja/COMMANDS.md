@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 46209afe64edb89b379ae2cd4cea403dcad55db6 -->
+<!-- source: docs/COMMANDS.md 5d4b8b73e37a8422d5f5fa59aafb6f51fa142d38 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -235,15 +235,22 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 <a id="mode-forms"></a>
 #### モードのフォーム
 
-ジャンプ (jump)、攻撃 (attack)、アイテムを使う (use)、ブロックを壊す (destroy) は、最初にコマンドのモードを並べます。`once`、`continuous`、`interval`、`stop` に加えて、アイテムを使う (use) では `for`、ブロックを壊す (destroy) では `x y z` があります。
+ジャンプ (jump)、攻撃 (attack)、アイテムを使う (use)、操作 (interact)、ブロックを壊す (destroy) は、最初にコマンドのモードを並べます。`once`、`continuous`、`interval`、`stop` に加えて、アイテムを使う (use) では `for` があります。これらは照準の先に対して動きます。対象を指定するときは、専用のボタンを使います。
+
+| ボタン | ある場所 | 対象 |
+| --- | --- | --- |
+| `x y z...` | 操作 (interact)、ブロックを壊す (destroy) | 1 つのブロックとその面 |
+| `<block type>...` | 操作 (interact)、ブロックを壊す (destroy) | その種類のいちばん近いブロック。`within` と `except` も指定できます |
+| `@<entity>...` | 攻撃 (attack)、操作 (interact) | エンティティの種類、`nearest`、id のどれか |
 
 - パラメーターのないモードは、すぐに実行されます。
-- パラメーターのあるモードは、その句だけのフォームを開きます。句の名前は入力するときと同じで、`interval <ticks>`、`hold <ticks>`、`for <ticks>`、それにブロックを壊す (destroy) の continuous のフォームでは `count <blocks>` です。tick は 1 秒に 20 です。
-- 任意の句を空欄にすると省略されます。`for` が空欄なら止めるまで続き、`count` が空欄ならブロック数の制限はありません。
+- パラメーターのあるモードは、その句だけのフォームを開きます。句の名前は入力するときと同じで、`interval <ticks>`、`hold <ticks>`、`for <ticks>`、`count` です。tick は 1 秒に 20 です。
+- 対象のフォームでは、対象に続けて `mode` (`once`、`continuous`、`interval`) と同じ句を指定します。ブロックを壊す (destroy) の `x y z...` は 1 ブロックなので、これらはありません。
+- 任意の句を空欄にすると省略されます。`for` が空欄なら止めるまで続き、`count` が空欄なら回数の制限はありません。
 - アイテムを使う (use) の `once` は `hold` を受け付けるので、フォームを開きます。
 - 歩く (move) は `move <direction> [for <ticks>]` のフォームを 1 つ開きます。短く 1 回だけ動くのは、コマンドの入力に任せています。
 
-例: ためた弓を 3 回撃つには、アイテムを使う (use) で `interval...` を選び、interval 30、hold 20、for 80 にします。
+例: ためた弓を 3 回撃つには、アイテムを使う (use) で `interval...` を選び、interval 30、hold 20、count 3 にします。
 
 <a id="using-the-forms"></a>
 #### フォームの使い方
@@ -444,6 +451,8 @@ Bot をある角度、またはある地点のほうへ向けます。
 ```text
 /bot <name> jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot <name> jump|attack [continuous|interval <ticks>] count <n>
+/bot <name> use interval <ticks> count <n>
+/bot <name> use hold <ticks> [interval <ticks>] count <n>
 ```
 
 | モード | 意味 |
@@ -455,7 +464,9 @@ Bot をある角度、またはある地点のほうへ向けます。
 
 例: `/bot Alice attack interval 20` は 1 秒に 1 回攻撃します。
 
-`count <n>` (1–72000) を付けると、繰り返しの `jump` はその回数だけ跳んだら終わり、繰り返しの `attack` はその回数だけエンティティに当たったら終わります。空振りは数えません。`count` だけなら `continuous` になります。`use` に `count` は付けられません。押し続ける use は、どれだけ長くても 1 回の押下だからです。
+`count <n>` (1–72000) を付けると、繰り返しの `jump` はその回数だけ跳んだら終わり、繰り返しの `attack` はその回数だけエンティティに当たったら終わります。空振りは数えません。`count` だけなら `continuous` になります。
+
+`use` は押した回数を数えます。1 回は、離したときに数えます。そのため、`use` の `count` には `interval` か `hold` が必要です。`use hold 30 count 3` は弓を 3 回撃ちます。ただの `use continuous` は、どれだけ長くても 1 回の押下なので、`count` は付けられません。使えるものを持っていないときは何も押さないので、数えません。
 
 `use` は、食べ物、弓、トライデントのように、手に持ったアイテムを空中で使います。手が空なら何も起きません。Endbot がアイテムを作り出したり、サーバーコマンドを実行したりすることはありません。
 
@@ -1097,8 +1108,9 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot Alice jump|attack|use [continuous|interval <ticks>] for <ticks>
 /bot Alice jump|attack [continuous|interval <ticks>] [for <ticks>] count <n>
+/bot Alice use interval <ticks> [for <ticks>] count <n>
 /bot Alice use for <ticks>
-/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>]
+/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>] [count <n>]
 /bot Alice sprint on|off
 /bot Alice sneak on|off
 /bot Alice inventory

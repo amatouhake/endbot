@@ -406,6 +406,38 @@ test('use once releases on the following tick', async t => {
   await session.disconnect('test complete')
 })
 
+test('a counted use ends after that many presses, and the last hold runs its full length', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const client = fakeLiveClient()
+  const transactions = []
+  let releases = 0
+  let resolveDone
+  const done = new Promise(resolve => { resolveDone = resolve })
+  client.queue = (name, packet) => {
+    if (name === 'player_auth_input' && packet.transaction) transactions.push('item_use')
+    if (name !== 'inventory_transaction') return
+    transactions.push(packet.transaction.transaction_type)
+    if (packet.transaction.transaction_type === 'item_release' && ++releases === 2) resolveDone()
+  }
+  const { session, connecting } = connectedSession(directory, client)
+  await turn()
+  client.emit('start_game', { player_position: { x: 0, y: 64, z: 0 }, rotation: { x: 0, z: 0 } })
+  client.emit('inventory_content', { window_id: 'inventory', input: [usableHeldItem()] })
+  const inputs = new InputState()
+  inputs.setAction('use', 'continuous', undefined, undefined, 2, undefined, 2)
+  const job = inputs.actionRevision('use')
+  session.applyInputs(inputs)
+  client.emit('spawn')
+  await connecting
+
+  await done
+  assert.deepEqual(transactions, ['item_use', 'item_use', 'item_release', 'item_use', 'item_use', 'item_release'])
+  assert.deepEqual(inputs.snapshot().ended.use, { job, reason: 'count reached' })
+  assert.equal(inputs.snapshot().actions.use, undefined)
+  await session.disconnect('test complete')
+})
+
 test('use stop and global stop release an active continuous use immediately', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }))

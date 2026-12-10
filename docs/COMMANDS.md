@@ -231,17 +231,25 @@ Category names follow Minecraft's control settings. An online Bot has:
 
 #### Mode forms
 
-Jump, Attack, Use item and Destroy blocks first offer the command's modes: `once`, `continuous`, `interval`, `stop`,
-plus `for` for Use item and `x y z` for Destroy blocks.
+Jump, Attack, Use item, Interact and Destroy blocks first offer the command's modes: `once`, `continuous`,
+`interval`, `stop`, plus `for` for Use item. These act at the crosshair. A target has its own button:
+
+| Button | On | Target |
+| --- | --- | --- |
+| `x y z...` | Interact, Destroy blocks | One block, with its face |
+| `<block type>...` | Interact, Destroy blocks | The nearest block of a type, with `within` and `except` |
+| `@<entity>...` | Attack, Interact | An entity type, `nearest` or an id |
 
 - A mode without parameters runs at once.
 - A mode with parameters opens a form with only its clauses, named as typed: `interval <ticks>`, `hold <ticks>`,
-  `for <ticks>`, and `count <blocks>` on the Destroy blocks continuous form. Ticks are 20 per second.
-- A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no block limit.
+  `for <ticks>` and `count`. Ticks are 20 per second.
+- A target form asks for the target, then a `mode` (`once`, `continuous`, `interval`) and the same clauses. Destroy
+  blocks `x y z...` is one block and has none.
+- A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no limit.
 - Use item `once` opens a form because it accepts `hold`.
 - Move opens one form for `move <direction> [for <ticks>]`; a quick single tap of movement is left to the command.
 
-Example: three charged bow shots are Use item, `interval...`, with interval 30, hold 20, for 80.
+Example: three charged bow shots are Use item, `interval...`, with interval 30, hold 20, count 3.
 
 #### Using the forms
 
@@ -448,6 +456,8 @@ Press an action once, keep it going, or repeat it on an interval.
 ```text
 /bot <name> jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot <name> jump|attack [continuous|interval <ticks>] count <n>
+/bot <name> use interval <ticks> count <n>
+/bot <name> use hold <ticks> [interval <ticks>] count <n>
 ```
 
 | Mode | Meaning |
@@ -460,8 +470,11 @@ Press an action once, keep it going, or repeat it on an interval.
 Example: `/bot Alice attack interval 20` attacks once a second.
 
 `count <n>` (1–72000) ends a repeating `jump` after that many jumps and a repeating `attack` after that many hits on
-an entity; a swing at nothing is not counted. Alone it means `continuous`. `use` takes no `count`, because a held
-use is one press however long it lasts.
+an entity; a swing at nothing is not counted. Alone it means `continuous`.
+
+`use` counts presses, each counted when it is released, so its `count` needs `interval` or `hold`:
+`use hold 30 count 3` shoots a bow three times. A plain `use continuous` is one press however long it lasts, and
+takes no `count`. A trigger with nothing usable in hand presses nothing and is not counted.
 
 `use` uses the held item in the air, such as food, a bow or a trident. With an empty hand it does nothing. Endbot
 never invents an item or runs a server command.
@@ -1152,8 +1165,9 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot Alice jump|attack|use [continuous|interval <ticks>] for <ticks>
 /bot Alice jump|attack [continuous|interval <ticks>] [for <ticks>] count <n>
+/bot Alice use interval <ticks> [for <ticks>] count <n>
 /bot Alice use for <ticks>
-/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>]
+/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>] [count <n>]
 /bot Alice sprint on|off
 /bot Alice sneak on|off
 /bot Alice inventory

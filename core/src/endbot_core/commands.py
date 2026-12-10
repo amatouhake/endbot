@@ -337,11 +337,12 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         (
             "use [once|continuous|interval <ticks>|stop]",
             "use for <ticks>",
-            "use hold <ticks> [interval <ticks>] [for <ticks>]",
+            "use hold <ticks> [interval <ticks>] [for <ticks>] [count <n>]",
         ),
         (
             "use for holds use that long, counted from the first press, then releases.",
             "hold charges each press (bow, trident) and releases; for limits the repeats.",
+            "count ends it after that many presses; it needs hold or interval.",
             "With an empty hand it is a safe no-op; blocks need interact.",
         ),
     ),
@@ -542,6 +543,7 @@ INTERACT_USAGE = ("Use interact, interact <x> <y> <z> [face], interact <block ty
 TARGET_REPEAT_USAGE = "Repeat {action} @<entity> with continuous, interval <ticks>, for <ticks> or count <n>"
 INTERACT_REPEAT_USAGE = "Repeat interact with continuous, interval <ticks>, for <ticks> or count <n>"
 COUNT_USAGE = "{action} count <n> needs continuous or interval"
+USE_COUNT_USAGE = "use count <n> needs hold or interval"
 # The words that end an interact target and start how it repeats.
 REPEAT_WORDS = frozenset({"once", "continuous", "interval", "for", "count", "stop"})
 
@@ -814,6 +816,20 @@ def _counted_action(name: str, action: str, remaining: list[str]) -> BotCommand:
     return BotCommand("action", name, _repeat(name, action, list(remaining), usage))
 
 
+def _use(name: str, remaining: list[str]) -> BotCommand:
+    """`use` with `count <n>`: presses, so it needs `interval` or `hold`; a plain held use is one press."""
+    usage = CommandSyntaxError(USE_COUNT_USAGE)
+    count, tokens = _take_count(remaining, usage)
+    if count is None:
+        return _action(name, "use", remaining)
+    if not {"once", "continuous", "stop", "interval"} & {token.lower() for token in tokens}:
+        tokens = ["continuous", *tokens]  # count repeats, as for the other actions
+    parameters = dict(_action(name, "use", tokens).parameters)
+    if parameters["mode"] in {"once", "stop"} or (parameters["mode"] != "interval" and "holdTicks" not in parameters):
+        raise usage
+    return BotCommand("action", name, {**parameters, "count": count})
+
+
 def _targeted_action(name: str, operation: str, remaining: list[str]) -> BotCommand:
     """`attack|interact @<sel> [once|continuous|interval <ticks>] [for <ticks>] [count <n>]`."""
     selector = _entity_selector(remaining[0][1:])
@@ -942,7 +958,7 @@ def _action(name: str, action: str, remaining: list[str]) -> BotCommand:
     mode is given and is rejected with once. ``hold`` (use only) presses use for
     that many ticks per trigger, then releases. Clauses may appear in any order.
     """
-    hold = " [hold <ticks>]" if action == "use" else " [count <n>]"
+    hold = " [hold <ticks>] [count <n>]" if action == "use" else " [count <n>]"
     usage = "{action} accepts [once|continuous|interval <ticks>|stop]{hold} [for <ticks>]"
     tokens = [value.lower() for value in remaining]
     mode = tokens.pop(0) if tokens and tokens[0] in {"once", "continuous", "stop"} else None
@@ -1250,7 +1266,7 @@ def parse_command(arguments: list[str]) -> BotCommand:
     if operation in {"jump", "attack"}:
         return _counted_action(name, operation, remaining)
     if operation == "use":
-        return _action(name, operation, remaining)
+        return _use(name, remaining)
     if operation in {"sprint", "sneak"} and len(remaining) == 1 and remaining[0].lower() in {"on", "off"}:
         return BotCommand("flag", name, {"flag": operation, "value": remaining[0].lower() == "on"})
     raise CommandSyntaxError("Unknown or invalid Bot action: {operation}", operation=operation)

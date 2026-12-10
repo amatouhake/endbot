@@ -932,17 +932,17 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:hotbar()` | slot: integer | none |
 | `:radius()` | none | none |
 | `:radius()` | value: integerOrDefault | none |
-| `:interact()` | none | none |
-| `:interact()` | x: coordinate, y: coordinate, z: coordinate | none |
-| `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | none |
+| `:interact()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:interact()` | x: coordinate, y: coordinate, z: coordinate | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
 | `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east |
-| `:destroy()` | type: string | mode: continuous, ticks: integer, count: integer, area: area |
+| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
-| `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer |
-| `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer |
+| `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:use()` | none | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer |
 | `:sprint()` | value: boolean | none |

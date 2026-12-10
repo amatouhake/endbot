@@ -351,6 +351,9 @@ JA: dict[str, str] = {
     "Combines runtime state with the live position when spawned.": (
         "runtime の状態と、ワールドにいるときは現在の位置を表示します。"
     ),
+    "Lists every input that is running: movement, actions, sprint and sneak.": (
+        "動いている入力をすべて表示します。移動、アクション、sprint、sneak です。"
+    ),
     "teleport a Bot": "Bot をテレポートする",
     "Uses the server teleport; never dispatches vanilla /tp.": (
         "サーバのテレポート機能を使います。バニラの /tp は実行しません。"
@@ -363,8 +366,22 @@ JA: dict[str, str] = {
     "turn a Bot's head": "Bot の向きを変える",
     "look at turns toward world coordinates.": "look at はワールド座標の方を向きます。",
     "make a Bot jump": "Bot をジャンプさせる",
-    "Omitting the mode means once, or continuous with for; ticks are 1-72000.": (
-        "mode を省くと once、for があれば continuous になります。tick 数は 1-72000 です。"
+    "Omitting the mode means once, or continuous with for or count; ticks are 1-72000.": (
+        "mode を省くと once、for か count があれば continuous になります。tick 数は 1-72000 です。"
+    ),
+    "count ends it after that many jumps.": "count はその回数だけジャンプしたら終わります。",
+    "count ends it after that many hits on an entity.": "count はその回数だけエンティティに当たったら終わります。",
+    "A repeated @ attack re-aims every time and waits while nothing matches.": (
+        "@ への繰り返し攻撃は毎回狙い直し、該当するものがない間は待ちます。"
+    ),
+    "continuous and interval repeat the click with any target; for and count end it, and so does stop.": (
+        "continuous と interval はどの対象でもクリックを繰り返します。for、count、stop で終わります。"
+    ),
+    "A repeat picks its target again for every click and waits while there is none.": (
+        "繰り返しはクリックのたびに対象を選び直し、対象がない間は待ちます。"
+    ),
+    "A block or the crosshair is clicked at most once every 4 ticks.": (
+        "ブロックと照準へのクリックは、4 tick に1回までです。"
     ),
     "for is how long the input keeps going; once cannot take it.": (
         "for は入力を続ける長さです。once には付けられません。"
@@ -426,9 +443,13 @@ JA: dict[str, str] = {
     "Use entity @<type|id|nearest>": "entity @<type|id|nearest> の形で指定してください",
     "Repeat {action} @<entity> with continuous, interval <ticks>, for <ticks> or count <n>":
         "{action} @<entity> の繰り返しには continuous、interval <ticks>、for <ticks>、count <n> を使います",
-    "Count must be an integer from 1 to 10000": "count は 1 から 10000 の整数で指定してください",
-    "Use destroy <block type> [continuous] [for <ticks>] [count <blocks>]":
-        "destroy <block type> [continuous] [for <ticks>] [count <blocks>] の形で指定してください",
+    "Repeat interact with continuous, interval <ticks>, for <ticks> or count <n>":
+        "interact の繰り返しには continuous、interval <ticks>、for <ticks>、count <n> を使います",
+    "{action} count <n> needs continuous or interval":
+        "{action} count <n> には continuous か interval が必要です",
+    "Count must be an integer from 1 to 72000": "count は 1 から 72000 の整数で指定してください",
+    "Use destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]":
+        "destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] の形で指定してください",
     " up to {count} times": " (最大 {count} 回)",
     "Unknown block type: {block}": "不明なブロックの種類です: {block}",
     "No {block} in sight within {reach} blocks": "{reach}ブロック以内に見えている {block} はありません",
@@ -713,7 +734,7 @@ JA: dict[str, str] = {
     "{count} left": "残り {count} 回",
     "{done} blocks": "{done} ブロック",
     "{done}/{total} blocks": "{done}/{total} ブロック",
-    "timed: {inputs}": "時間指定: {inputs}",
+    "inputs: {inputs}": "入力: {inputs}",
     "{block} at {position}": "{position} の {block}",
     "destroying {target}{mode}": "{target} を採掘中{mode}",
     "destroy continuous waiting for a block in sight{notes}": (
@@ -755,6 +776,8 @@ JA: dict[str, str] = {
         "destroy は待機中です: 6ブロック以内に壊せる {block} がありません。Bot を近づけてください",
     "destroy continuous is waiting: no block it can break within 6 blocks":
         "destroy continuous は待機中です: 6ブロック以内に壊せるブロックがありません",
+    "{command} is waiting: nothing to act on in reach":
+        "{command} は待機中です: 届く範囲に対象がありません",
     "control permission revoked": "操作権限が取り消されました",
     "the Bot became private": "Bot が非公開になりました",
     "Bot was renamed or removed": "Bot の名前が変わったか、削除されました",
@@ -1027,10 +1050,10 @@ JA.update({
     "Coordinates must be within the world (at most 30000000 from 0)":
         "座標はワールドの範囲内 (0 から 30000000 以内) にしてください",
     "Bot inventory is not synchronized yet; try again": "Bot の持ち物がまだ同期されていません。もう一度試してください",
-    "Use interact, interact <x> <y> <z> [face], interact <block type>, "
-    "or interact @<entity> [continuous|interval <ticks>] [for <ticks>] [count <n>]":
-        "interact、interact <x> <y> <z> [face]、interact <block type>、"
-        "interact @<entity> [continuous|interval <ticks>] [for <ticks>] [count <n>] のどれかを使ってください",
+    "Use interact, interact <x> <y> <z> [face], interact <block type> or interact @<entity>, "
+    "then [continuous|interval <ticks>] [for <ticks>] [count <n>] or stop":
+        "interact、interact <x> <y> <z> [face]、interact <block type>、interact @<entity> のどれかに、"
+        "必要なら [continuous|interval <ticks>] [for <ticks>] [count <n>] か stop を続けてください",
     "Invalid script wait": "スクリプトの待機時間が正しくありません",
     "Invalid script target": "スクリプトの対象が正しくありません",
     "Invalid Bot or Group name": "Bot またはグループの名前が正しくありません",

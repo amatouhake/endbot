@@ -16,3 +16,7 @@ class PlainCommandService(BotCommandService):
     def poll_mining(self, authorize):
         events = super().poll_mining(authorize)
         return [(event.to, event.level, strip_colors(render(event, "chat")[0])) for event in events]
+
+    def poll_inputs(self, authorize):
+        events = super().poll_inputs(authorize)
+        return [(event.to, event.level, strip_colors(render(event, "chat")[0])) for event in events]

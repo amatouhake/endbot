@@ -416,7 +416,9 @@ export class BedrockSession extends EventEmitter {
     this.#announceHeldItem(true)
   }
 
-  interactBlock ({ blockPosition, blockRuntimeId, face }) {
+  // `job` is the supplied-target interact job this click belongs to: it is
+  // sent only while that job waits for a click, and counts toward its count.
+  interactBlock ({ blockPosition, blockRuntimeId, face, job }) {
     if (!this.position) throw new Error('Bot position is not initialized')
     if (!this.client || this.transportClosed || this.client.status !== 4) throw new Error('Bot is not online')
     if (!Array.isArray(blockPosition) || blockPosition.length !== 3 || !blockPosition.every(Number.isSafeInteger)) {
@@ -425,6 +427,7 @@ export class BedrockSession extends EventEmitter {
     if (!Number.isSafeInteger(face) || face < 0 || face > 5) throw new Error('Invalid block face')
     if (!Number.isSafeInteger(blockRuntimeId) || blockRuntimeId < 0) throw new Error('Invalid block runtime ID')
     if (this.pendingInteraction) throw new Error('A block interaction is already pending')
+    if (job !== undefined && !this.inputs?.takeDue('interact', job)) throw new Error('No interaction is due for that job')
     const action = operation => createBlockInteractionAction({
       runtimeEntityId: this.client.entityId,
       blockPosition,
@@ -441,7 +444,8 @@ export class BedrockSession extends EventEmitter {
         blockRuntimeId,
         face
       }),
-      stopAction: action('stop_item_use_on')
+      stopAction: action('stop_item_use_on'),
+      job
     }
   }
 
@@ -471,8 +475,8 @@ export class BedrockSession extends EventEmitter {
 
   // Turn toward the entity now; the right-click goes out on the next tick
   // with that rotation, like a player aiming before clicking.
-  interactEntity ({ runtimeId, type } = {}) {
-    return this.#aimAtEntity({ runtimeId, type }, 'interact', ENTITY_REACH)
+  interactEntity ({ runtimeId, type, job } = {}) {
+    return this.#aimAtEntity({ runtimeId, type }, 'interact', ENTITY_REACH, job)
   }
 
   // Left-click a chosen entity: turn toward it and attack on the next tick.
@@ -497,6 +501,7 @@ export class BedrockSession extends EventEmitter {
     try {
       chosen = this.#entityTarget(target, reach, action === 'interact' ? this.interacted.order : undefined)
     } catch {
+      inputs.missed(action, revision)
       return true  // nothing in reach this time; keep trying while the action lasts
     }
     this.#aimAt(chosen, action === 'attack' ? 'attack' : 'interact', revision, action)
@@ -512,14 +517,16 @@ export class BedrockSession extends EventEmitter {
     this.pendingEntityInteraction = { runtimeId: String(target.runtimeId), actionType, revision, action }
   }
 
-  #aimAtEntity ({ runtimeId, type }, actionType, reach) {
+  #aimAtEntity ({ runtimeId, type }, actionType, reach, job = undefined) {
     if (!this.position) throw new Error('Bot position is not initialized')
     if (!this.client || this.transportClosed || this.client.status !== 4) throw new Error('Bot is not online')
     if (this.pendingEntityInteraction) throw new Error('An entity interaction is already pending')
     const target = this.#entityTarget({ runtimeId, type }, reach)
     const distance = this.#eyeDistance(target)
+    if (job !== undefined && !this.inputs?.takeDue('interact', job)) throw new Error('No interaction is due for that job')
     // The runtime position is already at eye height (Bedrock player positions are).
-    this.#aimAt(target, actionType)
+    if (job === undefined) this.#aimAt(target, actionType)
+    else this.#aimAt(target, actionType, job, 'interact')
     return this.#describeEntity(target, distance)
   }
 
@@ -1076,6 +1083,7 @@ export class BedrockSession extends EventEmitter {
     if (startedJump && this.onGround) {
       this.verticalVelocity = 0.42
       this.onGround = false
+      this.inputs.countHit('jump', this.inputs.actionRevision('jump'))
     }
     if (!this.onGround && !vehicle) {
       this.position.y += this.verticalVelocity
@@ -1096,6 +1104,7 @@ export class BedrockSession extends EventEmitter {
       inputData.push('item_interact')
       transaction = interaction.transaction
       this.interactionStopNextTick = interaction.stopAction
+      if (interaction.job !== undefined) this.inputs.countHit('interact', interaction.job)
     }
     if (state.triggered.includes('attack') && !this.#aimRepeated('attack', this.inputs)) this.#attack(inputData, state)
     if (state.triggered.includes('interact')) this.#aimRepeated('interact', this.inputs)
@@ -1194,6 +1203,8 @@ export class BedrockSession extends EventEmitter {
       this.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.client.entityId, data: 0, has_swing_source: false })
       return
     }
+    // A counted crosshair attack counts the swings that reached an entity.
+    this.inputs.countHit('attack', this.inputs.actionRevision('attack'))
     this.client.queue('interact', createEntityMouseOver(target.runtimeId))
     this.client.queue('inventory_transaction', createAttackTransaction({
       runtimeId: target.runtimeId,

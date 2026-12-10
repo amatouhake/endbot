@@ -280,7 +280,8 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         "status",
         "show lifecycle state and position",
         ("status",),
-        ("Combines runtime state with the live position when spawned.",),
+        ("Combines runtime state with the live position when spawned.",
+         "Lists every input that is running: movement, actions, sprint and sneak."),
     ),
     "teleport": HelpTopic(
         "teleport",
@@ -311,19 +312,24 @@ HELP_TOPICS: dict[str, HelpTopic] = {
     "jump": HelpTopic(
         "jump",
         "make a Bot jump",
-        ("jump [once|continuous|interval <ticks>|stop]", "jump [continuous|interval <ticks>] for <ticks>"),
+        ("jump [once|continuous|interval <ticks>|stop]",
+         "jump [continuous|interval <ticks>] [for <ticks>] [count <n>]"),
         (
-            "Omitting the mode means once, or continuous with for; ticks are 1-72000.",
+            "Omitting the mode means once, or continuous with for or count; ticks are 1-72000.",
             "for is how long the input keeps going; once cannot take it.",
+            "count ends it after that many jumps.",
         ),
     ),
     "attack": HelpTopic(
         "attack",
         "make a Bot attack",
-        ("attack [once|continuous|interval <ticks>|stop]", "attack [continuous|interval <ticks>] for <ticks>",
-         "attack @<type|id|nearest>"),
+        ("attack [once|continuous|interval <ticks>|stop]",
+         "attack [continuous|interval <ticks>] [for <ticks>] [count <n>]",
+         "attack @<type|id|nearest> [continuous|interval <ticks>|stop] [for <ticks>] [count <n>]"),
         ("Continuous actions run every input tick; for stops them after that many ticks.",
-         "@ turns to the nearest matching entity within 4.5 blocks and attacks it once; players are never targets."),
+         "count ends it after that many hits on an entity.",
+         "@ turns to the nearest matching entity within 4.5 blocks and attacks it once; players are never targets.",
+         "A repeated @ attack re-aims every time and waits while nothing matches."),
     ),
     "use": HelpTopic(
         "use",
@@ -385,12 +391,17 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         "interact",
         "right-click a block or an entity",
         ("interact", "interact <x> <y> <z> [face]", "interact <block type> [within <area>] [except <area>]",
-         "interact @<type|id|nearest>"),
+         "interact @<type|id|nearest>",
+         "interact [target] [continuous|interval <ticks>] [for <ticks>] [count <n>]",
+         "interact stop"),
         (
             "No argument right-clicks what the Bot looks at. A block type is the nearest visible one within 6 blocks.",
             "within and except narrow which blocks of the type count; see /bot help area.",
             "@ picks an entity within 6 blocks, turns to it and uses the held item: feed, breed, shear, name, ride.",
             "Without a face, the side facing the Bot. BDS decides reach and outcome; players are never targets.",
+            "continuous and interval repeat the click with any target; for and count end it, and so does stop.",
+            "A repeat picks its target again for every click and waits while there is none.",
+            "A block or the crosshair is clicked at most once every 4 ticks.",
         ),
     ),
     "entities": HelpTopic(
@@ -402,7 +413,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
     "entity": HelpTopic(
         "entity",
         "show one nearby entity in detail",
-        ("entity [type|nearest|id]",),
+        ("entity @<type|id|nearest>",),
         ("Position, distance, health and name tag of the nearest match within 16 blocks; players are excluded.",),
     ),
     "target": HelpTopic(
@@ -442,7 +453,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "destroy [continuous] for <ticks> [count <blocks>]",
             "destroy [continuous] count <blocks>",
             "destroy <x> <y> <z> [down|up|north|south|west|east]",
-            "destroy <block type> [continuous] [for <ticks>] [count <blocks>]",
+            "destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]",
             "destroy ... [within <area>] [except <area>]",
         ),
         (
@@ -526,9 +537,13 @@ HELP_TOPICS: dict[str, HelpTopic] = {
 
 HELP_TOPIC_ALIASES = {"tp": "teleport"}
 
-INTERACT_USAGE = ("Use interact, interact <x> <y> <z> [face], interact <block type>, "
-                  "or interact @<entity> [continuous|interval <ticks>] [for <ticks>] [count <n>]")
+INTERACT_USAGE = ("Use interact, interact <x> <y> <z> [face], interact <block type> or interact @<entity>, "
+                  "then [continuous|interval <ticks>] [for <ticks>] [count <n>] or stop")
 TARGET_REPEAT_USAGE = "Repeat {action} @<entity> with continuous, interval <ticks>, for <ticks> or count <n>"
+INTERACT_REPEAT_USAGE = "Repeat interact with continuous, interval <ticks>, for <ticks> or count <n>"
+COUNT_USAGE = "{action} count <n> needs continuous or interval"
+# The words that end an interact target and start how it repeats.
+REPEAT_WORDS = frozenset({"once", "continuous", "interval", "for", "count", "stop"})
 
 BLOCKS_USAGE = "Use blocks <type> [limit <1-64>] [within <area>] [except <area>]"
 BLOCKS_REMOVED = "blocks radius and at were replaced by areas: use blocks <type> within <r> [of <x> <y> <z>]"
@@ -733,6 +748,27 @@ def _selector_text(parameters: dict[str, object]) -> str:
     return "@nearest"
 
 
+# What the runtime calls a supplied target that is the crosshair; it is shown as no target at all.
+CROSSHAIR_LABEL = "crosshair"
+
+
+def _target_text(target: dict[str, object] | None) -> str:
+    """The words a repeating action's target was typed as: an `@` selector, a block, or nothing (the crosshair)."""
+    if target is None:
+        return ""
+    if target.get("supplied"):
+        label = str(target.get("label") or "")
+        return "" if label == CROSSHAIR_LABEL else label
+    if target.get("crosshair"):
+        return ""
+    if "blockType" in target:
+        return str(target["blockType"]).removeprefix("minecraft:")
+    if "coordinates" in target:
+        face = next((name for name, value in BLOCK_FACES.items() if value == target.get("face")), None)
+        return " ".join([*(f"{value:g}" for value in target["coordinates"]), *([face] if face else [])])
+    return _selector_text(target)
+
+
 def _runtime_selector(parameters: dict[str, object]) -> dict[str, object]:
     return {key: parameters[key] for key in ("runtimeId", "type") if key in parameters}
 
@@ -740,6 +776,40 @@ def _runtime_selector(parameters: dict[str, object]) -> dict[str, object]:
 def _entity_view(entity: dict) -> dict:
     """An entity entry with the `@` selector a command or script passes back."""
     return {**entity, "selector": f"@{entity['runtimeId']}"}
+
+
+def _take_count(tokens: list[str], usage: CommandSyntaxError) -> tuple[int | None, list[str]]:
+    """Split one ``count <n>`` clause, wherever it stands, from the other repeat tokens."""
+    lowered = [token.lower() for token in tokens]
+    if "count" not in lowered:
+        return None, list(tokens)
+    index = lowered.index("count")
+    if index + 1 >= len(tokens) or "count" in lowered[index + 1:]:
+        raise usage
+    value = tokens[index + 1]
+    if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 72000:
+        raise CommandSyntaxError("Count must be an integer from 1 to 72000")
+    return int(value), tokens[:index] + tokens[index + 2:]
+
+
+def _repeat(name: str, action: str, tokens: list[str], usage: CommandSyntaxError) -> dict[str, object]:
+    """The parameters of ``[continuous|interval <ticks>] [for <ticks>] [count <n>]``; count implies continuous."""
+    count, tokens = _take_count(tokens, usage)
+    if count is not None and not tokens:
+        tokens = ["continuous"]
+    parameters = dict(_action(name, action, tokens).parameters)
+    if parameters["mode"] in {"once", "stop"}:
+        raise usage
+    return {**parameters, **({} if count is None else {"count": count})}
+
+
+def _counted_action(name: str, action: str, remaining: list[str]) -> BotCommand:
+    """`jump|attack [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]` at the crosshair."""
+    usage = CommandSyntaxError(COUNT_USAGE, action=action)
+    count, tokens = _take_count(remaining, usage)
+    if count is None:
+        return _action(name, action, remaining)
+    return BotCommand("action", name, _repeat(name, action, list(remaining), usage))
 
 
 def _targeted_action(name: str, operation: str, remaining: list[str]) -> BotCommand:
@@ -751,25 +821,37 @@ def _targeted_action(name: str, operation: str, remaining: list[str]) -> BotComm
         return BotCommand(operation, name, selector)
     if modes == ["stop"]:
         return BotCommand("action", name, {"action": operation, "mode": "stop"})
-    count = None
-    lowered = [token.lower() for token in tokens]
-    if "count" in lowered:
-        index = lowered.index("count")
-        if index + 1 >= len(tokens) or "count" in lowered[index + 1:]:
-            raise CommandSyntaxError(TARGET_REPEAT_USAGE, action=operation)
-        value = tokens[index + 1]
-        if not value.isascii() or not value.isdecimal() or not 1 <= int(value) <= 10000:
-            raise CommandSyntaxError("Count must be an integer from 1 to 10000")
-        count = int(value)
-        del tokens[index:index + 2]
-    if count is not None and (not tokens or tokens == ["once"]):
-        tokens = ["continuous"] if not tokens else tokens
-    command = _action(name, operation, tokens)
-    if command.parameters["mode"] in {"once", "stop"}:
-        raise CommandSyntaxError(TARGET_REPEAT_USAGE, action=operation)
-    target = _runtime_selector(selector)
-    return BotCommand("action", name, {**command.parameters, "target": target,
-                                       **({} if count is None else {"count": count})})
+    parameters = _repeat(name, operation, tokens, CommandSyntaxError(TARGET_REPEAT_USAGE, action=operation))
+    return BotCommand("action", name, {**parameters, "target": _runtime_selector(selector)})
+
+
+def _block_interaction(name: str, remaining: list[str]) -> BotCommand:
+    """`interact [<x> <y> <z> [face]|<block type>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]`.
+
+    The target is every token before the first repeat word. Without one it is
+    the crosshair, which may be a block or an entity each time it is clicked.
+    """
+    split = next((index for index, token in enumerate(remaining) if token.lower() in REPEAT_WORDS), len(remaining))
+    where, repeat = remaining[:split], remaining[split:]
+    if not where:
+        target: dict[str, object] = {"crosshair": True}
+    elif len(where) == 1:
+        target = _target_token(where[0])
+    elif len(where) in {3, 4} and (len(where) == 3 or where[3].lower() in BLOCK_FACES):
+        target, unused = _position(where[:3])
+        assert not unused
+        if len(where) == 4:
+            target = {**target, "face": BLOCK_FACES[where[3].lower()], "faceName": where[3].lower()}
+    else:
+        raise CommandSyntaxError(INTERACT_USAGE)
+    modes = [token.lower() for token in repeat]
+    if not repeat or modes == ["once"]:
+        return BotCommand("interact", name, target)
+    if modes == ["stop"]:
+        return BotCommand("action", name, {"action": "interact", "mode": "stop"})
+    parameters = _repeat(name, "interact", repeat, CommandSyntaxError(INTERACT_REPEAT_USAGE))
+    del parameters["action"]
+    return BotCommand("interact", name, {**target, **parameters})
 
 
 def _entity_selector(raw: str) -> dict[str, object]:
@@ -858,7 +940,7 @@ def _action(name: str, action: str, remaining: list[str]) -> BotCommand:
     mode is given and is rejected with once. ``hold`` (use only) presses use for
     that many ticks per trigger, then releases. Clauses may appear in any order.
     """
-    hold = " [hold <ticks>]" if action == "use" else ""
+    hold = " [hold <ticks>]" if action == "use" else " [count <n>]"
     usage = "{action} accepts [once|continuous|interval <ticks>|stop]{hold} [for <ticks>]"
     tokens = [value.lower() for value in remaining]
     mode = tokens.pop(0) if tokens and tokens[0] in {"once", "continuous", "stop"} else None
@@ -1078,28 +1160,10 @@ def parse_command(arguments: list[str]) -> BotCommand:
         if not remaining[0].startswith("@"):
             raise CommandSyntaxError("Use entity @<type|id|nearest>")
         return BotCommand(operation, name, _entity_selector(remaining[0][1:]))
-    if operation == "interact" and not remaining:
-        return BotCommand(operation, name, {"crosshair": True})
-    if operation == "interact" and [value.lower() for value in remaining] == ["stop"]:
-        return BotCommand("action", name, {"action": "interact", "mode": "stop"})
     if operation in {"attack", "interact"} and remaining and remaining[0].startswith("@"):
         return _targeted_action(name, operation, remaining)
-    if operation == "interact" and len(remaining) == 1:
-        return BotCommand(operation, name, _target_token(remaining[0]))
-    if operation == "interact" and len(remaining) == 3:
-        target, unused = _position(remaining)
-        assert not unused
-        return BotCommand(operation, name, target)
-    if operation == "interact" and len(remaining) == 4 and remaining[-1].lower() in BLOCK_FACES:
-        target, unused = _position(remaining[:3])
-        assert not unused
-        return BotCommand(
-            operation,
-            name,
-            {**target, "face": BLOCK_FACES[remaining[-1].lower()], "faceName": remaining[-1].lower()},
-        )
     if operation == "interact":
-        raise CommandSyntaxError(INTERACT_USAGE)
+        return _block_interaction(name, remaining)
     if operation == "destroy":
         modes = [value.lower() for value in remaining]
         if not remaining or modes == ["once"]:
@@ -1111,9 +1175,15 @@ def parse_command(arguments: list[str]) -> BotCommand:
             block_type = _block_type(remaining[0])
             if len(remaining) == 1:
                 return BotCommand(operation, name, {"blockType": block_type})
+            if modes[1:] == ["once"]:
+                return BotCommand(operation, name, {"blockType": block_type})
+            if modes[1:] == ["stop"]:
+                # Like attack @<entity> stop: the target only says which command is ending.
+                return BotCommand(operation, name, {"mode": "stop"})
             loop = parse_command([name, "destroy", *remaining[1:]])
             if loop.parameters.get("mode") != "continuous":
-                raise CommandSyntaxError("Use destroy <block type> [continuous] [for <ticks>] [count <blocks>]")
+                raise CommandSyntaxError(
+                    "Use destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]")
             return BotCommand(operation, name, {**loop.parameters, "blockType": block_type})
         if modes in (["continuous"], ["stop"]):
             return BotCommand(operation, name, {"mode": modes[0]})
@@ -1175,7 +1245,9 @@ def parse_command(arguments: list[str]) -> BotCommand:
                 raise CommandSyntaxError("Drop count must be an integer from 1 to 10455")
             parameters["count"] = int(token)
         return BotCommand(operation, name, parameters)
-    if operation in {"jump", "attack", "use"}:
+    if operation in {"jump", "attack"}:
+        return _counted_action(name, operation, remaining)
+    if operation == "use":
         return _action(name, operation, remaining)
     if operation in {"sprint", "sneak"} and len(remaining) == 1 and remaining[0].lower() in {"on", "off"}:
         return BotCommand("flag", name, {"flag": operation, "value": remaining[0].lower() == "on"})
@@ -1208,6 +1280,16 @@ class BotCommandService:
         self._mining_unreachable = {}
         # Consecutive polls a loop found nothing to break, per loop entry.
         self._mining_waiting = {}
+        # Repeating targeted inputs the poll worker follows, by (Bot name, channel). Entries are
+        # (name, identity, channel, job, source, target, area, label). A `target` is what an interact job
+        # clicks each time (crosshair, coordinates or a block type): the worker resolves it in the
+        # world and supplies the click, and renews the job's runtime lease. None marks an
+        # @entity repeat, which the runtime aims by itself and is followed only to say once that
+        # it is waiting. `label` is the target as typed. Entries are replaced, never mutated, like
+        # the mining loops.
+        self._input_watches = {}
+        # Per watch entry: consecutive polls without a click, then whether its notice was sent.
+        self._input_waiting = {}
 
     def check_seat(self, name: str) -> None:
         """Refuse a new Bot session that would take a slot kept for players.
@@ -1382,6 +1464,184 @@ class BotCommandService:
                 if self._end_mining_loop(key, entry):
                     notices.append(self._mining_notice(entry, "warning", error))
         return notices
+
+    def poll_inputs(self, authorize) -> list:
+        """Supply the clicks of repeating block interactions; return Events for their principals.
+
+        One world call resolves every click that is due this poll. A job that ended in the
+        runtime is forgotten without a notice: it replied when it was stopped, and its end is
+        kept in the status. Notices are a job that waits with nothing to click, once per job,
+        and a job this worker had to end.
+        """
+        notices = []
+        with self._mining_lock:
+            watches = tuple(self._input_watches.items())
+        requests, pending = [], []
+        for key, entry in watches:
+            name, identity, channel, job, source, target, area, _ = entry
+            try:
+                if target is not None and not authorize(source):
+                    # Each click is resolved for this player, so it ends with their permission.
+                    if self._end_input_watch(key, entry):
+                        notices.append(self._input_notice(entry, "control permission revoked"))
+                    continue
+                if (target is not None and self.ownership is not None and owner_key(source) is not None
+                        and not self.ownership.visible_to("bots", identity, source)):
+                    if self._end_input_watch(key, entry):
+                        notices.append(self._input_notice(entry, "the Bot became private"))
+                    continue
+                if target is None:
+                    status = self.control.request("status", name=name)
+                    current = self.input_job(status, channel) == job
+                else:
+                    # Renews the job's lease in the runtime, whether or not a click is due.
+                    status = self.control.request("supply", name=name, job=job)
+                    current = status.get("current") is True
+                self._mining_unreachable.pop(key, None)
+                if status["identityId"] != identity or not current:
+                    self._take_input_watch(key, entry)
+                    continue
+                state = ((status.get("inputs") or {}).get("actions") or {}).get(channel) or {}
+                if target is None:
+                    if state.get("waiting") and self._input_waited(key, entry, True) == 1:
+                        notices.append(self._input_waiting_notice(entry))
+                elif state.get("due"):
+                    pending.append((key, entry, len(requests)))
+                    requests.append({"identityId": identity, **target, **({"area": area} if area is not None else {})})
+            except RuntimeControlError as error:
+                if error.code == "unavailable" and self._unreachable(key, entry) < UNREACHABLE_POLL_LIMIT:
+                    continue
+                # The runtime ends the job itself when its lease runs out.
+                if self._take_input_watch(key, entry) and target is not None:
+                    notices.append(self._input_notice(entry, error))
+            except (RuntimeError, ValueError) as error:
+                if self._end_input_watch(key, entry) and target is not None:
+                    notices.append(self._input_notice(entry, error))
+        results, failure = None, None
+        if requests:
+            try:
+                results = self.world.resolve_interaction_batch(requests)
+            except Exception as error:  # noqa: BLE001 - repeated per job below
+                failure = error
+            else:
+                if not isinstance(results, list) or len(results) != len(requests):
+                    results, failure = None, RuntimeError("resolve_interaction_batch returned an unexpected result")
+        for key, entry, request in pending:
+            name, job = entry[0], entry[3]
+            try:
+                if failure is not None:
+                    raise failure
+                item = results[request]
+                if not isinstance(item, dict):
+                    raise RuntimeError("resolve_interaction_batch returned an unexpected result")
+                if "error" in item:
+                    raise error_from_wire(item["error"])
+                click = {kind: item[kind] for kind in ("block", "entity") if item.get(kind) is not None}
+                if click:
+                    try:
+                        self.control.request("supply", name=name, job=job, **click)
+                    except RuntimeControlError as error:
+                        if error.code in {"unavailable", "protocol", "unauthorized"}:
+                            raise
+                        # The runtime rechecks reach from its own position and holds one click at a
+                        # time. A refused click is tried again on the next poll.
+                        click = {}
+                if self._input_waited(key, entry, not click) == WAITING_NOTICE_POLLS:
+                    notices.append(self._input_waiting_notice(entry))
+            except RuntimeControlError as error:
+                if error.code == "unavailable" and self._unreachable(key, entry) < UNREACHABLE_POLL_LIMIT:
+                    continue
+                if self._take_input_watch(key, entry):
+                    notices.append(self._input_notice(entry, error))
+            except (RuntimeError, ValueError) as error:
+                if self._end_input_watch(key, entry):
+                    notices.append(self._input_notice(entry, error))
+        return notices
+
+    def _watch_input(self, name, identity, channel, job, source, label, target=None, area=None) -> None:
+        with self._mining_lock:
+            self._input_watches[(name.casefold(), channel)] = (name, identity, channel, job, source, target, area,
+                                                               label)
+
+    def _take_input_watch(self, key, entry):
+        with self._mining_lock:
+            if self._input_watches.get(key) is not entry:
+                return None
+            self._input_waiting.pop(key, None)
+            return self._input_watches.pop(key)
+
+    def _end_input_watch(self, key, entry):
+        """Forget a watch and stop its job in the runtime, unless a newer job took the channel."""
+        entry = self._take_input_watch(key, entry)
+        if entry and entry[5] is not None:
+            name, channel, job = entry[0], entry[2], entry[3]
+            try:
+                if self.input_job(self.control.request("status", name=name), channel) == job:
+                    self.control.request("action", name=name, action=channel, mode="stop")
+            except (RuntimeError, ValueError):
+                pass  # The runtime lease ends a job whose controller is gone.
+        return entry
+
+    def _input_waited(self, key, entry, waiting) -> int:
+        """Consecutive waiting polls of this watch, counted until its one notice; a click resets them."""
+        previous, count, noticed = self._input_waiting.get(key, (None, 0, False))
+        if previous is not entry:
+            count, noticed = 0, False
+        if noticed:
+            return 0
+        count = count + 1 if waiting else 0
+        limit = 1 if entry[5] is None else WAITING_NOTICE_POLLS
+        self._input_waiting[key] = (entry, count, count >= limit)
+        return count
+
+    @staticmethod
+    def _input_command(entry) -> str:
+        """The command text of a watched job, as its notices name it."""
+        return " ".join(part for part in (entry[2], entry[7]) if part)
+
+    @classmethod
+    def _input_notice(cls, entry, cause):
+        """A warning that the poll worker ended a job. It reaches chat and the log only: the
+        job.finished event kind covers mining, and what else it should cover is undecided."""
+        from endbot_core.events import Event, reason
+
+        return Event(entry[4], "job.ended", {"bot": entry[0], "job": cls._input_command(entry),
+                                             "reason": reason(cause), "occurrence": False}, "warning")
+
+    @classmethod
+    def _input_waiting_notice(cls, entry):
+        """A one-time job.waiting Event: a repeat that has found nothing to act on."""
+        from endbot_core.events import Event
+
+        return Event(entry[4], "job.waiting", {"bot": entry[0], "blockType": None,
+                                               "job": cls._input_command(entry)})
+
+    def _interact_loop(self, command: BotCommand, control):
+        """A repeating block interaction as its runtime action, plus ``(identity, target, area)`` for the worker.
+
+        ``~`` in coordinates and in an area is fixed against the Bot now, so the job keeps its
+        block or its area while the Bot moves.
+        """
+        if self.world is None:
+            raise ValueError("Bot is not present in the world")
+        parameters = command.parameters
+        identity = control.request("status", name=command.name)["identityId"]
+        area = None
+        if parameters.get("crosshair"):
+            target: dict[str, object] = {"crosshair": True}
+        elif "blockType" in parameters:
+            target = {"blockType": parameters["blockType"]}
+            if "area" in parameters:
+                area = self._resolve_area(identity, parameters["area"])
+        else:
+            block = self.world.block_info(identity, parameters["coordinates"])
+            target = {"coordinates": [block["x"], block["y"], block["z"]],
+                      **({"face": parameters["face"]} if "face" in parameters else {})}
+        repeat = {key: parameters[key] for key in ("mode", "intervalTicks", "durationTicks", "count")
+                  if key in parameters}
+        supplied = {"supplied": True, "label": _target_text(target) or CROSSHAIR_LABEL}
+        return BotCommand("action", command.name, {"action": "interact", **repeat, "target": supplied}), (
+            identity, target, area)
 
     def _resolve_area(self, identity: str, area: dict) -> dict:
         """``area`` with ``~`` fixed against the Bot's BDS position now (BOT-027)."""
@@ -1823,6 +2083,10 @@ class BotCommandService:
                 fields.append(tr(lang, "named {name}", name=entity["nameTag"]))
             return CommandResult(True, (reply(f"{DIM} | {RESET}".join(fields), result["name"]),),
                                  data={"name": result["name"], "entity": entity})
+        loop = None
+        if command.operation == "interact" and command.parameters.get("mode") in {"continuous", "interval"}:
+            # A repeating block interaction runs as an interact job in the runtime; poll_inputs clicks for it.
+            command, loop = self._interact_loop(command, control)
         if command.operation == "interact" and command.parameters.get("crosshair"):
             if self.world is None:
                 raise ValueError("Bot is not present in the world")
@@ -2003,6 +2267,13 @@ class BotCommandService:
         job = self.input_job(result, channel) if command.operation in {"move", "action"} else None
         if job is not None:
             started.update(name=name, identityId=result.get("identityId"), job={"kind": channel, "id": job})
+        if (job is not None and command.operation == "action" and "target" in parameters
+                and parameters["mode"] in {"continuous", "interval"}):
+            label = _target_text(parameters["target"])
+            if loop is not None:
+                self._watch_input(name, loop[0], channel, job, as_job(sender), label, loop[1], loop[2])
+            elif isinstance(result.get("identityId"), str):
+                self._watch_input(name, result["identityId"], channel, job, as_job(sender), label)
         duration = _for_suffix(parameters, lang)
         if command.operation == "move":
             if parameters["direction"] == "stop":
@@ -2014,7 +2285,7 @@ class BotCommandService:
         if command.operation == "action":
             action, mode = parameters["action"], parameters["mode"]
             if "target" in parameters:
-                action = f"{action} {_selector_text(parameters['target'])}"
+                action = " ".join(part for part in (action, _target_text(parameters["target"])) if part)
             if "count" in parameters:
                 duration += tr(lang, " up to {count} times", count=parameters["count"])
             hold = (
@@ -2111,7 +2382,7 @@ class BotCommandService:
 
     @staticmethod
     def _timed_inputs_summary(inputs: dict[str, object], lang: str = "en") -> str | None:
-        """Inputs that end on their own (for/hold), with ticks left."""
+        """Every input that is running: movement, each action, sprint and sneak, with what is left of them."""
         parts = []
         if inputs.get("movementRemainingTicks") is not None:
             parts.append(
@@ -2122,13 +2393,13 @@ class BotCommandService:
                     ticks=inputs["movementRemainingTicks"],
                 )
             )
+        elif inputs.get("movement"):
+            parts.append(f"move {inputs['movement']}")
         for action, state in (inputs.get("actions") or {}).items():
             target = state.get("target")
-            if state.get("remainingTicks") is None and state.get("holdTicks") is None and target is None:
-                continue
             words = [action]
-            if target is not None:
-                words.append(_selector_text(target))
+            if target is not None and _target_text(target):
+                words.append(_target_text(target))
             words.append(str(state.get("mode")))
             if state.get("mode") == "interval":
                 words.append(str(state.get("intervalTicks")))
@@ -2139,7 +2410,8 @@ class BotCommandService:
             if state.get("remainingTicks") is not None:
                 words.append(tr(lang, "{ticks} ticks left", ticks=state["remainingTicks"]))
             parts.append(" ".join(words))
-        return tr(lang, "timed: {inputs}", inputs=", ".join(parts)) if parts else None
+        parts.extend(flag for flag in ("sprint", "sneak") if inputs.get(flag))
+        return tr(lang, "inputs: {inputs}", inputs=", ".join(parts)) if parts else None
 
     def _await_look(self, status, yaw, pitch):
         """Wait until BDS reports the rotation ``look`` asked for (BOT-029); return the observed ``(yaw, pitch)``.

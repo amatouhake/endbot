@@ -6,6 +6,12 @@ const ACTIONS = new Set(['jump', 'attack', 'use', 'interact'])
 const TARGETED_ACTIONS = new Set(['attack', 'interact'])
 const DIRECTIONS = new Set(['forward', 'backward', 'left', 'right'])
 
+// A supplied-target job ends unless its controller renews it this often, so
+// losing the controller cannot leave the Bot waiting for clicks forever.
+const SUPPLIED_LEASE_TICKS = 200
+// A repeat that found no target for this long reports itself as waiting.
+const WAITING_TICKS = 40
+
 function validTicks (value) {
   return Number.isSafeInteger(value) && value >= 1 && value <= 72_000
 }
@@ -36,19 +42,26 @@ export class InputState {
   // `use continuous`: that legacy timed use starts at its first air use so a
   // deferred press cannot eat the charge. holdTicks presses use for that many
   // transactions per trigger; the session releases it and calls finishHold.
-  // `target` ({runtimeId} or {type}) re-aims every trigger at the nearest match;
-  // `count` ends the action after that many triggers reached an entity.
+  // `target` ({runtimeId} or {type}) re-aims every trigger at the nearest match.
+  // A `{supplied, label}` target is chosen outside the runtime: each trigger
+  // marks a click due, and the controller supplies it (a block or an entity)
+  // and renews the job's lease while it runs.
+  // `count` ends the action after that many triggers took effect: a jump that
+  // left the ground, or an attack or interaction that reached its target.
   // `reason` is why a running job of this action ends when this call stops it.
   setAction (action, mode = 'once', intervalTicks = undefined, durationTicks = undefined, holdTicks = undefined,
     target = undefined, count = undefined, reason = 'stopped') {
     if (!ACTIONS.has(action)) throw new Error(`Unsupported action: ${action}`)
     if (action === 'interact' && mode !== 'stop' && target === undefined) {
-      throw new Error('Repeated interact needs an entity target')
+      throw new Error('Repeated interact needs a target')
     }
     if (target !== undefined && !TARGETED_ACTIONS.has(action)) throw new Error('Only attack and interact take a target')
-    if (count !== undefined && (target === undefined || mode === 'once' || mode === 'stop' ||
-        !Number.isSafeInteger(count) || count < 1 || count > 10_000)) {
-      throw new Error('Count requires a target, continuous or interval, and an integer from 1 to 10000')
+    if (target?.supplied && (action !== 'interact' || mode === 'once')) {
+      throw new Error('A supplied target needs interact with continuous or interval')
+    }
+    if (count !== undefined && (action === 'use' || mode === 'once' || mode === 'stop' ||
+        !Number.isSafeInteger(count) || count < 1 || count > 72_000)) {
+      throw new Error('Count requires jump, attack or interact, continuous or interval, and an integer from 1 to 72000')
     }
     if (!['once', 'continuous', 'interval', 'stop'].includes(mode)) throw new Error(`Unsupported action mode: ${mode}`)
     if (durationTicks !== undefined && (mode === 'once' || mode === 'stop' || !validTicks(durationTicks))) {
@@ -79,7 +92,31 @@ export class InputState {
       ...(durationTicks !== undefined && !legacyTimedUse ? { endTick: this.tick + 1 + durationTicks } : {}),
       ...(holdTicks === undefined ? {} : { holdTicks }),
       ...(target === undefined ? {} : { target: { ...target } }),
+      ...(target?.supplied ? { leaseTicks: 0 } : {}),
       ...(count === undefined ? {} : { remaining: count }) })
+  }
+
+  // The controller of a supplied-target job calls this on every poll; false
+  // means that job is no longer the running one.
+  renewSupplied (action, revision) {
+    const state = this.actions.get(action)
+    if (!state?.target?.supplied || state.revision !== revision) return false
+    state.leaseTicks = 0
+    return true
+  }
+
+  // Claim the click a supplied-target job is waiting for; false when none is due.
+  takeDue (action, revision) {
+    const state = this.actions.get(action)
+    if (!state?.due || state.revision !== revision) return false
+    state.due = false
+    return true
+  }
+
+  // One trigger found nothing to act on; a later hit clears it.
+  missed (action, revision) {
+    const state = this.actions.get(action)
+    if (state && state.revision === revision && state.missedAt === undefined) state.missedAt = this.tick
   }
 
   actionTarget (action) { return this.actions.get(action)?.target }
@@ -101,10 +138,12 @@ export class InputState {
     for (const [action, state] of this.actions) if (state.target !== undefined) this.#endAction(action, reason)
   }
 
-  // One trigger reached an entity; a counted action ends at zero.
+  // One trigger took effect; a counted action ends at zero.
   countHit (action, revision) {
     const state = this.actions.get(action)
-    if (!state || state.revision !== revision || state.remaining === undefined) return
+    if (!state || state.revision !== revision) return
+    state.missedAt = undefined
+    if (state.remaining === undefined) return
     state.remaining -= 1
     if (state.remaining <= 0) this.#endAction(action, 'count reached')
   }
@@ -200,8 +239,14 @@ export class InputState {
         this.#endAction(action, 'duration elapsed')
         continue
       }
+      if (state.target?.supplied && ++state.leaseTicks >= SUPPLIED_LEASE_TICKS) {
+        this.#endAction(action, 'controller timed out')
+        continue
+      }
       if (this.tick < state.nextTick) continue
-      triggered.push(action)
+      // A supplied target is clicked when its controller answers, not this tick.
+      if (state.target?.supplied) state.due = true
+      else triggered.push(action)
       if (state.mode === 'once' && state.holdTicks !== undefined) state.nextTick = Infinity
       else if (state.mode === 'once') this.#endAction(action, 'completed')
       else state.nextTick = this.tick + state.interval
@@ -233,6 +278,8 @@ export class InputState {
         ...(state.holdTicks === undefined ? {} : { holdTicks: state.holdTicks }),
         ...(state.target === undefined ? {} : { target: state.target }),
         ...(state.remaining === undefined ? {} : { remainingCount: state.remaining }),
+        ...(state.due ? { due: true } : {}),
+        ...(state.missedAt !== undefined && this.tick - state.missedAt >= WAITING_TICKS ? { waiting: true } : {}),
         ...(state.durationTicks === undefined && state.endTick === undefined ? {} : {
           remainingTicks: state.endTick === undefined ? state.durationTicks : state.endTick - this.tick - 1
         })

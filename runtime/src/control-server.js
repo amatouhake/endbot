@@ -126,6 +126,7 @@ export class ControlServer {
       case 'hold': return this.lifecycle.hold(params.name, params.item)
       case 'radius': return this.lifecycle.radius(params.name, params.value)
       case 'interact': return this.lifecycle.interact(params.name, params)
+      case 'supply': return this.lifecycle.supply(params.name, { job: params.job, block: params.block, entity: params.entity })
       case 'entities': return this.lifecycle.entities(params.name, { runtimeId: params.runtimeId, type: params.type })
       case 'interactEntity': return this.lifecycle.interactEntity(params.name, { runtimeId: params.runtimeId, type: params.type })
       case 'attackEntity': return this.lifecycle.attackEntity(params.name, { runtimeId: params.runtimeId, type: params.type })

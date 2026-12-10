@@ -82,6 +82,8 @@ class AsyncCommandRunner:
 
         for event in self._service.poll_mining(authorize) or ():
             self.publish(event)
+        for event in self._service.poll_inputs(authorize) or ():
+            self.publish(event)
 
     def publish(self, event: Event) -> None:
         """Deliver an Event to its sinks: the console log in English, then its principal's chat."""

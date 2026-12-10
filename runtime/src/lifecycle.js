@@ -20,6 +20,14 @@ function entitySelector ({ runtimeId, type } = {}) {
   return { runtimeId, type }
 }
 
+// A target the controller resolves per click; the label is only what status shows.
+function suppliedTarget ({ label } = {}) {
+  if (typeof label !== 'string' || label.length < 1 || label.length > 96 || /[\x00-\x1f]/.test(label)) {
+    throw new Error('Invalid supplied target label')
+  }
+  return { supplied: true, label }
+}
+
 export class BotLifecycle extends EventEmitter {
   constructor ({ store, sessionFactory, chunkRadius, reconnect = {}, timers = globalThis }) {
     super()
@@ -246,7 +254,7 @@ export class BotLifecycle extends EventEmitter {
   }
 
   action (name, action, mode, intervalTicks, durationTicks, holdTicks, target = undefined, count = undefined) {
-    const selector = target === undefined ? undefined : entitySelector(target)
+    const selector = target === undefined ? undefined : target?.supplied === true ? suppliedTarget(target) : entitySelector(target)
     const { profile, state } = this.#requireOnline(name)
     state.inputs.setAction(action, mode, intervalTicks, durationTicks, holdTicks,
       selector && Object.fromEntries(Object.entries(selector).filter(([, value]) => value !== undefined)), count)
@@ -284,6 +292,22 @@ export class BotLifecycle extends EventEmitter {
     const { profile, state } = this.#requireOnline(name)
     state.session.interactBlock(interaction)
     return this.#status(profile)
+  }
+
+  // The controller of a supplied-target interact job renews its lease here on
+  // every poll and passes the click the job waits for: a resolved block, or an
+  // entity under the crosshair. `current` is false once that job has ended.
+  supply (name, { job, block, entity } = {}) {
+    if (!Number.isSafeInteger(job)) throw new Error('Invalid job')
+    if (block !== undefined && entity !== undefined) throw new Error('Supply a block or an entity, not both')
+    const { profile, state } = this.#requireOnline(name)
+    const current = state.inputs.renewSupplied('interact', job)
+    if (current && block !== undefined) state.session.interactBlock({ ...block, job })
+    if (current && entity !== undefined) {
+      state.session.interactEntity({ ...entitySelector({ runtimeId: entity.runtimeId }), job })
+    }
+    if (current && (block !== undefined || entity !== undefined)) state.session.applyInputs(state.inputs)
+    return { ...this.#status(profile), current }
   }
 
   entities (name, selector = {}) {
@@ -336,6 +360,8 @@ export class BotLifecycle extends EventEmitter {
       else state.session.startMining(parameters)
       state.inputs.setAction('attack', 'stop', undefined, undefined, undefined, undefined, undefined, 'mining started')
       state.inputs.setAction('use', 'stop', undefined, undefined, undefined, undefined, undefined, 'mining started')
+      // A repeating interact turns the Bot and uses its hand, like attack and use.
+      state.inputs.setAction('interact', 'stop', undefined, undefined, undefined, undefined, undefined, 'mining started')
       state.inputs.setMovement('stop', undefined, 'mining started')
       if (parameters.yaw !== undefined && parameters.pitch !== undefined) state.inputs.setLook(parameters.yaw, parameters.pitch)
       state.session.applyInputs(state.inputs)

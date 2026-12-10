@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md a3979b8612e3ca5eb78eb1e580fa9a5778d8c823 -->
+<!-- source: docs/SCRIPTING.md 073b50b8888bca3f7fc24f643594920ecbd3e87d -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -895,6 +895,7 @@ runtime に届かないと、後片付けができないことがあります。
 - `ticks` は `for` に対応します。アクションの `interval` は `mode` の代わりになります。
 - テレポートと spawn のオプションは、`yaw,pitch` を組で使うか、プレイヤーには `facing` を使うか、`facingX,facingY,facingZ` をすべて使います。`dimension` は `in` 句になります。
 - 引数 3 つの `look(x, y, z)` は `look at` で、コマンドと同じく Bot からの相対です。引数 1 つの `look(target)` は `look at <player>` で、文字列が `@` で始まるときは `look at @<type|id|nearest>` です。
+- プレイヤーの名前の代わりに `"me"` を渡すと (`tp("me")`、`spawn("me")`、`{facing = "me"}`、`look("me")`)、その実行の主であるプレイヤーを指します。実行を始めたプレイヤー、トリガーならその持ち主です。そのプレイヤーがゲーム内にいる間だけ使えます。いないときや、コンソールが始めた実行では失敗します。
 - ブロックの面は、`interact` でも `destroy` でも、4 つ目の引数か `face` オプションで指定します。`:destroy(x, y, z, "up")` は `:destroy(x, y, z, {face="up"})` と同じです。
 - `sprint` と `sneak` は真偽値を取ります。
 

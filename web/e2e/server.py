@@ -74,6 +74,9 @@ class FakeControl:
         if method == "status":
             return {"name": params.get("name"), "identityId": BOT, "connectionState": "online", "desiredState": "online",
                     "chunkRadius": 5, "vitals": {"hunger": 20}}
+        if method == "entities":
+            # Nothing is near: the list is answered without the world, which this server does not have.
+            return {"name": params.get("name"), "identityId": BOT, "connectionState": "online", "entities": []}
         return {"name": params.get("name"), "identityId": BOT, "connectionState": "online"}
 
 

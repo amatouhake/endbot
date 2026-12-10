@@ -7,6 +7,7 @@ from uuid import UUID
 
 from endbot_core import areas
 from endbot_core.i18n import LocalizedError
+from endbot_core.principal import names_caller
 from endbot_core.script_books import book_pages, fill_book
 from endstone.level import Location
 
@@ -278,13 +279,13 @@ class EndstoneWorld:
                 placement["target"], sender, "spawn at me requires a player command source").location)
         reference = self._snapshot(sender.location) if self._is_player(sender) else None
         resolved = self._resolve_destination(placement, reference)
-        self._aim(resolved, placement, reference)
+        self._aim(resolved, placement, reference, sender)
         self._location(resolved)
         return resolved
 
     def _target_player(self, name, sender, refusal: str):
-        """The player `tp <player>` and `spawn at <player>` name; `me` is whoever sent the command."""
-        if str(name).lower() == "me":
+        """The player a command names in `tp`, `spawn at`, `facing` and `look at`; `me` is whoever sent it."""
+        if names_caller(name):
             if not self._is_player(sender):
                 raise ValueError(refusal)
             return sender
@@ -399,34 +400,36 @@ class EndstoneWorld:
                 reference,
                 default_dimension=bot.location.dimension.name,
             )
-            self._aim(destination, parameters, reference)
+            self._aim(destination, parameters, reference, sender)
             location = self._location(destination)
             if not bot.teleport(location):
                 raise RuntimeError("Endstone rejected the teleport")
         return f"{location.dimension.name} {location.x:.2f} {location.y:.2f} {location.z:.2f}"
 
-    def _aim(self, destination: dict[str, object], parameters: dict[str, object], reference) -> None:
+    def _aim(self, destination: dict[str, object], parameters: dict[str, object], reference, sender) -> None:
         """Turn a place toward `facing <player>` or `facing <x> <y> <z>`; tp and spawn aim the same way."""
         if "facingTarget" in parameters:
-            target = self.server.get_player(str(parameters["facingTarget"]))
-            if target is None:
-                raise LocalizedError("Player {name} is not online", name=parameters["facingTarget"])
+            target = self._target_player(
+                parameters["facingTarget"], sender, "facing me requires a player command source")
             # Feet to feet is eyes to eyes: both stand 1.62 above.
             destination["rotation"] = self._facing(destination["coordinates"], self._coordinates(target.location))
         elif "facingCoordinates" in parameters:
             facing = self._resolve_coordinates(parameters["facingCoordinates"], reference)
             destination["rotation"] = self._facing(self._eye(destination["coordinates"]), facing)
 
-    def look_at(self, identity_id: str, coordinates: list[object] | dict[str, object]) -> tuple[float, float]:
-        """Yaw and pitch from the Bot's eyes to a point, or to the eyes of ``{"player": name}``."""
+    def look_at(self, identity_id: str, coordinates: list[object] | dict[str, object],
+                sender=None) -> tuple[float, float]:
+        """Yaw and pitch from the Bot's eyes to a point, or to the eyes of ``{"player": name}``.
+
+        ``sender`` is who `look at me` means; no other look needs one.
+        """
         bot = self.server.get_player(UUID(identity_id))
         if bot is None:
             raise ValueError("Bot is not present in the world")
         eyes = self._eye(self._coordinates(bot.location))
         if isinstance(coordinates, dict):
-            player = self.server.get_player(str(coordinates["player"]))
-            if player is None:
-                raise LocalizedError("Player {name} is not online", name=coordinates["player"])
+            player = self._target_player(
+                coordinates["player"], sender, "look at me requires a player command source")
             return self._facing(eyes, self._eye(self._coordinates(player.location)))
         return self._facing(eyes, self._resolve_coordinates(coordinates, bot.location))
 

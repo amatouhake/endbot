@@ -126,6 +126,17 @@ export function formShapes(shapes: Variant[]): Variant[] {
     && other.positional.length < item.positional.length && asked(other) === named(item)));
 }
 
+/**
+ * Whether choosing the operation runs it at once: it has one shape, and nothing must be typed or picked first.
+ * `entities` is such a one though it has inputs: its type and limit only narrow the list, so the list comes with
+ * one click and the form stays under it for a narrower one. A mode is a choice to make first.
+ */
+export function runsAtOnce(shapes: Variant[]): boolean {
+  const only = shapes.length === 1 ? shapes[0] : undefined;
+  return only !== undefined && only.positional.length === 0 && modesOf(only).length === 0
+    && operationFields(only, null).every((field) => !field.required);
+}
+
 /** The params of the typed operation a form sends. `interval` is said by its own clause, so it is no mode word. */
 export function operationParams(fields: Field[], mode: Mode | null, values: Record<string, any>): Record<string, unknown> {
   const given: Record<string, unknown> = mode && mode !== "interval" ? { mode } : {};

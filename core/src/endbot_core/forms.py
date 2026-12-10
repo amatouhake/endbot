@@ -24,7 +24,7 @@ FACES = ("down", "up", "north", "south", "west", "east")
 FLAG_CHOICES = ("no change", "on", "off")
 TELEPORT_COORDINATES = "coordinates below"
 # The dimension choices of the spawn and teleport forms, with the word `in <dimension>` takes.
-PLACE_DIMENSIONS = (("Default (where the command puts it)", None), ("Overworld", "overworld"),
+PLACE_DIMENSIONS = (("Not specified", None), ("Overworld", "overworld"),
                     ("Nether", "nether"), ("The End", "the_end"))
 # Formatting codes that render as nothing, put before the label of a TextInput that wants several lines.
 # The optional Endbot UI resource pack (ui-pack/) shows such inputs as a tall field that keeps line breaks;
@@ -267,7 +267,7 @@ def bot_screen(
     lifecycle = [
         Button(label("Resume (where it was)"), run((name, "resume"))),
         Button(label("Spawn here"), run((name, "spawn"))),
-        Button(label("Spawn at coordinates..."),
+        Button(label("Spawn at..."),
                Show(spawn_at_modal(name, lang, tuple(p for p in players if p != name)))),
         Button(label("Reconnect"), run((name, "reconnect"))),
         Button(label("Despawn..."), Show(despawn_confirm(name, lang))),
@@ -318,7 +318,9 @@ def bot_screen(
                     Button(label("Look around..."), category(
                         "look around",
                         Button(label("Looking at"), run((name, "target"))),
-                        Button(label("List nearby entities..."), Show(entities_modal(name, lang))),
+                        # One tap lists them all; a type or another limit is the second button's form to ask.
+                        Button(label("List nearby entities"), run((name, "entities"))),
+                        Button(label("List entities by type..."), Show(entities_modal(name, lang))),
                         Button(label("Entity details..."), Show(entity_details_modal(name, lang))),
                         Button(label("Block info..."), Show(block_modal(name, lang))),
                         Button(label("Find blocks..."), Show(find_blocks_modal(name, lang))),

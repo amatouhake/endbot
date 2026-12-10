@@ -583,7 +583,7 @@ class GroupCommandService(BotCommandService):
                     if command.operation == "look" and "yaw" not in command.parameters:
                         # Every `look at ...` form becomes this member's own angles before the batch.
                         pinned = _MemberControl(self.control, identity, lambda: self._check(sender))
-                        yaw, pitch = self._look_angles(pinned, identity, member.name, command.parameters)
+                        yaw, pitch = self._look_angles(pinned, identity, member.name, command.parameters, sender)
                         member = replace(member, parameters={"yaw": yaw, "pitch": pitch})
                     requests.append({"method": member.operation, "params": {
                         **member.parameters, "name": member.name, "expectedIdentityId": identity,

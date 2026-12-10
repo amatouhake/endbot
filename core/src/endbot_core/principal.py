@@ -62,6 +62,14 @@ class Principal:
         return self.console or self.role != "controller"
 
 
+def names_caller(name: object) -> bool:
+    """Whether a word given in place of a player's name is `me`: whoever sent the command.
+
+    One rule for `tp me`, `spawn at me`, `facing me` and `look at me`, in any case.
+    """
+    return str(name).lower() == "me"
+
+
 def as_job(principal):
     """The principal a job keeps once its command returned.
 

@@ -137,7 +137,7 @@ JA: dict[str, str] = {
     "Members {count}, online {online}": "メンバー {count} 体、オンライン {online} 体",
     "Members {count} - page {page}/{pages}. Open a member for individual operations.":
         "メンバー {count} 体 - {page}/{pages} ページ。各メンバーを開くと単体操作ができます。",
-    "Spawn at coordinates...": "座標を指定してスポーン...",
+    "Spawn at...": "場所を指定して出す (spawn at)...",
     "Status": "状態を表示",
     "List inventory": "持ち物を表示",
     "inventory: {items}": "持ち物: {items}",
@@ -898,7 +898,7 @@ JA: dict[str, str] = {
     "automatic": "自動",
     "Destination": "行き先",
     "Dimension (for coordinates)": "ディメンション (座標のとき)",
-    "Default (where the command puts it)": "既定 (コマンドが決める場所)",
+    "Not specified": "指定しない",
     "Overworld": "オーバーワールド",
     "Nether": "ネザー",
     "The End": "ジ・エンド",
@@ -1360,6 +1360,8 @@ JA.update({
     "Spawn accepts no arguments or: at <player>, at <x> <y> <z> ...":
         "spawn は引数なしか at <player>、at <x> <y> <z> ... で使います",
     "spawn at me requires a player command source": "spawn at me はプレイヤーだけが使えます",
+    "facing me requires a player command source": "facing me はプレイヤーだけが使えます",
+    "look at me requires a player command source": "look at me はプレイヤーだけが使えます",
     "look at <player> or @<entity> turns once toward where it is now; it does not follow.":
         "look at <player> と @<entity> は、その時点の相手の位置に一度だけ向きます。追いかけ続けることはありません。",
     "Or look at x y z, a player or @entity (overrides the sliders; ~ is relative to the Bot)":
@@ -1373,7 +1375,7 @@ JA.update({
         "@<type> を付けるとその種類だけを表示します。limit で件数を指定します (省略すると 10 件)。",
     "Chat names the first 10 and counts the rest; a script gets them all.":
         "チャットには最初の 10 件を表示し、残りは件数だけを示します。スクリプトにはすべて渡します。",
-    "List nearby entities...": "近くのエンティティを一覧表示...",
+    "List entities by type...": "種類を指定してエンティティを一覧表示...",
     "Entity type (blank lists every type)": "エンティティの種類 (空欄ならすべての種類)",
     "How many to list, 1-64 (blank is 10)": "表示する件数、1-64 (空欄なら 10)",
     "Enter one entity type": "エンティティの種類を1つ入力してください",

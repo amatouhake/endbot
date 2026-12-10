@@ -26,7 +26,7 @@ from endbot_core.ownership import (
     ownership_label,
     ownership_text,
 )
-from endbot_core.principal import as_job
+from endbot_core.principal import as_job, names_caller
 
 
 class CommandSyntaxError(LocalizedError):
@@ -2460,7 +2460,8 @@ class BotCommandService:
                 yaw, pitch = command.parameters["yaw"], command.parameters["pitch"]
             else:
                 status = control.request("status", name=command.name)
-                yaw, pitch = self._look_angles(control, status["identityId"], command.name, command.parameters)
+                yaw, pitch = self._look_angles(control, status["identityId"], command.name, command.parameters,
+                                               sender)
             result = control.request("look", name=command.name, yaw=yaw, pitch=pitch)
             observed = self._await_look(result, yaw, pitch)
             if observed is not None:
@@ -2661,13 +2662,18 @@ class BotCommandService:
         parts.extend(flag for flag in ("sprint", "sneak") if inputs.get(flag))
         return tr(lang, "inputs: {inputs}", inputs=", ".join(parts)) if parts else None
 
-    def _look_angles(self, control, identity_id: str, name: str, parameters: dict) -> tuple[float, float]:
+    def _look_angles(self, control, identity_id: str, name: str, parameters: dict,
+                     sender=None) -> tuple[float, float]:
         """The yaw and pitch a `look at ...` form means, from where the Bot and what it names are now."""
         if "targetCoordinates" in parameters:
             return self.world.look_at(identity_id, parameters["targetCoordinates"])
         if "targetPlayer" in parameters:
             # In place of coordinates, a name is that player's eyes, as `tp ... facing <player>` turns.
-            return self.world.look_at(identity_id, {"player": parameters["targetPlayer"]})
+            target = {"player": parameters["targetPlayer"]}
+            if names_caller(parameters["targetPlayer"]):
+                # `look at me`: only this look needs to know who asked, as `tp me` does.
+                return self.world.look_at(identity_id, target, sender)
+            return self.world.look_at(identity_id, target)
         # An entity: the runtime picks it as `entity @...` does, and BDS knows where it is.
         selector = {key: parameters[key] for key in ("runtimeId", "type") if key in parameters}
         entities = control.request("entities", name=name, **selector)["entities"]

@@ -370,11 +370,14 @@ Move a Bot to a player, coordinates, or another dimension.
 - Dimensions: `overworld`, `nether` and `end` (their Minecraft namespaced IDs), or a raw namespaced ID.
 - `in <dimension>` comes last, as in `spawn`. The dimension may also lead: `tp in <dimension> <x> <y> <z>` and
   `spawn in <dimension> at <x> <y> <z>` mean the same.
-- The **Teleport...** and **Spawn at coordinates...** forms have a **Dimension** list for coordinates. Its first
-  choice writes no `in <dimension>`; with a player chosen as the destination it is not used.
+- The **Teleport...** and **Spawn at...** forms have a **Dimension** list for coordinates. Its first
+  choice, **Not specified**, writes no `in <dimension>`; with a player chosen as the destination the list is not
+  used.
 - `~` in the destination and in `facing` are measured from the same moment.
 - `facing <yaw> <pitch>` sets the angles ([Looking](#looking)). `facing <x> <y> <z>` turns the Bot's eyes to that
   point, and `facing <player>` to that player's eyes. One word after `facing` is always a player's name.
+- `me` in place of a player's name is you, wherever a player is named: `tp me`, `spawn at me`, `facing me` and
+  `look at me`. It needs you in the game, so the server console is refused.
 - `facing` and `in <dimension>` mean the same in `spawn` and `tp`, and go together:
   `tp 100 64 -20 facing Steve in nether`.
 - `tp` also takes the angles without the word: `tp <x> <y> <z> <yaw> <pitch>`.
@@ -468,7 +471,8 @@ Turn the Bot to an angle, or toward a point, a player or an entity.
   or `target` after it therefore acts on the block that holds the point. Whole numbers are a block's corner: name a
   point inside the block, such as `1.5 64.5 2.5` for the block at `1 64 2`.
 - `look at <player>` turns to that player's eyes, as `tp ... facing <player>` does; the player must be online. One
-  word after `at` is a player's name unless it starts with `@`.
+  word after `at` is a player's name unless it starts with `@`, and `look at me` turns to you, as `tp me` comes to
+  you.
 - `look at @<type|id|nearest>` picks an entity the way [`entity @...`](#looking-around) does, within 16 blocks, and
   aims half a block above its feet, where `attack @...` and `interact @...` aim.
 - Both turn once, toward where the player or entity is at that moment. The Bot does not keep following.
@@ -1002,6 +1006,8 @@ Notes on `entities`:
 - `limit` is how many to list, from 1 to 64. A chat reply names the first 10 and counts the rest as `(+N)`; a
   script gets every entry.
 - One entity is [`entity @<type|id|nearest>`](#entities-and-vehicles); `entities` takes no id and no `nearest`.
+- In the menu, **List nearby entities** is the plain `entities` in one tap, and **List entities by type...** asks
+  the type and the limit. On the web, the `entities` button lists at once and leaves both inputs open under it.
 
 Notes on `blocks`:
 
@@ -1206,7 +1212,8 @@ Link your own account to the Endbot web from the game.
 - The web must be enabled on the server.
 - A new code replaces an earlier one.
 - Unlinking leaves the controller grant as it is.
-- On the web, "To my position" in Teleport is `tp me`; it works while you are online in the game.
+- On the web, "To my position" in Teleport is `tp me`; it works while you are online in the game. So does `me` typed
+  as the target of `look at`.
 
 How the web works: [WEB.md](WEB.md).
 

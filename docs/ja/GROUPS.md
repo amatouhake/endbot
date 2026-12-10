@@ -1,4 +1,4 @@
-<!-- source: docs/GROUPS.md a1567681a632d7e76e716c2b76012a927694065e -->
+<!-- source: docs/GROUPS.md ee99f214fadabf120b9495c97ea46f56b8047962 -->
 
 <a id="shared-bot-groups"></a>
 # 共有の Bot グループ

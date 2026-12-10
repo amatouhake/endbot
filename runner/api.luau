@@ -277,6 +277,20 @@ function watch(kind, filter)
         end,
     })
 end
+-- The world itself rather than one Bot's view of it (#306 Q-C10). Each returns a result table:
+-- `world.time()` gives data = {time = 0..23999, phase = "day"|"sunset"|"night"|"sunrise"}, the fields of a
+-- world.time occurrence; `world.players()` gives data = {players = {names}}, human players only, and needs
+-- requires { "observe.presence" }.
+world = table.freeze({
+    time = function()
+        ready()
+        return request({type = "worldTime"}).result
+    end,
+    players = function()
+        ready()
+        return request({type = "worldPlayers"}).result
+    end,
+})
 local target
 target = function(name, isGroup)
     ready()
@@ -308,8 +322,11 @@ target = function(name, isGroup)
         return request({type = "waitOnline", target = name, timeout = ticks}).result
     end
     if isGroup then
+        -- The member handles in membership order. For a Group that does not exist: nil, then the failure an
+        -- operation on it would return ({ok = false, code = "not_found", reason = ...}).
         handle.members = function(self)
             local reply = request({type = "members", target = name})
+            if type(reply.result) == "table" then return nil, reply.result end
             local members = {}
             for i = 1, reply.count do members[i] = target(name .. "[" .. i .. "]", false) end
             return members

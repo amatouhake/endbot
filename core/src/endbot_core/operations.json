@@ -1059,7 +1059,9 @@
     "operation": "operation",
     "watch": "read.world",
     "watchWait": "wait",
-    "watchClose": "wait"
+    "watchClose": "wait",
+    "worldTime": "read.world",
+    "worldPlayers": "read.world"
   },
   "events": {
     "block.change": {
@@ -1095,7 +1097,9 @@
         "from": "block",
         "to": "block",
         "cause": "string",
-        "bot": "string?"
+        "bot": "string?",
+        "fromStates": "states?",
+        "toStates": "states?"
       },
       "guarantee": {
         "class": "persist",

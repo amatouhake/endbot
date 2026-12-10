@@ -140,11 +140,11 @@
           }
         },
         "payload": {
-          "description": "The fields an occurrence carries; ? marks an optional one, and delivery adds kind and missed.",
+          "description": "The fields an occurrence carries; ? marks an optional one, and delivery adds kind and missed. states is a block's states as bot:block() returns them: an object of names to booleans, numbers or strings.",
           "type": "object",
           "additionalProperties": {
             "type": "string",
-            "pattern": "^(integer|number|string|boolean|block|area)\\??$"
+            "pattern": "^(integer|number|string|boolean|block|area|states)\\??$"
           }
         },
         "guarantee": {"$ref": "#/$defs/guarantee"}

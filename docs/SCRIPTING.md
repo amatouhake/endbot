@@ -31,6 +31,7 @@ lists everything a script author needs to look up.
 - [Reading the world](#reading-the-world)
   - [Other queries](#other-queries)
   - [World queries](#world-queries)
+  - [The world itself](#the-world-itself)
   - [Targeting blocks](#targeting-blocks)
   - [Areas](#areas)
 - [Events](#events)
@@ -298,7 +299,7 @@ params {}
 | Capability | Needs `requires` | Covers |
 | --- | --- | --- |
 | `act.bot`, `read.world`, `wait`, `log` | No (naming them changes nothing) | Operating Bots, reading the world, waiting and logging |
-| `observe.presence` | Yes | The `player.join` and `player.leave` [event kinds](#event-kinds) |
+| `observe.presence` | Yes | The `player.join` and `player.leave` [event kinds](#event-kinds), and [`world.players()`](#the-world-itself) |
 | `observe.chat` | Yes | The `player.chat` event kind |
 
 Notes:
@@ -376,8 +377,10 @@ Notes:
 - Group operations include counts in `data`. A partial failure has `ok=false`, and the Group's `code` is its first
   failed member's. Each query row also carries its member's `code`.
 - An operation or a `waitOnline` on a Group that does not exist returns `code="not_found"`, like one on a Bot that
-  does not exist, and the run goes on. Two things still end the run: `group:members()` on a Group that does not
-  exist (it returns handles, not a result), and a Group that is deleted or replaced after the run first used it.
+  does not exist, and the run goes on. `group:members()` on such a Group returns `nil` and then that same failure
+  (`local members, failure = g:members()`; `failure.code == "not_found"`), so check the first value before the
+  loop: iterating `nil` ends the run. A Group that is deleted or replaced after the run first used it still ends
+  the run.
 - Revocation, the run deadline, protocol errors and more than `4 × operations-per-second` messages in one
   second (logs and zero waits count) end the run instead of returning.
 - An operation over `operations-per-second` does not fail: it waits for a free slot, and the run log notes the
@@ -569,6 +572,33 @@ World queries read BDS and count as operations toward the rate limit.
 `blocks(type, x, y, z)` and `{radius = r}` were removed; calling them fails with a message naming
 `blocks(type, {area = area.sphere(r, x, y, z)})`.
 
+### The world itself
+
+`world` asks about the server's world rather than one Bot's view of it, so no Bot has to be online. Each call
+returns a result table like an operation and counts toward the rate limit like a world query.
+
+| Call | `data` |
+| --- | --- |
+| `world.time()` | `time`: the time of day, 0-23999, and `phase`: `day`, `sunset`, `night` or `sunrise`; the fields a [`world.time`](#watches) event carries |
+| `world.players()` | `players`: the names of the human players online, sorted by name. Needs `requires { "observe.presence" }` |
+
+```lua
+requires { "observe.presence" }
+params {}
+local t = world.time()
+if t.ok and t.data.phase == "night" then log("night, at " .. t.data.time) end
+local p = world.players()
+if p.ok then log(#p.data.players .. " online: " .. table.concat(p.data.players, ", ")) end
+```
+
+- While BDS is stopped or the plugin is not linked, both return `ok = false` with `code = "unavailable"`; the run
+  goes on.
+- `world.players()` gives names only, never where a player is or what they carry
+  ([why](PERMISSIONS.md#observation)). Bots are not listed, as `player.join` and `player.leave` leave them to the
+  `bot.*` kinds: a script already knows its Bots by name.
+- A script that calls `world.players()` without `observe.presence` in its `requires {}` ends there with an error
+  naming the capability, as watching `player.join` does. `world.time()` needs no declaration.
+
 ### Targeting blocks
 
 Three questions about a block have one answer each.
@@ -657,7 +687,7 @@ All kinds, their payloads and what delivery each guarantees:
 <!-- BEGIN GENERATED EVENTS -->
 | Kind | Required filters (at least one) | Payload | Guarantee |
 | --- | --- | --- | --- |
-| `block.change` | area: area (max 512 blocks) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string? | At most once, after the fact, in source order. A change that lasts at least 4 ticks is delivered; player-break and player-place are delivered individually. |
+| `block.change` | area: area (max 512 blocks) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string?, fromStates: states?, toStates: states? | At most once, after the fact, in source order. A change that lasts at least 4 ticks is delivered; player-break and player-place are delivered individually. |
 | `player.join` | none | player: string | At most once, after the fact, in source order. Every occurrence is delivered while the source is connected. |
 | `player.leave` | none | player: string | At most once, after the fact, in source order. Every occurrence is delivered while the source is connected. |
 | `player.chat` | none | player: string, message: string | At most once, after the fact, in source order. Every occurrence is delivered while the source is connected. |
@@ -730,9 +760,22 @@ What `data` holds:
 
 | Kind | `data` |
 | --- | --- |
-| `block.change` | `x`, `y`, `z`, `dimension`, `from`, `to`, `cause` (`player-break`, `player-place` or `poll`), and `bot` when a Bot did it. A human player's name is never given |
+| `block.change` | `x`, `y`, `z`, `dimension`, `from`, `to`, `cause` (`player-break`, `player-place` or `poll`), `bot` when a Bot did it, and `fromStates` and `toStates`: the block's states before and after, as `bot:block()` returns `states`. A human player's name is never given |
 | `schedule` | `at`: the local time of the tick that fired |
 | `world.time` | `phase` and `time` (the level time of day, 0-23999); it fires when the day cycle enters another phase |
+
+Block states:
+
+- `from` and `to` are block types, so they are equal when only a state changed: a door or a lever
+  (`open_bit`), a crop (`growth`). Compare the states to tell which way it went:
+
+  ```lua
+  local r = w:wait{timeout = 1200}
+  if r.ok and r.data.toStates and r.data.toStates.open_bit then log("opened") end
+  ```
+
+- A block without states gives `{}`. A field is missing only for a block whose states are too large to report
+  (over 1 KB; no vanilla block), so check it before reading a state. Filters do not take states.
 
 Players and chat:
 
@@ -792,10 +835,22 @@ end
   (`"3"`) are refused. Write the coordinates.
 - Other filters are `name=value`. For `block.change` they are `dimension` (default `overworld`), `from` and `to`.
   Block names may omit `minecraft:`.
+- A `bot=` filter that names no existing Bot is not refused: the trigger is added, and the reply (in chat, after
+  the form's Add and on the web) warns you, because a misspelt name would never match. `player=` is not checked,
+  since the player may only be offline. A Bot renamed later is not followed: the filter keeps the old name.
 - `--` separates the script arguments, which are stored as strings exactly as `/botscript run` takes them.
 - The name defaults to the script name.
 - A trigger is private unless `visibility=shared`, which only makes it visible in other people's `list` and `show`;
   it does not let them change it.
+
+Changing a trigger:
+
+- Only its policy (`trigger set`) and its visibility (`trigger visibility`) can be changed. The web offers the same
+  two; the trigger screen in the menu offers neither, so type the commands there.
+- Its kind, filter, script, arguments and name are fixed when it is added. To change one, remove the trigger and add
+  it again.
+- Renaming a script does not carry its triggers. Each one still names the old script and is paused as
+  `script unavailable` at its next occurrence; remove it and add it again for the new name.
 
 Addressing:
 
@@ -832,7 +887,7 @@ concurrent-run limit.
 | --- | --- |
 | `declaration grew` | The script's declaration grows |
 | `arguments no longer valid` | Its parameters no longer accept the stored arguments |
-| `script unavailable` | Its owner can no longer run the script |
+| `script unavailable` | Its owner can no longer run the script, or the script was deleted or renamed |
 | `script changed` | Someone else's script it runs gets a new revision |
 | `owner revoked` | The owner's access is revoked; the trigger is disabled. A regrant does not re-enable it by itself; after a regrant, `trigger enable` arms it again |
 
@@ -849,6 +904,11 @@ concurrent-run limit.
 
 - After an endbotd restart, armed triggers come back with their state, stats and last start, so the cooldown holds.
   The minute window starts empty, and `lastGap` records the gap.
+- A `schedule` trigger's `every` countdown goes on across an endbotd restart: it waits for the rest of its
+  interval, not a whole one. If the interval came due while endbotd was stopped, the trigger starts once, however
+  many intervals were missed, as soon as the plugin is linked again; `event.at` is then the moment it starts, and
+  the next start is a whole interval later. Disabling a trigger ends its countdown, so enabling it counts from
+  then. If the server's clock is set back, the countdown starts again from the new time.
 - A BDS or link restart leaves triggers armed, but no run starts while the link is down; those occurrences are
   counted as skipped.
 - Kinds that come from the runtime resume after the runtime comes back.
@@ -857,6 +917,9 @@ concurrent-run limit.
 
 - `[limits] max-triggers-per-controller` (default 8) bounds armed triggers per owner; `0` turns triggers off on the
   server.
+- One owner may store four times that many triggers (32 by default), counting the disabled and paused ones. Adding
+  one over it is refused; remove a trigger first. Triggers already stored are never removed or refused for it. The
+  console has neither limit.
 - A trigger's area counts toward `max-watched-blocks-per-controller` like a watch.
 - Every other run limit applies to triggered runs unchanged.
 
@@ -1003,7 +1066,8 @@ How options map to the typed command:
 
 Notes:
 
-- `group:members()` returns indexed member handles in a fixed membership order.
+- `group:members()` returns indexed member handles in a fixed membership order. For a Group that does not exist it
+  returns `nil` and the failure `{ok = false, code = "not_found", reason = ...}`.
 - Root `list`, `ping` and `help` keep their root meaning.
 - A script `menu()` returns acceptance without opening any UI.
 - `look` (both forms) returns once BDS reports the new rotation, with the observed `{yaw, pitch}` as `data.look`, so a

@@ -27,7 +27,9 @@ import queue
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
+from endbot_core.control import bot_profiles
 from endbot_core.events import Event, reason as reason_data
 from endbot_core.i18n import LocalizedError
 from endbot_core.ownership import owner_key
@@ -37,8 +39,12 @@ from endbot_core.script_store import FILE_OWNER, ScriptChanged
 from endbot_core.trigger_policy import TriggerPolicy
 from endbot_core.trigger_store import Trigger, policy_from
 from endbot_core.watches import check_kind, validate_filter
+from endbotd import schedule
 
 DEFAULT_MAX_TRIGGERS = 8
+# One controller may store this many triggers for each one it may have armed (#306 Q-C9). The armed limit alone
+# left disabled and paused triggers uncounted, so making and disabling in a loop grew triggers.json without bound.
+STORED_PER_ARMED = 4
 # Change notices waiting for a slow listener; beyond this they are dropped (the page re-reads on its next list).
 MAX_NOTICES = 256
 TICK_SECONDS = 0.25
@@ -52,6 +58,8 @@ STATS_NOTICE_SECONDS = 1.0
 # A failed inspection of one revision is remembered this long: a broken script under an armed trigger must not hold
 # the single decision worker for an inspection on every occurrence, while a passing failure is retried soon.
 FAILED_INSPECTION_SECONDS = 60.0
+# After the schedule state file could not be written, the next attempt waits this long; one log line until it works.
+SCHEDULE_STATE_RETRY_SECONDS = 30.0
 
 
 def params_hash(schema) -> str:
@@ -79,7 +87,8 @@ class TriggerEngine:
                  max_triggers: int = DEFAULT_MAX_TRIGGERS,
                  log: Callable[[str, str], None] | None = None,
                  language: Callable[[str], str] = lambda xuid: "en",
-                 monotonic: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time) -> None:
+                 monotonic: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time,
+                 schedule_state: Path | None = None) -> None:
         self.store, self.hub, self.scripts = store, hub, scripts
         self._authorize, self._role, self._linked = authorize, role, linked
         self._grant_revision = grant_revision
@@ -110,6 +119,14 @@ class TriggerEngine:
         self._flushed = time.monotonic()
         self._closed = threading.Event()
         self._thread: threading.Thread | None = None
+        # The next `every` moment of each armed schedule trigger, kept beside triggers.json across a restart
+        # (#306 Q-C3). The file is rebuilt from the armed set, so a trigger that is disabled, paused or removed
+        # loses its entry; it is written only between start() and close(), where the armed set is the truth.
+        self._schedule_file = None if schedule_state is None else schedule.DueFile(schedule_state, self._log)
+        self._schedule_lock = threading.Lock()
+        self._schedule_saved: dict[tuple, tuple] | None = None  # what the file holds; None before start()
+        self._schedule_retry = 0.0
+        self._schedule_failed = False
         # Called outside every lock after a state or stats change is stored (the web's trigger subscription).
         # ``before`` is the trigger as it was when the change may have hidden it from someone (made private).
         self.on_changed: Callable[..., None] | None = None  # (trigger, *, removed: bool, before: Trigger | None)
@@ -119,6 +136,8 @@ class TriggerEngine:
     def start(self) -> TriggerEngine:
         """Arm every armed trigger from the store; their cooldown holds across the restart (E9)."""
         now = self._wall()
+        # Read before anything is armed; with triggers turned off the file is neither read nor written.
+        resumed = self._schedule_file.load() if self._schedule_file is not None and self.max_triggers else {}
         for trigger in self.store.list():
             if trigger.status != "armed":
                 continue
@@ -131,11 +150,13 @@ class TriggerEngine:
             self.store.update(trigger.owner, trigger.name, stats={**trigger.stats, "lastGap": now})
             self._changed(self.store.get(trigger.owner, trigger.name))
             try:
-                self._arm(self.store.get(trigger.owner, trigger.name))
+                self._arm(self.store.get(trigger.owner, trigger.name), resumed=resumed.get(_key(trigger)))
             except LocalizedError as error:
                 # The kind left the registry (a rollback) or the server-wide watched-block limit shrank.
                 self.pause_for(_key(trigger), "kind unavailable" if trigger.kind not in self.hub.kinds
                                else str(error)[:128])
+        if self._schedule_file is not None and self.max_triggers:
+            self._schedule_saved = resumed
         self._thread = threading.Thread(target=self._loop, name="endbotd-triggers", daemon=True)
         self._thread.start()
         return self
@@ -144,6 +165,8 @@ class TriggerEngine:
         self._closed.set()
         self._work.put(None)
         self._notices.put(None)
+        # The due moments as they stand, before the armed set is emptied; nothing writes them after this.
+        self._save_schedules(final=True)
         with self._lock:
             armed, self._armed = self._armed, {}
         for entry in armed.values():
@@ -214,7 +237,37 @@ class TriggerEngine:
         """Wait until every queued change notice was handed to the listener (tests and shutdown)."""
         self._notices.join()
 
-    def _arm(self, trigger: Trigger) -> None:
+    def _save_schedules(self, *, final: bool = False) -> None:
+        """Write the armed schedule triggers' next ``every`` moments when they differ from the file.
+
+        A failure is logged once and tried again later: the file only saves a countdown across a restart.
+        """
+        if self._schedule_file is None:
+            return
+        with self._schedule_lock:
+            if self._schedule_saved is None or (self._closed.is_set() and not final):
+                return  # before start() read the file, or after close() emptied the armed set
+            with self._lock:
+                due = {key: found for key, entry in self._armed.items()
+                       if (found := schedule.due_every(entry["subscription"])) is not None}
+            if due == self._schedule_saved:
+                return
+            now = time.monotonic()
+            if now < self._schedule_retry and not final:
+                return
+            try:
+                self._schedule_file.save(due)
+            except (OSError, ValueError) as error:
+                if not self._schedule_failed:
+                    self._log("warning", f"schedule countdowns were not saved ({type(error).__name__}: {error}); "
+                                         "a restart would start them again")
+                self._schedule_failed = True
+                self._schedule_retry = now + SCHEDULE_STATE_RETRY_SECONDS
+                return
+            self._schedule_failed = False
+            self._schedule_saved = due
+
+    def _arm(self, trigger: Trigger, *, resumed: tuple | None = None) -> None:
         key = _key(trigger)
         last = trigger.stats.get("lastStart")
         elapsed = None if last is None else max(0.0, self._wall() - last)
@@ -234,7 +287,10 @@ class TriggerEngine:
             trigger.kind, trigger.filter,
             lambda item, key=key, generation=generation: self._offer(key, item, generation),
             lambda reason, key=key: self._work.put(("gap", key, reason)), owner=trigger.owner,
-            replaces=None if replaced is None else replaced["subscription"])
+            replaces=None if replaced is None else replaced["subscription"],
+            # After a restart a schedule goes on from its stored due moment; its first firing waits for the link.
+            carried=None if resumed is None or trigger.kind != schedule.KIND
+            else schedule.Resumed(resumed[0], resumed[1], self._linked))
         with self._lock:
             previous = self._armed.pop(key, None)
             queued = previous.get("queue", []) if previous is not None else []
@@ -287,6 +343,7 @@ class TriggerEngine:
         for key, count in overflow.items():
             self._bump(key, "missed", count)
         self._stats_due()
+        self._save_schedules()
         if time.monotonic() - self._flushed >= STATS_FLUSH_SECONDS:
             self._flushed = time.monotonic()
             self.store.flush()
@@ -533,6 +590,26 @@ class TriggerEngine:
             "revision": script.revision, "declaration": list(found.requires), "paramsHash": params_hash(found.schema),
             "grantRevision": principal.grant_revision, "playerId": principal.player_id}
 
+    @property
+    def max_stored(self) -> int:
+        """How many triggers one controller may store, armed or not: ``STORED_PER_ARMED`` times the armed limit."""
+        return self.max_triggers * STORED_PER_ARMED
+
+    def _admit_new(self, principal: Principal, owner: str) -> None:
+        """Refuse a new trigger over the controller's armed or stored limit; the console has neither.
+
+        Only making a trigger is checked. A stored file already over the limit loads, and its triggers are
+        enabled, disabled, changed and removed as before.
+        """
+        if principal.console:
+            return
+        # The stored limit first: over both, disabling one would not make room, removing one does.
+        if self.store.count(owner) >= self.max_stored:
+            raise LocalizedError("A controller may store at most {limit} triggers, armed or not; remove one to add "
+                                 "another", limit=self.max_stored)
+        if self.store.count_armed(owner) >= self.max_triggers:
+            raise LocalizedError("A controller may have at most {limit} armed triggers", limit=self.max_triggers)
+
     def _visible(self, trigger: Trigger, principal: Principal) -> bool:
         return principal.console or trigger.visibility == "shared" or trigger.owner == _owner(principal)
 
@@ -566,8 +643,7 @@ class TriggerEngine:
         if self.max_triggers == 0:
             raise LocalizedError("Triggers are turned off on this server")
         owner = _owner(principal)
-        if not principal.console and self.store.count_armed(owner) >= self.max_triggers:
-            raise LocalizedError("A controller may have at most {limit} armed triggers", limit=self.max_triggers)
+        self._admit_new(principal, owner)
         found_script, _, kind, canonical, approved = self._approve(principal, script, kind, filter_ or {},
                                                                    arguments or [])
         trigger = Trigger(
@@ -576,8 +652,7 @@ class TriggerEngine:
             approved=approved, status="armed", reason=None, policy=policy_from(policy or {}),
             stats={"starts": 0, "missed": 0, "skipped": 0, "lastStart": None, "lastGap": None, "lastError": None})
         with self._admit:
-            if not principal.console and self.store.count_armed(owner) >= self.max_triggers:
-                raise LocalizedError("A controller may have at most {limit} armed triggers", limit=self.max_triggers)
+            self._admit_new(principal, owner)
             self.store.add(trigger)
         try:
             self._arm(trigger)
@@ -587,6 +662,25 @@ class TriggerEngine:
         created = self.store.get(owner, trigger.name)
         self._changed(created)
         return created
+
+    def unknown_bots(self, trigger: Trigger) -> list[str]:
+        """The values of ``trigger``'s ``bot`` filters that name no existing Bot (#306 Q-C2).
+
+        Compared without case, as the filter matches. This is only for a warning when the trigger is made: a
+        misspelt name never matches and nothing else says so. It never refuses, so it is empty when the Bots
+        cannot be read. A ``player`` filter is not checked: the player may simply be offline. A Bot renamed
+        later is not followed.
+        """
+        fields = self.hub.kinds.get(trigger.kind, {}).get("filters", {})
+        names = [value for field, value in trigger.filter.items()
+                 if fields.get(field, {}).get("type") == "bot" and isinstance(value, str)]
+        if not names:
+            return []
+        try:
+            known = {str(bot.get("name", "")).casefold() for bot in bot_profiles(self.scripts.inputs)}
+        except Exception:  # noqa: BLE001 - a warning that cannot be worked out is not given; nothing is refused
+            return []
+        return [name for name in names if name.casefold() not in known]
 
     def enable(self, principal: Principal, name: str, owner: str | None = None, *,
                shown: tuple[str, ...] | None = None) -> Trigger:

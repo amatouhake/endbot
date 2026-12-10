@@ -300,6 +300,13 @@ include them in backups, and never edit them while the server runs.
 
 The `grant-revisions` file is read only when endbotd starts. Versions that predate it ignore it.
 
+`state/trigger-schedules.json` is not a policy file. It keeps the next due moment of each armed `schedule every=`
+trigger, so that a restart of endbotd does not start the countdown again
+([EVENTS.md E9](EVENTS.md#e9-restarts)). endbotd writes it atomically and rebuilds it from the armed triggers.
+Missing or unreadable, it only makes those countdowns start again: endbotd starts, doctor has no check for it, and
+deleting it while Endbot is stopped is safe. Back it up with the rest of `state/`; a restore without it loses
+nothing else. Versions that predate it ignore it.
+
 ### Web accounts
 
 ```text
@@ -434,7 +441,7 @@ chat = false
 | `max-bots-per-controller` | `0` | Bots one controller may own; `0` means no cap | Next start |
 | `reserved-player-slots` | `1` | Server slots kept free for human players | Next start |
 | `max-watches-per-controller` | `32` | Watches across one controller's script runs, 0 to 1024; `0` turns watches off ([SCRIPTING.md](SCRIPTING.md)) | Next start |
-| `max-triggers-per-controller` | `8` | Armed triggers per owner, 0 to 256; `0` turns triggers off | Next start |
+| `max-triggers-per-controller` | `8` | Armed triggers per owner, 0 to 256; `0` turns triggers off. One owner may store four times this many, armed or not; lowering it removes nothing | Next start |
 | `max-watched-blocks-per-controller` | `1024` | Watched positions across one controller's watches and triggers, 0 to 16384; `0` leaves only the server-wide `[events] max-watched-blocks` | Next start |
 
 **`[ui]`**
@@ -796,6 +803,7 @@ setup) or anywhere else (adopted server).
 │  ├─ groups.json            Groups
 │  ├─ scripts.json           stored scripts
 │  ├─ triggers.json          triggers (from the first trigger)
+│  ├─ trigger-schedules.json next due moment per schedule trigger (from the first one; safe to lose)
 │  ├─ migrations.json        store layout marker
 │  ├─ web/                   web accounts, passkeys and sessions (once the web is deployed)
 │  ├─ generated/             files generated from endbot.toml on every start

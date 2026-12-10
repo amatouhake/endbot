@@ -523,6 +523,15 @@ def run_screen(script, schema, groups, bots, origin, lang="en", requires=()):
     return f.ModalScreen(script.name, tuple(controls), build, submit=tr(lang, "Run"), command="botscript", guard=guard)
 
 
+def unknown_bot_text(bot, name, lang="en"):
+    """What whoever made trigger ``name`` is told when its ``bot`` filter names no existing Bot (#306 Q-C2).
+
+    The trigger is made all the same: the command, the form and the web say this after it.
+    """
+    return tr(lang, "No Bot is named {bot}: trigger {name} is armed, but its bot filter matches nothing until a Bot "
+                    "has that name", bot=bot, name=name)
+
+
 def trigger_label(trigger, lang="en"):
     """``name: kind -> script (status)`` as the trigger list shows it."""
     return tr(lang, "{name}: {kind} -> {script} ({status})", name=trigger.name, kind=trigger.kind,

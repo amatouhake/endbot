@@ -112,6 +112,12 @@ class EndbotServiceTests(ServiceHarness):
         self.assertEqual(result["data"], {"kind": "job.finished", "bot": "Miner", "job": "mining",
                                           "reason": "disconnected"})
 
+    def test_schedule_countdowns_are_kept_in_a_file_of_their_own_beside_the_triggers(self):
+        # #306 Q-C3: triggers.json gains no field, so an older endbotd reads it as before.
+        self.assertEqual(self.service.triggers.store.path, self.root / "triggers.json")
+        self.assertEqual(self.service.triggers._schedule_file.path, self.root / "trigger-schedules.json")
+        self.assertFalse((self.root / "trigger-schedules.json").exists())  # nothing to keep: no file
+
     def test_trigger_change_notices_reach_the_web_api_with_removals(self):
         pushed = []
 

@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 34a15759e23a8cf59e04413798ace9c906284195 -->
+<!-- source: docs/COMMANDS.md 136bd17b494813fe39840842a21a854948a0d65f -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -1104,11 +1104,12 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 - `area=` は、`within` と同じ範囲の値を、引用符で囲んだ 1 つの語として受け付けます (`"100 64 200"`、`"0 64 0 3 65 3"`、`"5 of 0 64 0"`)。`except <values>` を付けることもできます。
 - `--` の後はスクリプトの引数です。
 - `trigger set` は `concurrency`、`cooldown` (tick)、`startsPerMinute`、`queue` を受け付けます。
+- トリガーで変更できるのは、ポリシーと公開範囲だけです。種類、フィルター、スクリプト、引数、名前を変えるには、削除して追加し直してください。スクリプトの名前を変えると、そのトリガーは `スクリプトを利用できません` で一時停止します。
 - コンソールは、ほかの持ち主のトリガーを `<owner>/<name>` (表示名か持ち主のキー) で指定します。
 
 オペレーターが決める上限:
 
-- `[limits] max-triggers-per-controller`: 既定は 8。`0` でトリガーを無効にします。
+- `[limits] max-triggers-per-controller`: 作動中のトリガーの上限で、既定は 8。`0` でトリガーを無効にします。保存できるのは、作動中でないものも含めてその 4 倍 (32 個) までです。これを超える `trigger add` は、どれかを削除するまで拒否されます。
 - `max-watched-blocks-per-controller`: 既定は 1024。
 
 一時停止、無効化、ポリシーの既定値: [SCRIPTING.md](SCRIPTING.md#triggers)。

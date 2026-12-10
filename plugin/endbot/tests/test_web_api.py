@@ -383,6 +383,30 @@ class TriggerWebApiTests(unittest.TestCase):
         self.assertEqual((trigger["kind"], trigger["filter"], trigger["status"]),
                          ("schedule", {"every": "10m"}, "armed"))
 
+    def test_create_over_the_stored_limit_is_refused_with_the_commands_words(self):
+        self.engine.max_triggers = 1
+        for index in range(4):
+            self.create(kind="schedule", filter={"every": "10m"}, name=f"t{index}")
+            self.assertEqual(self.ask(type="trigger.disable", name=f"t{index}")["code"], "ok")
+        answer = self.ask(type="trigger.create", script="guard", kind="schedule", filter={"every": "10m"},
+                          arguments=[], name="fifth")
+        self.assertEqual((answer["code"], answer["messages"]), ("invalid_argument", [
+            "A controller may store at most 4 triggers, armed or not; remove one to add another"]))
+
+    def test_create_with_a_bot_filter_that_names_no_bot_answers_ok_with_the_warning(self):
+        # #306 Q-C2: the page shows the first message of an accepted create as its notice.
+        self.inputs.control.bots["Miner"] = {"identityId": "00000000-0000-4000-8000-000000000001",
+                                             "name": "Miner", "desiredState": "online",
+                                             "connectionState": "online"}
+        answer = self.ask(type="trigger.create", script="guard", kind="bot.online", filter={"bot": "Minor"},
+                          arguments=[], name="typo")
+        self.assertEqual((answer["code"], answer["data"]["trigger"]["status"]), ("ok", "armed"))
+        self.assertEqual(answer["messages"], [("No Bot is named Minor: trigger typo is armed, but its bot filter "
+                                               "matches nothing until a Bot has that name")])
+        known = self.ask(type="trigger.create", script="guard", kind="bot.online", filter={"bot": "MINER"},
+                         arguments=[], name="known")
+        self.assertEqual((known["code"], known["messages"]), ("ok", []))
+
     def test_create_lists_and_gets_a_trigger_as_a_plain_object(self):
         self.declaration = Declaration([{"name": "event", "type": "event"}], ("observe.chat",))
         trigger = self.create(visibility="shared", policy={"cooldown": 0})

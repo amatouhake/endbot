@@ -22,7 +22,7 @@ export function parameters(schema, args) {
     if (typeof spec.name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(spec.name)) throw new Error('Invalid script parameter name');
     if (names.has(spec.name)) throw new Error('Duplicate script parameter name');
     names.add(spec.name);
-    if (!['string', 'number', 'boolean', 'bot', 'group', 'pos', 'choice'].includes(spec.type)) throw new Error('Unknown script parameter type');
+    if (!['string', 'number', 'boolean', 'bot', 'group', 'pos', 'choice', 'event'].includes(spec.type)) throw new Error('Unknown script parameter type');
     if (spec.type === 'choice' && (!Array.isArray(spec.choices) || spec.choices.length < 1 || spec.choices.length > 32
       || spec.choices.some(c => typeof c !== 'string' || c.length < 1 || c.length > 64)
       || new Set(spec.choices).size !== spec.choices.length)) throw new Error('Invalid script parameter declarations');
@@ -44,6 +44,10 @@ export function parameters(schema, args) {
       const coordinates = typeof value === 'string' ? value.split(/\s+/).map(Number) : [];
       if (coordinates.length !== 3 || coordinates.some(v => !Number.isFinite(v))) throw new Error(`invalid argument: ${key}`);
       value = Object.fromEntries(['x', 'y', 'z'].map((axis, i) => [axis, coordinates[i]]));
+    } else if (descriptor.type === 'event') {
+      // A trigger fills it with the occurrence; a manual run leaves it out (nil in Luau).
+      if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error(`invalid argument: ${key}`);
+      if (value === undefined) continue;
     } else if (descriptor.type === 'choice') {
       if (!descriptor.choices.includes(value)) throw new Error(`invalid argument: ${key}`);
     } else if (typeof value !== (['bot', 'group'].includes(descriptor.type) ? 'string' : descriptor.type)
@@ -151,7 +155,9 @@ export function startRun(source, args = {}, options = {}) {
         send({ type: 'reply', id: event.id, accepted: true, result });
         return;
       } else if (event.type === 'members') {
-        send({ type: 'reply', id: event.id, accepted: true, count: await options.onMembers?.(event) ?? 0 });
+        // A count, or the failure result of a Group that does not exist.
+        const members = await options.onMembers?.(event) ?? 0;
+        send({ type: 'reply', id: event.id, accepted: true, ...(typeof members === 'number' ? { count: members } : { result: members }) });
         return;
       } else if (event.type === 'waitOnline') {
         send({ type: 'reply', id: event.id, accepted: true, result: await options.onWaitOnline?.(event) ?? { ok: true } });
@@ -160,6 +166,12 @@ export function startRun(source, args = {}, options = {}) {
         if (options.authorize && !await options.authorize(event)) throw new Error('authorization revoked');
         const handler = event.type === 'waitJob' ? options.onWaitJob : options.onWaitMining;
         send({ type: 'reply', id: event.id, accepted: true, result: await handler?.(event) ?? { ok: true, code: 'ok', reason: 'idle', results: [] } });
+        return;
+      } else if (event.type === 'worldTime' || event.type === 'worldPlayers') {
+        const handler = event.type === 'worldTime' ? options.onWorldTime : options.onWorldPlayers;
+        const fallback = event.type === 'worldTime' ? { time: 0, phase: 'day' } : { players: [] };
+        send({ type: 'reply', id: event.id, accepted: true,
+          result: await handler?.(event) ?? { ok: true, code: 'ok', data: fallback } });
         return;
       } else if (event.type === 'watch' || event.type === 'watchWait' || event.type === 'watchClose') {
         const handler = { watch: options.onWatch, watchWait: options.onWatchWait, watchClose: options.onWatchClose }[event.type];

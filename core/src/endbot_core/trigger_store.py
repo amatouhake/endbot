@@ -418,6 +418,12 @@ class TriggerStore:
                 if trigger.owner == owner and trigger.status == "armed"
             )
 
+    def count(self, owner: str) -> int:
+        """Every trigger ``owner`` has stored, armed or not."""
+        _validate_owner(owner)
+        with self._lock:
+            return sum(1 for trigger in self._triggers.values() if trigger.owner == owner)
+
     def _key(self, owner: str, name: str) -> tuple[str, str]:
         _validate_owner(owner)
         _validate_name(name)

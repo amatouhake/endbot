@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING_TUTORIAL.md 933fa75b1b5dba7cb5d3bf455bfbdd7de9e38c94 -->
+<!-- source: docs/SCRIPTING_TUTORIAL.md 9bc794e7bdad93e44a5e8339bb8b363f32429189 -->
 
 <a id="writing-bot-scripts-a-tutorial"></a>
 # Bot のスクリプトを書こう: チュートリアル
@@ -228,7 +228,7 @@ end
 
 `0 64 0` のブロックを壊したり置いたりすると、Bob がオフラインになったり戻ってきたりします。`trigger add` は、まずスクリプトの宣言を見せて、あなたの承認を記録します。`name=...` を付けない限り、トリガーの名前はスクリプトの名前になります。コマンドを使わなくても、`/botscript menu` → **トリガー...** やウェブから同じことができます。
 
-- `a.event` には、起きた出来事の内容が入っています。`block.change` なら、`x`、`y`、`z`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、Bot がしたときは `bot`、そして `missed` (前回始まってから落とした出来事の数) があります。`/botscript run bob_toggle` で手で実行すると `a.event` は `nil` になるので、1 つのスクリプトをどちらの使い方にも使えます。
+- `a.event` には、起きた出来事の内容が入っています。`block.change` なら、`x`、`y`、`z`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、Bot がしたときは `bot`、`fromStates` と `toStates` (変わる前と後のブロックの状態。ドアの `open_bit` など)、そして `missed` (前回始まってから落とした出来事の数) があります。`/botscript run bob_toggle` で手で実行すると `a.event` は `nil` になるので、1 つのスクリプトをどちらの使い方にも使えます。
 - 絞り込み (フィルター) で、トリガーの対象を狭められます。`to=air` はブロックが取り除かれたときだけ、`from=air` はブロックが置かれたときだけ発動します:
 
   ```text
@@ -292,7 +292,7 @@ end
 - **頻繁なイベントは抑えられます。** トリガーが始まるのは 1 分に最大 10 回です (`startsPerMinute`)。それを超えたイベントは飛ばされ (またはキューに入り)、チャットで一度知らされます。トリガーは動き続けます。
 - **一時停止したトリガーは、あなたを待ちます。** トリガーが一時停止するのは、スクリプトが前より多くを求めるようになったとき (`宣言が広がりました`)、引数が変わったとき (`引数が無効になりました`)、あなたが持ち主でないスクリプトをほかのプレイヤーが変更したとき (`他の人のスクリプトが変更されました`) です。そうなったときはチャットで知らされます。内容を確かめてから `/botscript trigger enable <name>` で新しい版を承認してください。自分のスクリプトとオペレーターのスクリプトファイルは、求めるものが増えない限り、自由に編集できます。
 - **あなたとして動きます。** トリガーで始まった実行は、だれがイベントを起こしたかに関係なく、あなたの権限で動きます。コントローラーの権限を失うと、あなたのトリガーは無効になります。権限をもう一度もらっても、自分で有効にするまで無効のままです。
-- **制限。** 有効なトリガーは 8 個まで、監視とトリガーで見張れるブロックは合わせて 1024 個まで、1 回の実行で持てる監視は 16 個までです。これらはオペレーターが `[limits]` で変えられます。
+- **制限。** 有効なトリガーは 8 個まで (無効なものも含めて保存できるのは 32 個まで)、監視とトリガーで見張れるブロックは合わせて 1024 個まで、1 回の実行で持てる監視は 16 個までです。これらはオペレーターが `[limits]` で変えられます。
 
 細かい決まりは[監視](SCRIPTING.md#watches)と[トリガー](SCRIPTING.md#triggers)にあります。
 
@@ -312,6 +312,8 @@ b:waitMining{timeout = 1200}              -- destroy や採掘のジョブを待
 log("text")                               -- チャットとサーバーコンソールに 1 行
 local w = watch("block.change", {area = area.cell(0, 64, 0)})   -- イベントのため込みを始める
 local r = w:wait{timeout = 1200}          -- r.ok と r.data、またはコード "timeout"/"unavailable"
+local t = world.time()                    -- t.data.time (0-23999) と t.data.phase ("day"、"night" など)
+local p = world.players()                 -- p.data.players: 名前の一覧。requires { "observe.presence" } が必要
 ```
 
 ```text

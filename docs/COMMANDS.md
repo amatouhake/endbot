@@ -1188,11 +1188,14 @@ A trigger binds an event kind and filter to a script and starts it for each occu
   `"5 of 0 64 0"`), optionally with `except <values>`.
 - `--` separates the script arguments.
 - `trigger set` takes `concurrency`, `cooldown` (ticks), `startsPerMinute` and `queue`.
+- Only the policy and the visibility of a trigger can be changed. To change its kind, filter, script, arguments or
+  name, remove it and add it again. A renamed script leaves its triggers paused as `script unavailable`.
 - The console addresses another owner's trigger as `<owner>/<name>` (display name or owner key).
 
 Limits set by the operator:
 
-- `[limits] max-triggers-per-controller`: default 8; `0` disables triggers.
+- `[limits] max-triggers-per-controller`: default 8 armed triggers; `0` disables triggers. You may store four times
+  as many (32), armed or not; `trigger add` over that is refused until you remove one.
 - `max-watched-blocks-per-controller`: default 1024.
 
 Pausing, disabling and the policy defaults: [SCRIPTING.md](SCRIPTING.md#triggers).

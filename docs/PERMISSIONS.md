@@ -50,7 +50,7 @@ params { ... }
 | Class | Examples | Governed by |
 | --- | --- | --- |
 | Act | Operate Bots | Roles and ownership |
-| Observe | Public chat, joins and leaves | Data class (below); declaration in scripts |
+| Observe | Public chat, joins and leaves, who is online | Data class (below); declaration in scripts |
 | Amplify and persist | Armed triggers, storage, long runs | Limits; declaration in scripts |
 | External | Network access | Not planned; operator-only if ever added |
 
@@ -104,9 +104,14 @@ The line is what an ordinary player in game can see.
 
 | Data | Examples | Treatment |
 | --- | --- | --- |
-| Public in game | Join and leave messages, public chat, death messages | Available to controllers; scripts declare it |
+| Public in game | Join and leave messages, who is online, public chat, death messages | Available to controllers; scripts declare it |
 | Not normally visible | Other players' positions and inventories | Not provided. Revisit only with a concrete need |
 | Private | `/tell` and other direct messages | Never provided |
+
+- **Who is online** is what the player list shows every player in game. A script that declares `observe.presence`
+  reads it with `world.players()`: the names of the human players, and nothing else about them. Bots are not in
+  it, as they are not in `player.join` and `player.leave`.
+- **The time of day** is the world, not a player: `world.time()` is in the basic set (`read.world`).
 
 ## Triggers
 
@@ -120,7 +125,7 @@ The line is what an ordinary player in game can see.
 
 ## Limits
 
-Per controller: concurrent runs, armed triggers, watches, watched blocks and Bots (`[limits] max-bots-per-controller`,
+Per controller: concurrent runs, armed and stored triggers, watches, watched blocks and Bots (`[limits] max-bots-per-controller`,
 `0` meaning no limit). Server-wide: Bot slots and the reserve for players. Limits are the answer to amplification,
 not extra permissions. The settings are in [OPERATIONS.md](OPERATIONS.md#settings).
 

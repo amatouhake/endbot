@@ -6,3 +6,6 @@ patches/endstone/*.patch text eol=lf
 # The UI pack is zipped from working-tree bytes; keep them identical on every platform so builds stay reproducible.
 ui-pack/** text eol=lf
 ui-pack/**/*.png binary
+
+# The runner loads api.luau within a fixed size bound; keep its bytes the same on every platform.
+runner/api.luau text eol=lf

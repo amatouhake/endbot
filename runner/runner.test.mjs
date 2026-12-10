@@ -160,6 +160,14 @@ test('bounded host replies, memory allocation, and output', async () => {
   assert.match((await output.done).message, /message budget/);
 });
 
+test('the API source fits the runner bound for it, also with CRLF line endings', async () => {
+  // A Windows checkout once made api.luau larger than the bound, and every run ended with "source too large".
+  const source = (await readFile(new URL('./api.luau', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const native = await readFile(new URL('./main.cpp', import.meta.url), 'utf8');
+  const bound = Number(/bootstrap\.size\(\) > (\d+)/.exec(native)[1]);
+  assert.ok(Buffer.byteLength(source.replaceAll('\n', '\r\n')) <= bound);
+});
+
 test('native protocol rejects stale reply ids and host EOF', async () => {
   const bootstrap = await readFile(new URL('./api.luau', import.meta.url), 'utf8');
   for (const mode of ['stale', 'eof']) {
@@ -231,6 +239,52 @@ group(a.group):destroy{mode="continuous",count=64}`;
   assert.deepEqual(events[0].params, {x:1,y:64,z:2});
   assert.deepEqual(events[1].params, {x:3,y:64,z:2});
   assert.deepEqual(events[3].params, {mode:'continuous',count:64});
+});
+
+test('members of a Group that does not exist are nil and the failure an operation returns', async () => {
+  const logs = [];
+  const missing = { ok: false, code: 'not_found', reason: 'Group nogroup does not exist' };
+  const run = startRun(`params {}
+local members, failure = group("#nogroup"):members()
+log(tostring(members) .. " " .. tostring(failure.ok) .. " " .. failure.code .. " " .. failure.reason)
+local found, none = group("#miners"):members()
+log(#found .. " " .. tostring(none))`, {}, { onMembers: e => e.target === '#nogroup' ? missing : 2 });
+  assert.equal((await run.done).type, 'done');
+  for (const event of run.events) if (event.type === 'log') logs.push(event.text);
+  assert.deepEqual(logs, ['nil false not_found Group nogroup does not exist', '2 nil']);
+});
+
+test('world.time() and world.players() return the host\'s result tables and world is frozen', async () => {
+  const logs = [];
+  const requests = [];
+  const run = startRun(`requires { "observe.presence" }
+params {}
+local t = world.time()
+log(tostring(t.ok) .. " " .. t.code .. " " .. t.data.time .. " " .. t.data.phase)
+local p = world.players()
+log(tostring(p.ok) .. " " .. #p.data.players .. " " .. table.concat(p.data.players, ","))
+local down = world.players()
+log(tostring(down.ok) .. " " .. down.code .. " " .. down.reason .. " " .. tostring(down.data))
+assert(not pcall(function() world.time = nil end))
+assert(not pcall(function() world.other = 1 end))`, {}, {
+    onWorldTime: e => { requests.push(e); return { ok: true, code: 'ok', data: { time: 13500, phase: 'night' } }; },
+    onWorldPlayers: e => {
+      requests.push(e);
+      return requests.length === 2 ? { ok: true, code: 'ok', data: { players: ['anna', 'Builder'] } }
+        : { ok: false, code: 'unavailable', reason: 'Endbot service is restarting' };
+    },
+  });
+  assert.equal((await run.done).type, 'done');
+  for (const event of run.events) if (event.type === 'log') logs.push(event.text);
+  assert.deepEqual(logs, ['true ok 13500 night', 'true 2 anna,Builder',
+    'false unavailable Endbot service is restarting nil']);
+  assert.deepEqual(requests.map(e => Object.keys(e).sort()), [['id', 'type'], ['id', 'type'], ['id', 'type']]);
+  assert.deepEqual(requests.map(e => e.type), ['worldTime', 'worldPlayers', 'worldPlayers']);
+  // Before params{} neither is available, like wait and watch.
+  const early = startRun('world.time()\nparams {}', {}, {});
+  const ended = await early.done;
+  assert.equal(ended.type, 'error');
+  assert.match(ended.message, /declare params/);
 });
 
 test('positions are vectors that operations expand, and choices are validated', async () => {
@@ -591,12 +645,29 @@ log("done")`, {}, {
   assert.deepEqual(waits[0].job.ids, {uuid:7});
 });
 
+test('param.event gives the occurrence with its nested block states, and nil in a manual run', async () => {
+  const source = `local a = params { param.event("event") }
+local e = a.event
+if e == nil then log("manual") return end
+log(e.kind .. " " .. e.from .. ">" .. e.to .. " " .. tostring(e.fromStates.open_bit) .. ">"
+    .. tostring(e.toStates.open_bit) .. " " .. e.toStates.direction .. " " .. tostring(next(e.emptyStates)))`;
+  const occurrence = { kind: 'block.change', x: 1, y: 64, z: 2, from: 'minecraft:fence_gate', to: 'minecraft:fence_gate',
+    fromStates: { open_bit: false, direction: 1 }, toStates: { open_bit: true, direction: 1 }, emptyStates: {} };
+  for (const [args, expected] of [[{ event: occurrence },
+    'block.change minecraft:fence_gate>minecraft:fence_gate false>true 1 nil'], [{}, 'manual']]) {
+    const run = startRun(source, args);
+    assert.equal((await run.done).type, 'done');
+    assert.deepEqual(run.events.filter(event => event.type === 'log').map(event => event.text), [expected]);
+  }
+});
+
 test('watch() sends its kind and filter, area values as clause text, and waits and closes by id', async () => {
   const requests = [];
   const run = startRun(`params{}
 local w = watch("block.change", {area = area.box(0, 64, 0, 3, 65, 3):minus(area.cell(1, 64, 1)), to = "air"})
 local r = w:wait{timeout = 40}
 assert(r.ok and r.data.x == 1 and r.missed == 0)
+assert(r.data.fromStates.open_bit == false and r.data.toStates.open_bit == true and r.data.toStates.direction == 1)
 r = w:wait()
 assert(not r.ok and r.code == "timeout")
 w:close()
@@ -609,7 +680,9 @@ log("done")`, {}, {
     onWatch: e => { requests.push(e); return { watch: 7 }; },
     onWatchWait: e => {
       requests.push(e);
-      return { result: e.timeout === 40 ? { ok: true, code: 'ok', reason: 'occurred', data: { kind: 'block.change', x: 1 }, missed: 0 }
+      return { result: e.timeout === 40 ? { ok: true, code: 'ok', reason: 'occurred', missed: 0,
+        data: { kind: 'block.change', x: 1, fromStates: { open_bit: false, direction: 1 },
+          toStates: { open_bit: true, direction: 1 } } }
         : { ok: false, code: 'timeout', reason: 'timeout', missed: 0 } };
     },
     onWatchClose: e => { requests.push(e); return {}; },

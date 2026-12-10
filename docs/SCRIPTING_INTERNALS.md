@@ -86,6 +86,15 @@ is gated by the controller role instead (`Principal` in `core/src/endbot_core/pr
 
 World queries (`target`, `block`, `blocks`) read BDS on the server thread.
 
+### The world itself
+
+- `world.time()` and `world.players()` are host requests (`worldTime` and `worldPlayers` under `hostRequests` in
+  the registry), not operations: they name no Bot, so they have no `/bot` command, form or web control.
+- endbotd asks the plugin over the link (`world_time`, `online_players`), which reads `level.time` and
+  `server.online_players` on the server thread. A player without an XUID is a Bot and is left out.
+- `world.players()` is checked against the run's declaration like a watch: `observe.presence` is the capability of
+  `player.join` in the registry.
+
 ### Areas
 
 Area values are built only by the `area` functions, so a table or a string is refused before anything reaches the

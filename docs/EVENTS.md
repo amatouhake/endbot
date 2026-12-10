@@ -51,7 +51,8 @@ field:
   },
   "require": [["area"]],
   "payload": {"x": "integer", "y": "integer", "z": "integer", "dimension": "string",
-              "from": "block", "to": "block", "cause": "string", "bot": "string?"},
+              "from": "block", "to": "block", "cause": "string", "bot": "string?",
+              "fromStates": "states?", "toStates": "states?"},
   "guarantee": {"class": "persist", "ticks": null, "each": [], "record": "EVENT_MEASUREMENTS.md#block-changes"}
 }
 ```
@@ -66,7 +67,8 @@ field:
   bound (`maxBlocks`) states it here, and every surface enforces it from here. A `bot` or `player` filter compares
   names without regard to case, as commands do. A `dimension` filter takes the spellings commands take and the names
   `status` gives (`Overworld`, `Nether`, `TheEnd`), in any case, and is stored as `overworld`, `nether` or `end`.
-- `payload`: the fields a run sees in `r.data` or `a.event`; `?` marks an optional field.
+- `payload`: the fields a run sees in `r.data` or `a.event`; `?` marks an optional field. `states` is a block's
+  states as `bot:block()` returns them: an object of state names to booleans, numbers or strings.
 
 **Versioning.** Kinds are additive: a released kind may gain optional payload fields and optional filters, never lose
 or retype one. An incompatible change is a new kind name. No per-kind version number: the link already refuses a
@@ -111,6 +113,13 @@ that, `guarantee.class` is one of:
   A watch that would exceed either fails at creation with the limit named.
 - **Who did it** (S1): `cause` is `player-break`, `player-place`, another measured cause, or `poll`; `bot` is set
   when a Bot did it. A human player's name is not in the payload, because it would reveal that player's position.
+- **States** (#306 Q-C7): `fromStates` and `toStates` are the block's states before and after, in the shape
+  `bot:block()` returns `states` (`{}` for a block without states). `from` and `to` are equal when only a state
+  changed (a door, a lever, a crop), and the states tell which way. The plugin reads the states once per block
+  permutation, not on every poll read, so the measured cost of the poll stands. Both fields are optional: one is
+  left out when the block's states are larger than 1024 bytes as JSON (a vanilla block has a handful of short
+  states), so that a full `events` frame of 256 occurrences stays inside the 1 MiB link frame.
+  There is no filter on states; a script compares them.
 
 ### E4. Delivery through the link
 
@@ -167,7 +176,8 @@ w:close()                          -- optional; a watch ends with its run
 
 `state/triggers.json` (`schemaVersion: 1`, atomic writes), registered with the store migration marker and the
 doctor `stores` check ([ENDBOTD.md P7](ENDBOTD.md#p7-stores-live-in-state-and-both-update-directions-carry-them)). Versions before 0.7.0 ignore the unknown file, so a rollback keeps the triggers on disk and simply
-does not run them.
+does not run them. What a `schedule` trigger needs across a restart is kept in a second file,
+`state/trigger-schedules.json` (E9), so that `triggers.json` stays readable by every version that knows it.
 
 ```text
 trigger = { name, owner (identity id), visibility (private|shared),
@@ -182,14 +192,28 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - The script declares `param.event("event")` in `params{}`; binding a script without it is refused. A manual run gets
   `a.event = nil`, so one script works both ways. `a.event` carries the payload, `kind` and `missed`.
 - `arguments` are validated against the params schema at approval, like a form run.
-- Ownership follows PERMISSIONS: the owner edits, enables, disables and removes; `shared` only makes the trigger
-  visible in other people's lists; the console can do everything and reassign owners.
+- A `bot` filter is a name, compared without case (E1). When a trigger is made with one that names no existing
+  Bot, it is made and whoever made it is warned, on every surface: a misspelt name never matches and nothing else
+  would say so. It is never refused, a `player` filter is not checked (the player may be offline), and a Bot
+  renamed later is not followed.
+- Ownership follows PERMISSIONS: the owner enables, disables and removes the trigger and changes its policy and
+  visibility; `shared` only makes the trigger visible in other people's lists; the console can do everything and
+  reassign owners.
+- **Nothing else is edited in place.** A trigger's kind, filter, script, arguments and name are fixed when it is
+  made, on every surface: to change one, remove the trigger and add it again, which approves the script's
+  declaration again. Renaming a script does not carry its triggers: each one still names the old script and is
+  paused `script unavailable` at its next occurrence (E7).
 
 ### E7. Approval, authority and pausing
 
 - **Arming approves.** Creating or enabling a trigger shows the script's declaration (as the run form does,
   [PERMISSIONS.md](PERMISSIONS.md#two-layers-the-person-and-the-script)) and records `approved`. Only someone who may run the script may arm it; `[limits]
   max-triggers-per-controller` (default 8, `0` disables triggers on the server) bounds armed triggers per owner.
+- **Stored triggers are bounded too.** One controller may store four times that limit (32 by default), armed or
+  not: disabled and paused triggers do not count as armed, so without it making and disabling in a loop would grow
+  `triggers.json` without bound. Making a trigger over it is refused with the limit named; the console has neither
+  limit. Only making one is checked: a file already over the limit (after the operator lowered the setting) loads,
+  and its triggers are enabled, disabled, changed and removed as before.
 - **A started run** has the owner's authority intersected with `approved.declaration`, the `trigger` channel and the
   online-independent layer, like any run. It counts toward the owner's concurrent-run limit; at the limit the start
   is skipped and counted.
@@ -202,9 +226,10 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - **Telling the owner** (S18): a pause, a disable by the engine (`owner revoked`) and a start refused at the owner's
   run limit are told to the owner in chat when online and in the Event log; the refusal once until a start succeeds.
   A triggered run that ends cleanly is logged but not shown in chat; any other end is shown as for any run.
-- **Other pauses and disables**: the script deleted or no longer runnable by the owner → paused; the kind no longer in
-  the registry (only possible across a rollback) → paused `kind unavailable`; the owner revoked → disabled, not
-  deleted, and a regrant does not re-enable it by itself (PERMISSIONS Revocation).
+- **Other pauses and disables**: the script deleted, renamed or no longer runnable by the owner → paused
+  `script unavailable`; the kind no longer in the registry (only possible across a rollback) → paused
+  `kind unavailable`; the owner revoked → disabled, not deleted, and a regrant does not re-enable it by itself
+  (PERMISSIONS Revocation).
 
 ### E8. Rate limits and runaway chains
 
@@ -225,14 +250,15 @@ trigger = { name, owner (identity id), visibility (private|shared),
   worker are bounded (1024), and those beyond it are counted in `missed`.
 - Each start passes the `missed` count since the previous start in `a.event.missed`.
 - Changing a policy, or enabling a trigger that is already armed, keeps a `schedule` trigger's `every` countdown, as
-  it keeps the start window and the queue.
+  it keeps the start window and the queue. Disabling, pausing or removing the trigger ends the countdown: armed
+  again, it counts from then.
 - Ordinary run limits (CPU, operation rate, `wall-seconds`) apply to triggered runs unchanged.
 
 ### E9. Restarts
 
 | What restarts | Watches | Triggers |
 | --- | --- | --- |
-| endbotd | End with their runs (run journal, ENDBOTD P6) | Loaded from the store with state, `lastStart` (so cooldown holds) and stats; the minute window restarts empty; `lastGap` is set |
+| endbotd | End with their runs (run journal, ENDBOTD P6) | Loaded from the store with state, `lastStart` (so cooldown holds) and stats; the minute window restarts empty; `lastGap` is set; a `schedule` trigger's `every` countdown goes on |
 | BDS / plugin link | Gap on plugin-sourced watches; runs keep running | Stay armed; no trigger starts while the link is down (skipped, counted); interest set resent after `hello` |
 | runtime | Gap on runtime-sourced watches | Gap recorded; `bot.*` reports resume |
 
@@ -240,6 +266,32 @@ trigger = { name, owner (identity id), visibility (private|shared),
   reconnect), so "on server start" triggers run once per BDS start.
 - With the web enabled and BDS stopped (WEB P10), `schedule` triggers do not start runs: Bot operations would fail
   anyway. They are skipped and counted (S3).
+- **A `schedule` trigger's `every` countdown outlives an endbotd restart.** The next due moment of each armed
+  trigger is kept in `state/trigger-schedules.json`, beside `triggers.json`, which gains no field:
+
+  ```json
+  {"schemaVersion": 1,
+   "schedules": [{"owner": "<owner key>", "name": "tick", "every": 600, "next": 1765432100.25}]}
+  ```
+
+  `every` is the interval in seconds and `next` the due moment in seconds since the epoch. The file is written
+  atomically when a due moment is first set and after each firing, and it is rebuilt from the armed triggers, so a
+  trigger that is disabled, paused or removed has no entry.
+  - After a restart the trigger waits for the rest of its interval, not a whole one. An interval that came due
+    while endbotd was stopped fires once, however many were missed; that occurrence's `at` is the moment it fires,
+    and the next one is a whole interval after it.
+  - Until the plugin has linked for the first time after the restart, a firing that comes due is held and made
+    when it links. Without that it would be due before BDS is back and only be counted as skipped (S3). Once
+    the plugin has linked, nothing is held: with BDS stopped later, firings are skipped and counted, as before.
+  - The file is only a convenience. Missing, unreadable, from another schema version or with an entry that does
+    not fit (another interval than the trigger's), it is ignored with one log line and the countdown starts again
+    at the restart, as it did before the file existed. It never keeps triggers from loading, doctor does not
+    check it, a version without it ignores it, and deleting it with Endbot stopped is safe. A file that cannot be
+    written is logged once and tried again later.
+  - Due moments are wall-clock time, as before, kept as seconds since the epoch, so a time zone or daylight
+    saving change does not move them. When the clock is set forward, a schedule fires once and keeps its rhythm.
+    A due moment further away than one interval can only mean the clock was set back: the countdown starts
+    again from the present, also while endbotd runs. `at` schedules need no state: they follow the local time.
 
 ### E10. Commands, forms and the web
 
@@ -253,8 +305,9 @@ trigger = { name, owner (identity id), visibility (private|shared),
 - **Web**: the web protocol (WEB P2) carries `trigger.list|get|create|update|enable|disable|remove` and
   `event.kinds` (the registry `events` object); `subscribe trigger:<name>` pushes state and
   stats, and `subscribe triggers` the same for every visible trigger, for the list. Each message calls the same endbotd trigger operation as the command, so authorization is identical
-  (principle 1). The UI lists the triggers the principal may see and edits their own, with the editor generated from
-  the registry like the Bot control forms, and shows the declaration before enabling.
+  (principle 1). The UI lists the triggers the principal may see. For their own it changes the policy and the
+  visibility, enables, disables and removes (E6: nothing else is edited in place); the form that makes a trigger is
+  generated from the registry like the Bot control forms, and the declaration is shown before enabling.
 - The web's registry-driven form generator takes a field list, so the trigger editor reuses it for filters. The web
   never shows occurrences live.
 
@@ -262,7 +315,7 @@ trigger = { name, owner (identity id), visibility (private|shared),
 
 - **S1. Human players' names are not in `block.change`**; only Bot names (`bot`) are given. A name next to a
   coordinate tells a watcher where that player is, which PERMISSIONS puts in "not normally visible".
-- **S2. Default limits** are those in E3, E5 and E8: 8 triggers and 32 watches per controller, 10 starts per minute,
+- **S2. Default limits** are those in E3, E5, E7 and E8: 8 armed and 32 stored triggers and 32 watches per controller, 10 starts per minute,
   a 20-tick cooldown and `skip`; `max-watched-blocks` (2048) and the fixed 4-tick poll come from the block-change measurement;
   1024 watched blocks per controller (S15).
 - **S3. No trigger starts while BDS is stopped**; such starts are counted as skipped, and `server.started` fires when

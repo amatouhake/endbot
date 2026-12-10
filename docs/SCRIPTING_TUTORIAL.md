@@ -253,9 +253,9 @@ first and records your approval; the trigger is named after the script unless yo
 available without commands from `/botscript menu` → **Triggers...** and on the web.
 
 - `a.event` holds the occurrence: for `block.change` it has `x`, `y`, `z`, `from`, `to`, `cause` (`player-break`,
-  `player-place` or `poll`), `bot` when a Bot did it, and `missed` (how many occurrences were dropped since the last
-  start). Run the script by hand with `/botscript run bob_toggle` and `a.event` is `nil`, so one script works both
-  ways.
+  `player-place` or `poll`), `bot` when a Bot did it, `fromStates` and `toStates` (the block's states before and
+  after, such as a door's `open_bit`), and `missed` (how many occurrences were dropped since the last start). Run
+  the script by hand with `/botscript run bob_toggle` and `a.event` is `nil`, so one script works both ways.
 - Filters narrow the trigger. `to=air` fires only when the block is removed, `from=air` only when one is placed:
 
   ```text
@@ -335,8 +335,8 @@ reacts. Two long-waiting scripts fill both runs, and then every start of your tr
   ask for no more.
 - **It runs as you.** A triggered run has your permissions, whoever caused the event. If you lose your controller
   grant, your triggers are disabled and stay disabled after a regrant until you enable them.
-- **Limits.** You can have 8 armed triggers, watch 1024 blocks across your watches and triggers, and a run holds at
-  most 16 watches; the operator can change these in `[limits]`.
+- **Limits.** You can have 8 armed triggers (and 32 stored, counting the disabled ones), watch 1024 blocks across
+  your watches and triggers, and a run holds at most 16 watches; the operator can change these in `[limits]`.
 
 The full rules are in [watches](SCRIPTING.md#watches) and [triggers](SCRIPTING.md#triggers).
 
@@ -355,6 +355,8 @@ b:waitMining{timeout = 1200}              -- wait for a destroy/mining job
 log("text")                               -- one line in your chat and the server console
 local w = watch("block.change", {area = area.cell(0, 64, 0)})   -- start buffering events
 local r = w:wait{timeout = 1200}          -- r.ok and r.data, or code "timeout"/"unavailable"
+local t = world.time()                    -- t.data.time (0-23999) and t.data.phase ("day", "night", ...)
+local p = world.players()                 -- p.data.players: names; needs requires { "observe.presence" }
 ```
 
 ```text

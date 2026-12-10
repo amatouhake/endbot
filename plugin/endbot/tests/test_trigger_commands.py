@@ -90,6 +90,43 @@ class TriggerCommandTests(unittest.TestCase):
         self.assertEqual(areas.area_text(trigger.filter["area"]), "within 100 64 200")
         self.assertEqual(trigger.filter["to"], "minecraft:air")
 
+    def test_add_over_the_stored_limit_is_refused_in_the_callers_language(self):
+        # #306 Q-C9: four times the armed limit, counted with the disabled ones.
+        self.engine.max_triggers = 1
+        for index in range(4):
+            self.assertTrue(self.command("trigger", "add", "guard", "schedule", "every=1m", f"name=t{index}").accepted)
+            self.command("trigger", "disable", f"t{index}")
+        result = self.command("trigger", "add", "guard", "schedule", "every=1m", "name=fifth")
+        self.assertFalse(result.accepted)
+        self.assertEqual(self.messages(result), (
+            "Endbot: A controller may store at most 4 triggers, armed or not; remove one to add another",))
+        japanese = self.command("trigger", "add", "guard", "schedule", "every=1m", "name=fifth",
+                                source=replace(OWNER, language="ja"))
+        self.assertIn("最大 4 個", self.messages(japanese)[0])
+        self.assertIsNone(self.stored("fifth"))
+
+    def test_add_with_a_bot_filter_that_names_no_bot_warns_and_still_arms(self):
+        # #306 Q-C2. The same lines reach a form's Add, which submits this command.
+        self.inputs.control.bots["Miner"] = {"identityId": "00000000-0000-4000-8000-000000000001",
+                                             "name": "Miner", "desiredState": "online",
+                                             "connectionState": "online"}
+        result = self.command("trigger", "add", "guard", "bot.online", "bot=Minor", "name=typo")
+        self.assertTrue(result.accepted)
+        self.assertEqual(self.messages(result), (
+            "Endbot: Trigger typo armed for bot.online",
+            ("Endbot: No Bot is named Minor: trigger typo is armed, but its bot filter matches nothing until a "
+             "Bot has that name")))
+        # The console sees the log lines, not the chat ones: the first is the line it always got.
+        self.assertEqual(result.log_messages, ("Trigger typo of Alice armed for bot.online",
+                                               "Trigger typo of Alice: no Bot is named Minor"))
+        self.assertEqual(self.stored("typo").status, "armed")
+        japanese = self.command("trigger", "add", "guard", "bot.online", "bot=Minor", "name=typo2",
+                                source=replace(OWNER, language="ja"))
+        self.assertIn("Minor という名前の Bot はありません", self.messages(japanese)[1])
+        exact = self.command("trigger", "add", "guard", "bot.online", "bot=miner", "name=exact")
+        self.assertEqual(self.messages(exact), ("Endbot: Trigger exact armed for bot.online",))
+        self.assertEqual(exact.log_messages, ("Trigger exact of Alice armed for bot.online",))
+
     def test_a_schedule_trigger_is_armed(self):
         # Found in the 0.7.0 release pass: the store took only category.action, and schedule is one word.
         result = self.command("trigger", "add", "guard", "schedule", "every=1m", "name=tick")

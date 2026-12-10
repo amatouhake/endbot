@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 073b50b8888bca3f7fc24f643594920ecbd3e87d -->
+<!-- source: docs/SCRIPTING.md af7fdd0fd95758ab937f1a2af0f0868545b06022 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -30,6 +30,7 @@
 - [ワールドを読む](#reading-the-world)
   - [ほかのクエリ](#other-queries)
   - [ワールドのクエリ](#world-queries)
+  - [ワールドそのもの](#the-world-itself)
   - [ブロックの狙い方](#targeting-blocks)
   - [範囲](#areas)
 - [イベント](#events)
@@ -275,7 +276,7 @@ params {}
 | capability | `requires` が必要か | 対象 |
 | --- | --- | --- |
 | `act.bot`、`read.world`、`wait`、`log` | 不要 (書いても何も変わりません) | Bot の操作、ワールドの読み取り、待機、ログ |
-| `observe.presence` | 必要 | `player.join` と `player.leave` の[イベントの種類](#event-kinds) |
+| `observe.presence` | 必要 | `player.join` と `player.leave` の[イベントの種類](#event-kinds)、そして [`world.players()`](#the-world-itself) |
 | `observe.chat` | 必要 | `player.chat` のイベントの種類 |
 
 補足:
@@ -347,7 +348,7 @@ assert(r.ok, r.reason)
 - 分岐は `code` で行ってください。`code` はどの言語でも同じです。`reason` は人が読むための文言です。
 - 拒否された呼び出しは、たとえば `assert(r.ok, r.reason)` のように明示的に扱ってください。
 - グループの操作は、`data` に件数を含みます。一部が失敗すると `ok=false` で、グループの `code` は最初に失敗したメンバーのものです。クエリの各行にも、そのメンバーの `code` が入ります。
-- 存在しないグループへの操作や `waitOnline` は、存在しない Bot のときと同じく `code="not_found"` を返し、実行は続きます。ただし、次の 2 つでは実行が終わります。存在しないグループへの `group:members()` (結果ではなくハンドルを返すためです) と、実行が最初に使った後でグループが削除されたり入れ替わったりしたときです。
+- 存在しないグループへの操作や `waitOnline` は、存在しない Bot のときと同じく `code="not_found"` を返し、実行は続きます。存在しないグループへの `group:members()` は、`nil` と、その同じ失敗を返します (`local members, failure = g:members()`、`failure.code == "not_found"`)。ループの前に 1 つ目の値を確かめてください。`nil` をループにかけると実行が終わります。実行が最初に使った後でグループが削除されたり入れ替わったりしたときは、これまでどおり実行が終わります。
 - 権限の取り消し、実行期限、プロトコルのエラー、1 秒間に `4 × operations-per-second` を超えるメッセージ (ログと 0 秒の待機も数えます) は、値を返さずに実行を終わらせます。
 - `operations-per-second` を超えた操作は失敗しません。空きができるまで待ち、最初に待ったことが実行のログに記録されます。
 - コマンド文字列の API はありません。スクリプトから、入力するコマンドを実行することはできません。
@@ -513,6 +514,29 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 
 `blocks(type, x, y, z)` と `{radius = r}` は廃止されました。呼ぶと、`blocks(type, {area = area.sphere(r, x, y, z)})` を示すメッセージで失敗します。
 
+<a id="the-world-itself"></a>
+### ワールドそのもの
+
+`world` は、ある Bot から見たワールドではなく、サーバーのワールドそのものについて尋ねます。そのため、Bot がオンラインでなくても使えます。どの呼び出しも操作と同じ形の結果テーブルを返し、頻度制限ではワールドのクエリと同じく操作として数えます。
+
+| 呼び出し | `data` |
+| --- | --- |
+| `world.time()` | `time`: その日の時刻 (0-23999) と、`phase`: `day`、`sunset`、`night`、`sunrise` のどれか。[`world.time`](#watches) イベントが持つフィールドと同じです |
+| `world.players()` | `players`: オンラインの人間のプレイヤーの名前を、名前順に並べたもの。`requires { "observe.presence" }` が必要です |
+
+```lua
+requires { "observe.presence" }
+params {}
+local t = world.time()
+if t.ok and t.data.phase == "night" then log("night, at " .. t.data.time) end
+local p = world.players()
+if p.ok then log(#p.data.players .. " online: " .. table.concat(p.data.players, ", ")) end
+```
+
+- BDS が止まっている間や、プラグインがつながっていない間は、どちらも `ok = false` と `code = "unavailable"` を返します。実行は続きます。
+- `world.players()` が渡すのは名前だけです。プレイヤーがどこにいるか、何を持っているかは決して渡しません ([理由](../PERMISSIONS.md#observation))。Bot は含みません。`player.join` と `player.leave` が Bot を `bot.*` の種類に任せているのと同じです。スクリプトは自分の Bot を名前で知っています。
+- `requires {}` に `observe.presence` がないスクリプトが `world.players()` を呼ぶと、その機能の名前を示すエラーでそこで終わります。`player.join` を監視するときと同じです。`world.time()` に宣言は要りません。
+
 <a id="targeting-blocks"></a>
 ### ブロックの狙い方
 
@@ -597,7 +621,7 @@ job:wait{}
 <!-- BEGIN GENERATED EVENTS -->
 | 種類 | 必須のフィルター (1 つ以上) | ペイロード | 保証 |
 | --- | --- | --- | --- |
-| `block.change` | area: area (最大 512 ブロック) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string? | 最大 1 回、事後に、発生元の順で届きます。4 tick 以上続いた変化が届きます。player-break と player-place は 1 件ずつ届きます。 |
+| `block.change` | area: area (最大 512 ブロック) | x: integer, y: integer, z: integer, dimension: string, from: block, to: block, cause: string, bot: string?, fromStates: states?, toStates: states? | 最大 1 回、事後に、発生元の順で届きます。4 tick 以上続いた変化が届きます。player-break と player-place は 1 件ずつ届きます。 |
 | `player.join` | なし | player: string | 最大 1 回、事後に、発生元の順で届きます。発生元が接続している間は、すべての発生が届きます。 |
 | `player.leave` | なし | player: string | 最大 1 回、事後に、発生元の順で届きます。発生元が接続している間は、すべての発生が届きます。 |
 | `player.chat` | なし | player: string, message: string | 最大 1 回、事後に、発生元の順で届きます。発生元が接続している間は、すべての発生が届きます。 |
@@ -658,9 +682,20 @@ local n = watch("world.time", {phase = "night"})   -- 夜になるたび
 
 | 種類 | `data` |
 | --- | --- |
-| `block.change` | `x`、`y`、`z`、`dimension`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、そして Bot がしたときは `bot`。人間のプレイヤーの名前は決して渡しません |
+| `block.change` | `x`、`y`、`z`、`dimension`、`from`、`to`、`cause` (`player-break`、`player-place`、`poll` のどれか)、Bot がしたときは `bot`、そして `fromStates` と `toStates` (変わる前と後のブロックの状態。形は `bot:block()` が返す `states` と同じ)。人間のプレイヤーの名前は決して渡しません |
 | `schedule` | `at`: 発動した tick のローカル時刻 |
 | `world.time` | `phase` と `time` (その日のレベル時刻、0-23999)。昼夜の周期が別の段階に入ったときに発動します |
+
+ブロックの状態:
+
+- `from` と `to` はブロックの種類なので、状態だけが変わったときは同じになります。ドアやレバー (`open_bit`)、作物 (`growth`) などです。どちらに変わったかは、状態を比べて確かめます:
+
+  ```lua
+  local r = w:wait{timeout = 1200}
+  if r.ok and r.data.toStates and r.data.toStates.open_bit then log("opened") end
+  ```
+
+- 状態のないブロックでは `{}` になります。フィールドがなくなるのは、状態が大きすぎて渡せないブロック (1 KB 超。バニラにはありません) のときだけなので、状態を読む前に確かめてください。フィルターに状態は指定できません。
 
 プレイヤーとチャット:
 
@@ -713,9 +748,16 @@ end
 - `area=` は、範囲を引用符で囲んだ 1 つのトークンで取ります。形は `within` と同じです: `"100 64 200"`、`"0 64 0 3 65 3"`、`"5 of 0 64 0"`。トークンの中で、後ろに `except <values>` を続けることもできます。
 - 範囲は絶対座標です。トリガーには `~` の基準になる Bot もプレイヤーもいないので、`~` と Bot を中心とする球 (`"3"`) は拒否されます。座標を書いてください。
 - ほかのフィルターは `name=value` です。`block.change` では `dimension` (既定は `overworld`)、`from`、`to` です。ブロック名の `minecraft:` は省略できます。
+- `bot=` フィルターの名前の Bot がいなくても、拒否はされません。トリガーは追加され、返信 (チャット、フォームの追加の後、ウェブ) が警告します。名前を打ち間違えると、いつまでも一致しないためです。`player=` は確かめません。そのプレイヤーがオフラインなだけかもしれないからです。後で Bot の名前を変えても、フィルターは元の名前のままです。
 - `--` はスクリプトの引数を区切ります。引数は、`/botscript run` が受け取るとおりの文字列として保存します。
 - 名前の既定はスクリプト名です。
 - トリガーは、`visibility=shared` でない限り非公開です。shared にしても、ほかの人の `list` と `show` に表示されるだけで、ほかの人が変更できるようにはなりません。
+
+トリガーの変更:
+
+- 変更できるのは、ポリシー (`trigger set`) と公開範囲 (`trigger visibility`) だけです。ウェブでも同じ 2 つを変更できます。メニューのトリガーの画面ではどちらも変更できないので、ゲーム内ではコマンドを入力してください。
+- 種類、フィルター、スクリプト、引数、名前は、追加したときに決まります。変えたいときは、トリガーを削除して、追加し直してください。
+- スクリプトの名前を変えても、トリガーは付いていきません。トリガーは元の名前のスクリプトを指したままなので、次の発生のときに `スクリプトを利用できません` で一時停止します。削除して、新しい名前で追加し直してください。
 
 指定の仕方:
 
@@ -747,7 +789,7 @@ end
 | --- | --- |
 | `宣言が広がりました` | スクリプトの宣言が広がった |
 | `引数が無効になりました` | 引数の宣言が、保存した引数を受け付けなくなった |
-| `スクリプトを利用できません` | 持ち主がスクリプトを実行できなくなった |
+| `スクリプトを利用できません` | 持ち主がスクリプトを実行できなくなった。または、スクリプトが削除されたか、名前が変わった |
 | `他の人のスクリプトが変更されました` | 実行するほかの人のスクリプトに新しい版ができた |
 | `所有者の権限が取り消されました` | 持ち主の権限が取り消された。トリガーは無効になります。権限を与え直しても自動では有効に戻りません。与え直した後に `trigger enable` でもう一度有効にできます |
 
@@ -760,12 +802,14 @@ end
 **再起動。**
 
 - endbotd が再起動すると、作動中のトリガーは、状態、統計、最後の開始とともに戻るので、クールダウンは保たれます。1 分の窓は空から始まり、`lastGap` が空白の期間を記録します。
+- `schedule` トリガーの `every` のカウントは、endbotd が再起動しても続きます。待つのは間隔の残りで、間隔を最初から数え直しはしません。endbotd が止まっている間に時刻が来ていた場合は、何回分過ぎていても、プラグインが再びつながった時点で 1 回だけ実行を始めます。このときの `event.at` は実行を始めた時刻で、次の開始はそこから 1 間隔後です。トリガーを無効にするとカウントは終わるので、有効にするとその時点から数えます。サーバーの時計を戻した場合は、新しい時刻から数え直します。
 - BDS やリンクが再起動してもトリガーは作動中のままですが、リンクが切れている間は実行を始めません。その間の発生は skipped として数えます。
 - runtime から来る種類は、runtime が戻ってから再開します。
 
 **上限。**
 
 - `[limits] max-triggers-per-controller` (既定は 8) が、持ち主ごとの作動中のトリガーの数を制限します。`0` にすると、サーバーでトリガーが使えなくなります。
+- 1 人の持ち主が保存できるトリガーは、その 4 倍 (既定では 32 個) までです。無効なものや一時停止中のものも数えます。これを超える追加は拒否されるので、先にどれかを削除してください。すでに保存してあるトリガーが、この上限のために消されたり使えなくなったりすることはありません。コンソールには、どちらの上限もありません。
 - トリガーの範囲は、監視と同じく `max-watched-blocks-per-controller` に数えます。
 - ほかの実行の上限は、トリガーの実行にもそのまま当てはまります。
 
@@ -901,7 +945,7 @@ runtime に届かないと、後片付けができないことがあります。
 
 補足:
 
-- `group:members()` は、決まったメンバー順で、番号付きのメンバーのハンドルを返します。
+- `group:members()` は、決まったメンバー順で、番号付きのメンバーのハンドルを返します。存在しないグループでは、`nil` と失敗 `{ok = false, code = "not_found", reason = ...}` を返します。
 - ルートの `list`、`ping`、`help` は、ルートの意味のままです。
 - スクリプトの `menu()` は、UI を開かずに受け付けを返します。
 - `look` (両方の形) は、BDS が新しい向きを報告してから返り、観測した `{yaw, pitch}` を `data.look` に入れます。そのため、直後の照準を使う操作は新しい視点を使います。BDS が約 0.5 秒 (20 TPS で 10 tick) 以内に報告しなければ、結果は `code="timeout"` になります。

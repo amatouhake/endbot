@@ -187,7 +187,7 @@ A script states the capabilities it uses beyond the basic set (operating Bots, r
 | `[limits] max-bots-per-controller` | `0` (no limit) | 0 or more | A player's new Bot beyond it is refused with the conflict outcome before the runtime creates a profile |
 | `[limits] max-watches-per-controller` | `32` | 0 to 1024 | Watches one controller may hold |
 | `[limits] max-watched-blocks-per-controller` | `1024` | 0 to 16384 | Cells one controller watches across its watches and triggers |
-| `[limits] max-triggers-per-controller` | `8` | 0 to 256 | Triggers armed per controller |
+| `[limits] max-triggers-per-controller` | `8` | 0 to 256 | Triggers armed per controller; four times as many may be stored, armed or not |
 
 For the Bot limit, a Bot a script run creates counts for the run's invoker, reconnecting an existing Bot is never
 limited, and the console is never limited. The event limits are in the next section.
@@ -201,6 +201,8 @@ Event kinds are observation only: nothing a script receives can cancel or change
   reveal where that player is.
 - Kinds beyond the basic set need `observe.chat` or `observe.presence` in the script's `requires {}`, which every form
   shows before a run or a trigger is armed.
+- `world.players()` gives a script the names of the human players online, and needs `observe.presence` too. It
+  never gives a position, an inventory or an XUID, and it leaves Bots out.
 
 The plugin reports only what endbotd's interest set asks for. endbotd matches occurrences to watches and triggers
 itself, and occurrences carry no owner.
@@ -217,6 +219,7 @@ These keep a script from loading the server thread:
 | Watches per controller | `[limits] max-watches-per-controller` (32) |
 | Cells per controller, across watches and triggers | `[limits] max-watched-blocks-per-controller` (1024) |
 | Armed triggers per controller | `[limits] max-triggers-per-controller` (8) |
+| Stored triggers per controller, armed or not | four times `max-triggers-per-controller` (32) |
 
 ### Triggers
 

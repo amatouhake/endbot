@@ -43,7 +43,7 @@ class Subscription:
 
     def __init__(self, kind: str, source: str, filter_: dict, cells: frozenset, dimension: str | None,
                  on_item: Callable[[dict], None], on_gap: Callable[[str], None], owner: str | None = None,
-                 replaces: Subscription | None = None) -> None:
+                 replaces: Subscription | None = None, carried: object | None = None) -> None:
         self.kind = kind
         self.owner = owner
         self.source = source
@@ -55,8 +55,10 @@ class Subscription:
         self.active = True
         self.created = time.perf_counter()
         # What the kind's source keeps for one subscription, shared with the subscription that replaces it: the
-        # schedule timer's due moments, so a trigger armed again keeps its countdown.
-        self.carried = replaces.carried if replaces is not None else None
+        # schedule timer's due moments, so a trigger armed again keeps its countdown. Without one to replace, the
+        # caller may give what to start from (a trigger armed again after a restart); set here, before the
+        # subscription is listed, so the source never sees it without.
+        self.carried = replaces.carried if replaces is not None else carried
 
 
 def _area_filters(spec: dict) -> list[str]:
@@ -167,12 +169,13 @@ class OccurrenceHub:
 
     def subscribe(self, kind: str, filter_: dict, on_item: Callable[[dict], None],
                   on_gap: Callable[[str], None], owner: str | None = None, *,
-                  replaces: Subscription | None = None) -> Subscription:
+                  replaces: Subscription | None = None, carried: object | None = None) -> Subscription:
         """Start delivering ``kind`` occurrences that pass ``filter_``; filters are validated by the caller.
 
         ``owner`` is the controller's owner key; its cells count against its share of the watched blocks.
         ``replaces`` is the subscription this one takes over from (a trigger armed again): the new one continues
-        what the kind's source kept for it. The caller still unsubscribes the replaced one."""
+        what the kind's source kept for it. The caller still unsubscribes the replaced one. ``carried`` is what
+        the kind's source starts from when nothing is replaced (``schedule.Resumed``, after a restart)."""
         spec = self._kinds.get(kind)
         if spec is None:
             raise LocalizedError("Unknown event kind {kind}", kind=kind)
@@ -183,7 +186,7 @@ class OccurrenceHub:
         cells = area_cells(spec, filter_)
         dimension = _dimension(spec, filter_)
         subscription = Subscription(kind, spec["source"], filter_, cells, dimension, on_item, on_gap, owner,
-                                    replaces if replaces is not None and replaces.kind == kind else None)
+                                    replaces if replaces is not None and replaces.kind == kind else None, carried)
         with self._lock:
             if cells:
                 added = {(dimension, *cell) for cell in cells}

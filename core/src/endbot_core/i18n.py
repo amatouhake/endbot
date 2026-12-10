@@ -1215,6 +1215,8 @@ JA.update({
     "Watch filter {field} may remove at most {limit} areas":
         "watch のフィルタ {field} で除外できる範囲は最大 {limit} 個です",
     "Unknown event kind {kind}; known kinds: {known}": "イベント種別 {kind} はありません。使える種別: {known}",
+    "world.players() needs {capability} in requires {{}}":
+        "world.players() を使うには requires {{}} に {capability} が必要です",
     "Watching {kind} needs {capability} in requires {{}}":
         "{kind} を watch するには requires {{}} に {capability} が必要です",
     "A watch filter must be a table": "watch のフィルタはテーブルで指定してください",
@@ -1295,6 +1297,12 @@ JA.update({
         "トリガー {name} を変更できるのは所有者 {owner} だけです",
     "A controller may have at most {limit} armed triggers":
         "1 人のコントローラーが持てる有効なトリガーは最大 {limit} 個です",
+    "No Bot is named {bot}: trigger {name} is armed, but its bot filter matches nothing until a Bot has that name":
+        "{bot} という名前の Bot はありません。トリガー {name} は有効になりましたが、"
+        "その名前の Bot ができるまで、bot フィルターは何にも一致しません",
+    "A controller may store at most {limit} triggers, armed or not; remove one to add another":
+        "1 人のコントローラーが保存できるトリガーは、有効でないものも含めて最大 {limit} 個です。"
+        "追加するには、どれかを削除してください",
     "Triggers are turned off on this server": "このサーバーではトリガーは無効です",
     "Script {name} has no param.event, so a trigger cannot start it":
         "スクリプト {name} には param.event がないため、トリガーで開始できません",

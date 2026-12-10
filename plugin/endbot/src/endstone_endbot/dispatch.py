@@ -194,3 +194,9 @@ class ServerThreadWorld:
 
     def capacity(self, bot_ids):
         return self._bridge.call(lambda: self._world.capacity(bot_ids))
+
+    def world_time(self):
+        return self._bridge.call(lambda: self._world.world_time())
+
+    def online_players(self):
+        return self._bridge.call(lambda: self._world.online_players())

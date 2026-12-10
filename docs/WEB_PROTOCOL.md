@@ -89,7 +89,7 @@ the page reloads. Every request is authorized again at execution time with the `
 | `event.kinds` | none | `{id, type: "result", code, data}`; `data.kinds` is the registry `events` object |
 | `trigger.list` | none | `data`: `{triggers, canArm, limit}` |
 | `trigger.get` | `name`, optional `owner` | `data`: `{trigger, requires}` |
-| `trigger.create` | `script`, `kind`, `filter`, `arguments` (list of strings), optional `name`, `visibility`, `policy` | `code`, `data`: `{trigger}`, `messages` |
+| `trigger.create` | `script`, `kind`, `filter`, `arguments` (list of strings), optional `name`, `visibility`, `policy` | `code`, `data`: `{trigger}`, `messages`: with `code: "ok"`, a warning for a `bot` filter that names no existing Bot (the trigger is made) |
 | `trigger.update` | `name`, optional `owner`, `policy` and/or `visibility` | `code`, `data`: `{trigger}` |
 | `trigger.enable`, `trigger.disable`, `trigger.remove` | `name`, optional `owner` | `code`, `data`, `messages` |
 

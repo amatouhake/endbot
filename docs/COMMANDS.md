@@ -371,7 +371,8 @@ Move a Bot to a player, coordinates, or another dimension.
 - `in <dimension>` comes last, as in `spawn`. The dimension may also lead: `tp in <dimension> <x> <y> <z>` and
   `spawn in <dimension> at <x> <y> <z>` mean the same.
 - The **Teleport...** and **Spawn at...** forms have a **Dimension** list for coordinates. Its first
-  choice writes no `in <dimension>`; with a player chosen as the destination it is not used.
+  choice, **Not specified**, writes no `in <dimension>`; with a player chosen as the destination the list is not
+  used.
 - `~` in the destination and in `facing` are measured from the same moment.
 - `facing <yaw> <pitch>` sets the angles ([Looking](#looking)). `facing <x> <y> <z>` turns the Bot's eyes to that
   point, and `facing <player>` to that player's eyes. One word after `facing` is always a player's name.

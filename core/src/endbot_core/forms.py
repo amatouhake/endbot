@@ -24,7 +24,7 @@ FACES = ("down", "up", "north", "south", "west", "east")
 FLAG_CHOICES = ("no change", "on", "off")
 TELEPORT_COORDINATES = "coordinates below"
 # The dimension choices of the spawn and teleport forms, with the word `in <dimension>` takes.
-PLACE_DIMENSIONS = (("Default (where the command puts it)", None), ("Overworld", "overworld"),
+PLACE_DIMENSIONS = (("Not specified", None), ("Overworld", "overworld"),
                     ("Nether", "nether"), ("The End", "the_end"))
 # Formatting codes that render as nothing, put before the label of a TextInput that wants several lines.
 # The optional Endbot UI resource pack (ui-pack/) shows such inputs as a tall field that keeps line breaks;

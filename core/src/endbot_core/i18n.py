@@ -898,7 +898,7 @@ JA: dict[str, str] = {
     "automatic": "自動",
     "Destination": "行き先",
     "Dimension (for coordinates)": "ディメンション (座標のとき)",
-    "Default (where the command puts it)": "既定 (コマンドが決める場所)",
+    "Not specified": "指定しない",
     "Overworld": "オーバーワールド",
     "Nether": "ネザー",
     "The End": "ジ・エンド",

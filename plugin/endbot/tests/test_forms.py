@@ -203,10 +203,9 @@ class ScreenTests(unittest.TestCase):
                              (forms.spawn_at_modal("Alice", "en", ("Steve",)), ("Alice", "spawn", "at"))):
             with self.subTest(command=start[1]):
                 dimension = modal.controls[-1]
-                self.assertEqual(dimension.options, ("Default (where the command puts it)", "Overworld",
-                                                     "Nether", "The End"))
+                self.assertEqual(dimension.options, ("Not specified", "Overworld", "Nether", "The End"))
                 self.assertEqual(dimension.default_index, 0)
-                # The first choice writes what the form always wrote.
+                # The first choice, "Not specified", writes no `in <dimension>`: what the form always wrote.
                 self.assertEqual(submit(modal, 1, "1 64 2", 0), ((*start, "1", "64", "2"),))
                 for index, word in ((1, "overworld"), (2, "nether"), (3, "the_end")):
                     (command,) = submit(modal, 1, "1 64 2", index)
@@ -218,6 +217,12 @@ class ScreenTests(unittest.TestCase):
                     submit(modal, 1, "1 64 2", 4)
         group = forms.spawn_at_modal("#miners")
         self.assertEqual(submit(group, "1 64 2", 3), (("#miners", "spawn", "at", "1", "64", "2", "in", "the_end"),))
+        # In Japanese the first choice has its own words and still writes nothing.
+        for modal, start in ((forms.teleport_modal("Alice", ("Steve",), "ja"), ("Alice", "tp")),
+                             (forms.spawn_at_modal("Alice", "ja", ("Steve",)), ("Alice", "spawn", "at"))):
+            with self.subTest(command=start[1], lang="ja"):
+                self.assertEqual(modal.controls[-1].options[0], "指定しない")
+                self.assertEqual(submit(modal, 1, "1 64 2", 0), ((*start, "1", "64", "2"),))
 
     def test_only_the_owner_is_offered_the_visibility_of_a_bot(self):
         def profile(owned):

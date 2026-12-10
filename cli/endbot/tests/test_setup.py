@@ -222,6 +222,10 @@ class ApplyTests(SetupTestCase):
         config = self.paths.endbot_toml.read_text(encoding="utf-8")
         self.assertIn("path = 'server'", config)
         self.assertIn('gamertags = ["Alice", "Bob"]', config)
+        # The list says which role its entries get, which differs from `endbot controllers add` (a controller).
+        self.assertIn('gamertags = ["Alice", "Bob"] # each is a scripter unless given a role: '
+                      "endbot controllers add <GamerTag> --role controller", config)
+        self.assertEqual(load_config(self.paths.endbot_toml).controllers.gamertags, ("Alice", "Bob"))
         self.assertIn("control-port = 19142", config)
         self.assertIn('language = "auto"', config)
         for name in ("secrets", "profiles", "generated", "run"):

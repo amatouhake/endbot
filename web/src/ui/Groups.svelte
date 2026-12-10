@@ -1,15 +1,16 @@
 <script lang="ts">
   import type { Connection } from "./api";
   import { confirmDialog, createDialog } from "./dialogs.svelte";
-  import { refusalText, t } from "./i18n";
+  import { ownershipLabel, refusalText, t } from "./i18n";
   import { href, leave, navigate } from "./route.svelte";
 
   const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,15}$/;
 
-  let { connection, status, selected, onchanged }: {
+  let { connection, status, selected, active = true, onchanged }: {
     connection: Connection;
     status: any;
     selected: string | null;
+    active?: boolean;
     onchanged: () => void | Promise<void>;
   } = $props();
 
@@ -17,6 +18,9 @@
   let addition = $state("");
   let busy = $state(false);
   let error = $state("");
+  // How each member answered this person's latest operation on the Group, or why there is nothing to show.
+  let result = $state<any>(null);
+  let resultNote = $state("");
 
   const groups = $derived<any[]>(status?.groups ?? []);
   const shown = $derived(groups
@@ -26,6 +30,28 @@
   const outside = $derived(((status?.bots ?? []) as any[])
     .map((bot) => bot.name as string)
     .filter((name) => !current?.members.includes(name)));
+  // Deleting or emptying a Group is its owner's; a Group with no owner, or an endbotd that does not say, limits nobody.
+  const deletable = $derived(!current || current.own === true || current.owner == null);
+
+  const exists = $derived(current !== undefined);
+
+  /** A Group is operated on the Bots tab, so this is read again whenever its page is opened. */
+  async function loadResult(history = 1): Promise<void> {
+    const name = selected;
+    if (!name) return;
+    const answer = await connection.request("group.result", { name, history });
+    if (name !== selected) return;  // the answer belongs to the Group that was open
+    result = answer.code === "ok" && Array.isArray(answer.data?.rows) ? answer.data : null;
+    // An endbotd from before this request has nothing to say; anything else is said in its own words.
+    resultNote = result || answer.code === "unsupported" ? "" : answer.messages?.[0] ?? refusalText(answer.code);
+  }
+
+  $effect(() => {
+    const open = active && exists && selected;
+    result = null;
+    resultNote = "";
+    if (open) void loadResult();
+  });
 
   async function ask(type: string, fields: Record<string, unknown>): Promise<boolean> {
     busy = true;
@@ -62,6 +88,12 @@
     if (await ask("group.delete", { name })) leave("groups", name);
   }
 
+  /** The Group's own visibility, which only its owner changes; the members' visibility is a Bot operation. */
+  async function share(): Promise<void> {
+    const visibility = current.visibility === "shared" ? "private" : "shared";
+    await ask("group.visibility", { name: selected, visibility });
+  }
+
   async function add(): Promise<void> {
     if (await ask("group.add", { name: selected, bot: addition })) addition = "";
   }
@@ -85,7 +117,9 @@
           <a class="item" class:current={selected === group.name} href={href("groups", group.name)}
              aria-current={selected === group.name ? "true" : undefined}
              onclick={(event) => { event.preventDefault(); error = ""; navigate("groups", group.name); }}>
-            <span class="name">#{group.name}</span>
+            <span class="name">#{group.name}
+              {#if ownershipLabel(group)}<small>{ownershipLabel(group)}</small>{/if}
+            </span>
             <small>{t("members", { count: group.members.length })}</small>
           </a>
         {/each}
@@ -102,8 +136,15 @@
       <section class="card">
         <div class="spread">
           <h2>#{selected}</h2>
-          <button class="danger" disabled={busy} onclick={remove}>{t("groupDelete")}</button>
+          <div class="row">
+            {#if current?.own === true}
+              <button disabled={busy}
+                      onclick={share}>{current.visibility === "shared" ? t("makePrivate") : t("makeShared")}</button>
+            {/if}
+            {#if deletable}<button class="danger" disabled={busy} onclick={remove}>{t("groupDelete")}</button>{/if}
+          </div>
         </div>
+        {#if ownershipLabel(current)}<p class="quiet">{ownershipLabel(current)}</p>{/if}
         {#if status?.bots === null}
           <p class="gap-top quiet">{t("stoppedNoOps")}</p>
         {:else}
@@ -125,9 +166,18 @@
               <li>
                 {#if member === null}
                   <span class="quiet">{t("memberGone")}</span>
+                  <!-- It has no name left to remove it by, so the page names its place, as `#group[n]` does. -->
+                  {#if deletable || current.members.length > 1}
+                    <button disabled={busy} onclick={() => ask("group.remove", { name: selected, index: index + 1 })}>
+                      {t("groupRemove")}
+                    </button>
+                  {/if}
                 {:else}
                   <a href={href("bots", member)} onclick={(event) => { event.preventDefault(); navigate("bots", member); }}>{member}</a>
-                  <button disabled={busy} onclick={() => ask("group.remove", { name: selected, bot: member })}>{t("groupRemove")}</button>
+                  {#if deletable || current.members.length > 1}
+                    <button disabled={busy}
+                            onclick={() => ask("group.remove", { name: selected, bot: member })}>{t("groupRemove")}</button>
+                  {/if}
                 {/if}
               </li>
             {/each}
@@ -143,6 +193,35 @@
           </form>
         {/if}
       </section>
+      {#if result || resultNote}
+        <section class="card">
+          <div class="spread">
+            <h2>{t("groupResult")}</h2>
+            {#if result && result.total > 1}
+              <div class="row">
+                <button disabled={result.history >= result.total}
+                        onclick={() => loadResult(result.history + 1)}>{t("groupResultOlder")}</button>
+                <button disabled={result.history <= 1}
+                        onclick={() => loadResult(result.history - 1)}>{t("groupResultNewer")}</button>
+              </div>
+            {/if}
+          </div>
+          {#if result}
+            <p class="quiet">{result.target} {result.operation} ({result.history}/{result.total})</p>
+            <ul class="members member-results">
+              {#each result.rows as row (row.index)}
+                <li>
+                  <span>{row.name}</span>
+                  <span class={row.outcome === "accepted" ? "good" : "bad"}>{row.status}</span>
+                  <small class="quiet">{row.detail}</small>
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="quiet">{resultNote}</p>
+          {/if}
+        </section>
+      {/if}
     {/if}
   </div>
 </div>

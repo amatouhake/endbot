@@ -207,6 +207,19 @@ class AuthorityTests(unittest.TestCase):
         authority.operation(["add", owner["name"]])
         self.assertEqual(authority.role(owner["xuid"]), "controller")
 
+    def test_a_gamertag_from_the_configured_list_is_a_scripter_until_it_is_given_a_role(self):
+        # docs/OPERATIONS.md, "Controllers in endbot.toml": the list stores no role, and no entry is a scripter.
+        authority = self.authority(controllers=ControllerEnrollment(("Owner",), self.root / "bindings.json"))
+        owner = player()
+        self.join(authority, owner)
+        self.assertTrue(self.allows(authority, owner))
+        self.assertEqual((authority.roles.entries(), authority.role(owner["xuid"])), ({}, "scripter"))
+        # A repeated add keeps that; only --role changes it.
+        authority.operation(["add", owner["name"]])
+        self.assertEqual(authority.role(owner["xuid"]), "scripter")
+        authority.operation(["add", owner["name"]], role="controller")
+        self.assertEqual(authority.role(owner["xuid"]), "controller")
+
     def test_a_failed_role_write_never_leaves_a_new_grant_without_its_role(self):
         authority, owner = self.authority(), player()
         self.join(authority, owner)

@@ -34,8 +34,9 @@
   const NOT_LISTED = new Set(["move", "stop", "menu", "help", "owner", "list", "ping"]);
   const OTHERS = Object.keys(OPERATIONS).filter((name) => !PLACED.has(name) && !NOT_LISTED.has(name));
   if (OTHERS.length) SECTIONS.push({ key: "catOther", operations: OTHERS });
-  // Asked again before running: they cannot be taken back from here.
-  const CONFIRM = new Set(["forget"]);
+  // Asked again before running, as the in-game menu asks. Each says what it does: a forgotten Bot cannot be brought
+  // back from here, and one taken offline can.
+  const CONFIRM = new Set(["forget", "despawn"]);
   // The command refuses these for a Group: they need one Bot.
   const ONE_BOT_ONLY = new Set(["rename", "forget"]);
   // What the in-game menu offers a Bot that is not online; one on its way in or out can also be taken out of that.
@@ -155,12 +156,20 @@
     return answer;
   }
 
-  /** From this panel: asks first where it must, and what worked is offered again under Recent. */
+  /** Asks first where it must, then sends; null when the person said no. The page's own buttons use this too. */
+  export async function confirmed(op: string, params: Record<string, unknown> = {}): Promise<any> {
+    if (CONFIRM.has(op)) {
+      const options = op === "despawn" ? { message: t("despawnConfirm", { name: target }) }
+        : { message: t("opCannotUndo"), danger: true };
+      if (!(await confirmDialog(`${target}: ${opLabel(op)}`, opLabel(op), options))) return null;
+    }
+    return send(op, params);
+  }
+
+  /** From this panel: what worked is offered again under Recent. */
   async function run(op: string, params: Record<string, unknown> = {}): Promise<void> {
-    if (CONFIRM.has(op)
-        && !(await confirmDialog(`${target}: ${opLabel(op)}`, opLabel(op), { message: t("opCannotUndo"), danger: true }))) return;
-    const answer = await send(op, params);
-    if (answer.code !== "ok") return;
+    const answer = await confirmed(op, params);
+    if (answer?.code !== "ok") return;
     recent = [op, ...recent.filter((item) => item !== op)].slice(0, RECENT_COUNT);
     keep(RECENT_KEY, recent);
   }

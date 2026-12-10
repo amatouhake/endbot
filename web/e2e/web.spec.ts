@@ -451,11 +451,27 @@ test("a Bot's state is laid out, and operations ask only what the command needs"
   await expect(page.getByText("tp 'Major Nelson'").locator("visible=true").first()).toBeVisible();
   await tab(page, "Bots");
 
-  // Forget is the one that asks first: declining sends nothing.
+  // Forget and despawn ask first, as the in-game menu does: declining sends nothing.
   await category("Bot").click();
   await operations.getByRole("button", { name: "forget" }).click();
+  await expect(page.getByRole("dialog")).toContainText("This cannot be undone here.");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   expect(JSON.stringify(await ask("calls"))).not.toContain('"forget"');
+
+  // Despawn says what it does, which can be undone. The Log out button above the panel asks the same.
+  const offline = "Take Miner_01 offline? It stays registered; resume or spawn brings it back.";
+  await operations.getByRole("button", { name: "despawn" }).click();
+  await expect(page.getByRole("dialog")).toContainText(offline);
+  await expect(page.getByRole("dialog")).not.toContainText("cannot be undone");
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Log out" }).locator("visible=true").first().click();
+  await expect(page.getByRole("dialog")).toContainText(offline);
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  expect(JSON.stringify(await ask("calls"))).not.toContain('"despawn"');
+  await page.getByRole("button", { name: "Log out" }).locator("visible=true").first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "despawn" }).click();
+  await expect.poll(async () => JSON.stringify(await ask("calls"))).toContain('"despawn"');
+  await ask("state Miner_01 online");
 });
 
 test("what was used comes back under Recent, the category is remembered, and an offline Bot offers what it can do", async ({ page, context }) => {
@@ -506,6 +522,24 @@ test("the list can be searched and filtered, and follows what happens elsewhere 
   // Nobody touches this page: the Bot simply comes online.
   await ask("online Farmer");
   await expect(list.getByRole("link")).toHaveText([/Farmer/, /Miner_01/], { timeout: 10_000 });
+});
+
+test("someone else's private Bot is listed as the game lists it, and offers nothing", async ({ page, context }) => {
+  await ask("private Farmer");
+  await start(page, context);
+  const list = page.locator(".list-scroll");
+  await expect(list.getByRole("link")).toHaveText([/Miner_01/]);
+  const locked = list.locator(".item.locked");
+  await expect(locked).toContainText("Farmer");
+  await expect(locked).toContainText("Bob · private");
+  await expect(locked).toHaveAttribute("aria-disabled", "true");
+  // Its address says whose it is, with no operation to try.
+  await page.goto("/bots/Farmer");
+  await expect(page.getByText("This Bot is private to Bob. You cannot operate it.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Operations" })).toHaveCount(0);
+  await ask("unown Farmer");
+  await expect(list.getByRole("link", { name: /Farmer/ })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("heading", { name: "Operations" })).toBeVisible();
 });
 
 test("a Bot whose name starts with a digit can be operated, and a refusal is in words", async ({ page, context }) => {
@@ -670,6 +704,27 @@ test("a Group is created, filled, operated as a whole and deleted, and all of it
   await expect(page.getByRole("link", { name: /#miners/ })).toContainText("Members: 1");
   await shot(page, "16-group");
 
+  // Its owner sets the Group's own visibility here; the list and the page say whose it is.
+  const detail = page.locator(".detail").locator("visible=true");
+  await expect(detail.getByText("yours · shared")).toBeVisible();
+  await detail.getByRole("button", { name: "Make private" }).click();
+  await expect(detail.getByText("yours · private")).toBeVisible();
+  await expect(page.getByRole("link", { name: /#miners/ })).toContainText("yours · private");
+  await detail.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(detail.getByText("yours · shared")).toBeVisible();
+
+  // A member whose Bot was forgotten elsewhere has no name left: it is taken out by its place in the list.
+  await page.getByLabel("Bot to add").selectOption("Farmer");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByRole("link", { name: /#miners/ })).toContainText("Members: 2");
+  await ask("remove Farmer");
+  const gone = detail.locator(".members li").filter({ hasText: "(Bot no longer exists)" });
+  await expect(gone).toBeVisible({ timeout: 10_000 });
+  await gone.getByRole("button", { name: "Take out" }).click();
+  await expect(page.getByRole("link", { name: /#miners/ })).toContainText("Members: 1");
+  await expect(detail.locator(".members")).toContainText("Miner_01");
+  await ask("state Farmer offline");
+
   // A Group is operated where Bots are, as in the game; managing it stays on its own tab.
   await page.getByRole("link", { name: "Operate this Group" }).click();
   await expect(page).toHaveURL(/\/bots\/%23miners$/);
@@ -682,8 +737,14 @@ test("a Group is created, filled, operated as a whole and deleted, and all of it
   await page.locator(".choices.operations").getByRole("button", { name: "jump" }).click();
   await page.locator(".op-panel").getByRole("button", { name: "Once" }).click();
   await expect.poll(async () => JSON.stringify(await ask("calls"))).toContain("jump");
+  await expect(page.locator(".results li").locator("visible=true").first()).toContainText("jump once: accepted 1");
   await page.getByRole("link", { name: "Manage this Group" }).click();
   await expect(page).toHaveURL(/\/groups\/miners$/);
+  // The Group's page says how each member answered, which the summary on the Bots tab does not.
+  const answered = detail.locator(".card").filter({ hasText: "Last operation" });
+  await expect(answered).toContainText("#miners jump once");
+  await expect(answered.locator(".member-results li")).toHaveText([/Miner_01\s*accepted/]);
+  await shot(page, "18b-group-result");
   await page.getByRole("button", { name: "Take out" }).click();
   await expect(page.getByText("No Bots in this Group yet.").locator("visible=true")).toBeVisible();
   await page.getByRole("button", { name: "Delete Group" }).click();
@@ -700,6 +761,12 @@ test("a script is written, checked, saved, compared and run on one screen", asyn
   await start(page, context);
   await tab(page, "Scripts");
   await page.getByRole("button", { name: "New", exact: true }).click();
+  // The name rule is the script store's: the page says it before anything is sent.
+  await expect(page.getByPlaceholder("my_script")).toHaveAttribute("maxlength", "16");
+  await page.getByPlaceholder("my_script").fill("e2e-script");
+  await page.locator(".script-bar").getByRole("button", { name: "Create" }).click();
+  await expect(page.locator(".script-status").getByRole("alert"))
+    .toContainText("Use 1 to 16 letters, digits or _ for the name, not starting with a digit.");
   await page.getByPlaceholder("my_script").fill("e2e_script");
   const editor = page.getByRole("textbox", { name: "Script source" });
   const place = async () => page.locator(".editor").boundingBox();

@@ -330,6 +330,9 @@ def write_endbot_toml(paths: InstancePaths, plan: SetupPlan) -> Path:
     document.add("server", server)
     controllers = tomlkit.table()
     controllers["gamertags"] = list(plan.gamertags)
+    # A listed GamerTag has no stored role, which makes it a scripter; `endbot controllers add` grants a controller.
+    controllers["gamertags"].comment(
+        "each is a scripter unless given a role: endbot controllers add <GamerTag> --role controller")
     document.add("controllers", controllers)
     runtime = tomlkit.table()
     runtime["control-port"] = plan.control_port

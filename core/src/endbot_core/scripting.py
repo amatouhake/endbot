@@ -35,7 +35,7 @@ from endbot_core.principal import Principal
 from endbot_core.script_books import pages_to_source, source_to_pages, written
 from endbot_core.script_params import arguments, declarations, event_parameter, required
 from endbot_core.script_process import RunnerProcess
-from endbot_core.script_store import FILE_SUFFIX, VISIBILITIES, Script, load_files
+from endbot_core.script_store import FILE_SUFFIX, VISIBILITIES, Script, ScriptChanged, load_files
 from endbot_core.watches import MAX_WATCHES_PER_RUN, WatchBuffer, validate_filter
 
 # The operator's script folder in the plugin data folder.
@@ -1093,7 +1093,7 @@ class ScriptService:
             raise LocalizedError("Trigger visibility must be shared or private")
         script = self._script(script_name, source)
         if isinstance(guard, script_forms.ScriptGuard) and guard.revision not in {None, script.revision}:
-            raise LocalizedError("Script changed; reopen the menu")
+            raise ScriptChanged()
         trigger = self.triggers.create(source, script=script_name, kind=kind, filter_=filters,
                                        arguments=arguments, name=name, visibility=visibility)
         return CommandResult(
@@ -1112,7 +1112,7 @@ class ScriptService:
             raise LocalizedError("Use /botscript trigger add <script> <kind> [field=value ...] [-- <args>]")
         script = self._script(rest[0], source)
         if isinstance(guard, script_forms.ScriptGuard) and guard.revision not in {None, script.revision}:
-            raise LocalizedError("Script changed; reopen the menu")
+            raise ScriptChanged()
         declaration = self.inspect(script, source)
         schema = declaration.schema
         if event_parameter(schema) is None:
@@ -1290,7 +1290,7 @@ class ScriptService:
                         # New script from a book: an existing name is never overwritten.
                         raise LocalizedError("Script {name} already exists", name=existing.name)
                     if guard.revision != existing.revision:
-                        raise LocalizedError("Script changed; reopen the menu")
+                        raise ScriptChanged()
                 if existing is not None and text == existing.source:
                     # Nothing to replace: no confirmation and no history entry.
                     return CommandResult(True, (reply(tr(lang, "Script {name} already has the book's source",
@@ -1321,7 +1321,7 @@ class ScriptService:
                 original = self._script(tail[0], source)
                 # A form copies what it showed: a newer source is not what the person chose.
                 if isinstance(guard, script_forms.ScriptGuard) and guard.revision not in {None, original.revision}:
-                    raise LocalizedError("Script changed; reopen the menu")
+                    raise ScriptChanged()
                 self._new_name(tail[1])
                 self._check(source)
                 self.store.save(tail[1], original.source, None, self.owner_key(source), self._who(source))
@@ -1338,7 +1338,7 @@ class ScriptService:
                 if script.file:
                     raise LocalizedError("File scripts have no owner; the file is the source")
                 if isinstance(guard, script_forms.ScriptGuard) and guard.revision != script.revision:
-                    raise LocalizedError("Script changed; reopen the menu")
+                    raise ScriptChanged()
                 owner, owner_name = owner_for_gamertag(self.resolve_owner, tail[1])
                 self.store.set_owner(script.name, owner, owner_name, script.revision)
                 return CommandResult(
@@ -1350,7 +1350,7 @@ class ScriptService:
             script = self._script(tail[0], source,
                                   edit=operation in {"delete", "edit", "visibility", "restore", "rename"})
             if isinstance(guard, script_forms.ScriptGuard) and guard.revision != script.revision:
-                raise LocalizedError("Script changed; reopen the menu")
+                raise ScriptChanged()
             if operation in {"show", "edit"} and len(tail) <= 2:
                 total = len(script_forms.source_pages(script)) if operation == "show" else script_forms.edit_pages(
                     script)

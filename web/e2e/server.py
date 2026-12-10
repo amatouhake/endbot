@@ -5,6 +5,7 @@ Reads commands on stdin and answers on stdout, one JSON line each:
 the trigger test's script, ``trigger-seed`` creates that script and another person's shared trigger,
 ``revoke`` removes their grant, ``log`` records a run log line, ``online NAME`` brings a Bot online,
 ``state NAME STATE`` puts it in any other state, ``remove NAME`` takes away one the page created,
+``private NAME`` makes a Bot another player's private Bot and ``unown NAME`` takes that back,
 ``site MODE`` turns on the trusted site served by the test (``reset`` turns it off).
 Never used outside tests.
 """
@@ -38,6 +39,7 @@ from endbotd.web_store import LinkIdentity  # noqa: E402
 XUID = "2535412345678901"
 PLAYER = "00000000-0000-4000-8000-0000000000a1"
 BOT = "00000000-0000-4000-8000-00000000000b"
+BOT_IDS = {"Miner_01": BOT, "Farmer": "00000000-0000-4000-8000-00000000000c"}
 OTHER_XUID = "2535412345670002"
 TRIGGER_SCRIPT = "guard"
 # Inspection runs Luau; the trigger tests need a declaration, not the runner.
@@ -57,12 +59,16 @@ class FakeControl:
 
     def request(self, method, **params):
         if method in {"profiles", "list"}:
-            ids = {"Miner_01": BOT, "Farmer": "00000000-0000-4000-8000-00000000000c"}
-            return [{"name": name, "identityId": ids.get(name, f"00000000-0000-4000-8000-{index:012x}"),
+            return [{"name": name, "identityId": BOT_IDS.get(name, f"00000000-0000-4000-8000-{index:012x}"),
                      "connectionState": state} for index, (name, state) in enumerate(self.states.items(), 16)]
         if method == "capabilities":
             return {"identityPinnedRequests": True, "groupInputBatch": True}
         self.calls.append([method, params])
+        if method == "groupInputBatch":
+            # Each member answers for itself, as the runtime's batch does.
+            return {"results": [{"ok": True, "result": {"name": entry["params"].get("name"), "identityId": BOT,
+                                                        "connectionState": "online"}}
+                                for entry in params["requests"]]}
         if method == "spawn":
             self.states[params["name"]] = "online"
         if method == "status":
@@ -165,6 +171,14 @@ def main() -> None:
             elif command.startswith("state "):
                 control.states[command.split()[1]] = command.split()[2]
                 print(json.dumps({"ok": True}), flush=True)
+            elif command.startswith("private "):
+                identity = BOT_IDS[command.split()[1]]
+                service.commands.ownership.set_owner("bots", identity, f"xuid:{OTHER_XUID}", "Bob")
+                service.commands.ownership.set_visibility("bots", identity, "private")
+                print(json.dumps({"ok": True}), flush=True)
+            elif command.startswith("unown "):
+                service.commands.ownership.forget("bots", BOT_IDS[command.split()[1]])
+                print(json.dumps({"ok": True}), flush=True)
             elif command == "trigger-seed":
                 seed_triggers(service)
                 print(json.dumps({"ok": True}), flush=True)
@@ -172,6 +186,8 @@ def main() -> None:
                 service.web.domain_changed()
                 service.web.site = None
                 clear_triggers(service)
+                for identity in BOT_IDS.values():
+                    service.commands.ownership.forget("bots", identity)
                 print(json.dumps({"ok": True}), flush=True)
             elif command == "revoke":
                 service._cli_controllers({"operation": "remove", "target": "Alice"})

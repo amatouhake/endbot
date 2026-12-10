@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from endbot_core import forms, script_forms
-from endbot_core.commands import HELP_TOPICS, CommandResult, parse_command, strip_colors, typed_areas
+from endbot_core.commands import HELP_TOPICS, CommandResult, error_code, parse_command, strip_colors, typed_areas
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import Event, render
 from endbot_core.groups import GroupCommandService, GroupStore
@@ -27,7 +27,7 @@ from endbot_core.script_config import ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
 from endbot_core.script_params import BASIC_CAPABILITIES, arguments, declarations, required
 from endbot_core.script_process import RunnerProcess
-from endbot_core.script_store import Script, ScriptStore
+from endbot_core.script_store import Script, ScriptChanged, ScriptStore
 from endbot_core.scripting import Declaration, ScriptRun, ScriptService
 
 
@@ -102,6 +102,19 @@ class ConfigStorageParamsTests(unittest.TestCase):
             self.assertEqual(ScriptStore(path, ScriptConfig(enabled=False)).get("test"), script)
             with self.assertRaises(ValueError):
                 store.delete("test", "stale")
+            # A revision that is no longer current is a conflict, as the web's own check calls it; the name
+            # rule and the limit above are bad arguments.
+            for stale in (lambda: store.save("test", "params {}"), lambda: store.save("test", "params {}", "stale"),
+                          lambda: store.delete("test", "stale"), lambda: store.rename("test", "next", "stale"),
+                          lambda: store.set_visibility("test", "shared", "stale"),
+                          lambda: store.set_owner("test", "xuid:1", "Alice", "stale")):
+                with self.assertRaises(ScriptChanged) as changed:
+                    stale()
+                self.assertEqual((error_code(changed.exception), str(changed.exception)),
+                                 ("conflict", "Script changed; reopen the menu"))
+            with self.assertRaises(LocalizedError) as limit:
+                store.save("other", "params {}")
+            self.assertEqual(error_code(limit.exception), "invalid_argument")
             store.delete("test", script.revision)
             self.assertEqual(store.list(), ())
             self.assertEqual(json.loads(path.read_text())["version"], 2)
@@ -151,6 +164,21 @@ class ConfigStorageParamsTests(unittest.TestCase):
         ):
             with self.subTest(kind=kind), self.assertRaises(ValueError):
                 arguments([{"name": "x", "type": kind}], [value], groups=groups, bots=[], origin=None)
+        # With no position to count from (the console, the web, a trigger) a `~` says what to type instead,
+        # whether it was given or is the declared default.
+        for schema, given in (([{"name": "start", "type": "pos"}], ["~ ~1 ~"]),
+                              ([{"name": "start", "type": "pos"}], ["0 64 ~-2"]),
+                              ([{"name": "start", "type": "pos", "default": "~ ~ ~"}], [])):
+            with self.subTest(schema=schema, given=given), self.assertRaises(LocalizedError) as caught:
+                arguments(schema, given, groups=groups, bots=[], origin=None)
+            self.assertEqual(str(caught.exception),
+                             "Script argument start must be an absolute position here (x y z, no ~)")
+            self.assertEqual(localize_error(caught.exception, "ja"),
+                             "スクリプト引数 start には、ここでは絶対座標 (x y z、~ なし) を指定してください")
+        self.assertEqual(arguments([{"name": "start", "type": "pos", "default": "~ ~ ~"}], ["1 64 2"], groups=groups,
+                                   bots=[], origin=None), {"start": {"x": 1, "y": 64, "z": 2}})
+        with self.assertRaisesRegex(LocalizedError, "Invalid script argument: start"):
+            arguments([{"name": "start", "type": "pos"}], ["1 2"], groups=groups, bots=[], origin=None)
         for schema, message in (
             ({}, "Script parameters must be an array"),
             ({"n": {"type": "number"}}, "Script parameters must be an array"),

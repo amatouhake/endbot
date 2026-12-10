@@ -336,7 +336,8 @@
       {/if}
       {#if visited.groups}
         <div class="view" hidden={route.section !== "groups"}>
-          <Groups {connection} {status} selected={chosen.groups ?? null} onchanged={refreshStatus} />
+          <Groups {connection} {status} selected={chosen.groups ?? null} active={route.section === "groups"}
+                  onchanged={refreshStatus} />
         </div>
       {/if}
       {#if route.section === "history"}

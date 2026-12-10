@@ -350,6 +350,48 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(sender.messages, [])
         self.assertEqual(logged, [("info", "Endbot: Alice: started")])
 
+    def test_a_call_from_the_web_leaves_the_same_console_log_and_sends_no_chat(self) -> None:
+        scheduled = ScheduledCallbacks()
+        bridge = ServerThreadBridge(scheduled.schedule)
+        self.addCleanup(bridge.close)
+
+        class Sender:
+            def __init__(self):
+                self.messages = []
+
+            def send_message(self, message):
+                self.messages.append(message)
+
+        sender = Sender()
+        web = Principal("web", player_id="00000000-0000-4000-8000-000000000002", name="Alice")
+
+        class Service:
+            def execute(self, arguments, source):
+                if arguments == ["list"]:
+                    return CommandResult(True, ("Endbot: no Bot profiles",))
+                return CommandResult(True, ("Endbot: #miners: jump: accepted 2",), log_level="info",
+                                     log_messages=("Endbot: #miners: Alice: jump: accepted 2",))
+
+        sink = RecordingSink()
+        reported = []
+        runner = AsyncCommandRunner(Service(), bridge, lambda source: sender, log_sink=sink,
+                                    on_result=lambda *call: reported.append(call[1]))
+        self.addCleanup(runner.close)
+        result = runner.call(["#miners", "jump"], web)
+        self.assertEqual(result.messages, ("Endbot: #miners: jump: accepted 2",))
+        scheduled.run_next()
+        self.assertEqual(sink.calls, [("info", "Endbot: #miners: Alice: jump: accepted 2")])
+        # What the page reads for itself stays out of the history and is still logged when it carries a log line.
+        runner.call(["#miners", "stop"], web, record=False)
+        scheduled.run_next()
+        self.assertEqual(len(sink.calls), 2)
+        # A result with no log line writes nothing, as in chat.
+        runner.call(["list"], web)
+        scheduled.run_next()
+        self.assertEqual(len(sink.calls), 2)
+        self.assertEqual(reported, [["#miners", "jump"], ["list"]])
+        self.assertEqual(sender.messages, [])
+
     def test_player_language_reaches_the_service_and_logs_stay_english(self) -> None:
         scheduled = ScheduledCallbacks()
         bridge = ServerThreadBridge(scheduled.schedule)

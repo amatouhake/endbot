@@ -82,8 +82,8 @@ Show the command summary, the known Bots, or one Bot's state.
 | `/bot help` | Help page 1 |
 | `/bot help <page>` | Page 1, 2 or 3 of the command summary, modeled on vanilla Bedrock `/help` |
 | `/bot help <operation>` | Every syntax of that operation with a short explanation, for example `/bot help move` |
-| `/bot list` | Every known profile and its lifecycle state |
-| `/bot <name> status` | Runtime state, plus dimension, position and rotation from BDS while the Bot is in the world |
+| `/bot list` | Every known profile with its lifecycle state, owner and visibility, as `Alice [online] (yours, shared)` |
+| `/bot <name> status` | Runtime state, plus dimension, position and rotation from BDS while the Bot is in the world, then the owner and visibility |
 
 The help pages cover:
 
@@ -114,6 +114,8 @@ Notes:
 
 - `status` shows `yaw=` in the range [0, 360), the same as `look`'s result and a script's `status` `data.look`.
 - At the server console, `/bot` alone shows help page 1 instead of the list.
+- The owner is shown by name: `yours` for your own Bot, and `unowned` or `no owner` for a Bot with none. `/bot list`
+  names another player's private Bot too; operating it is refused.
 
 ### Operational states
 
@@ -1090,6 +1092,7 @@ and the Bot name.
 - An unowned Group stays shared and is refused with a pointer to `owner`.
 - Only the console reassigns a Group's owner; the GamerTag must be an online player or a controller.
 - A private Group is left out of other players' lists and is "not found" for them.
+- Only the owner or the console deletes a Group or removes its last member. A Group with no owner has no such limit.
 
 The full Group behavior: [GROUPS.md](GROUPS.md).
 

@@ -17,7 +17,15 @@ from endbot_core.i18n import LocalizedError, Text, localize_error, tr
 from endbot_core.limits import BotLimits
 from endbot_core.link import error_from_wire
 from endbot_core.operations import ALIASES, OPERATIONS, RESERVED_BOT_NAMES, Operation
-from endbot_core.ownership import VISIBILITIES, OwnershipRefused, OwnershipStore, owner_for_gamertag, owner_key
+from endbot_core.ownership import (
+    VISIBILITIES,
+    OwnershipRefused,
+    OwnershipStore,
+    owner_for_gamertag,
+    owner_key,
+    ownership_label,
+    ownership_text,
+)
 from endbot_core.principal import as_job
 
 
@@ -2034,28 +2042,36 @@ class BotCommandService:
                 return CommandResult(True, data={"menu": "bots", "bots": list(bot_profiles(control))})
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
-            summary = self._status_reply(status, observed, lang)
+            summary = self._status_reply(status, observed, lang, self._owned(status["identityId"], sender))
             if reserved(status["name"]):
                 summary += "\n" + tr(lang, "{name} is a reserved name; rename this Bot", name=status["name"])
             return CommandResult(True, data={"menu": "bot", "name": status["name"], "status": status,
                                              "observed": observed, "summary": summary})
         if command.operation == "list":
             bots = bot_profiles(control)
+            # Whose each Bot is, and who sees it: a private Bot is listed for everyone and refused when operated.
+            owned = [self._owned(bot.get("identityId"), sender) for bot in bots]
             data = {"bots": [{"name": bot["name"], "identityId": bot.get("identityId"),
-                              "connectionState": bot["connectionState"]} for bot in bots]}
+                              "connectionState": bot["connectionState"],
+                              **({} if entry is None else {"owner": entry["owner"], "visibility": entry["visibility"]})}
+                             for bot, entry in zip(bots, owned)]}
             if not bots:
                 return CommandResult(True, (reply(tr(lang, "no Bot profiles")),), data=data)
             summary = ", ".join(
                 f"{bot['name']} {DIM}[{tr(lang, bot['connectionState'])}]"
+                f"{'' if entry is None else ' (' + ownership_label(entry, lang) + ')'}"
                 f"{' ' + tr(lang, '(reserved name; rename it)') if reserved(bot['name']) else ''}{RESET}"
-                for bot in bots
+                for bot, entry in zip(bots, owned)
             )
             return CommandResult(True, (reply(summary),), data=data)
         if command.operation == "status":
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
-            return CommandResult(True, (self._status_reply(status, observed, lang),),
-                                 data=self.script_status(status, observed))
+            owned = self._owned(status["identityId"], sender)
+            data = self.script_status(status, observed)
+            if owned is not None:
+                data.update(owner=owned["owner"], visibility=owned["visibility"])
+            return CommandResult(True, (self._status_reply(status, observed, lang, owned),), data=data)
         if command.operation == "spawn":
             existing = None
             try:
@@ -2484,8 +2500,13 @@ class BotCommandService:
             return say("profile registration removed", name)
         return say("{operation} requested ({state})", name, operation=command.operation, state=state)
 
+    def _owned(self, identity, sender) -> dict | None:
+        """A Bot's owner name, visibility and whether it is ``sender``'s; None while ownership is not kept."""
+        return None if self.ownership is None else self.ownership.shown("bots", identity, sender)
+
     @classmethod
-    def _status_reply(cls, status: dict[str, object], observed: dict[str, object] | None, lang: str = "en") -> str:
+    def _status_reply(cls, status: dict[str, object], observed: dict[str, object] | None, lang: str = "en",
+                      owned: dict | None = None) -> str:
         """The status reply line; the Bot menu form shows the same text."""
         fields = [
             tr(lang, str(status["connectionState"])),
@@ -2514,6 +2535,8 @@ class BotCommandService:
             fields.append(tr(lang, "health {health}/{max}", health=f"{observed['health']:g}",
                              max=f"{observed['maxHealth']:g}")
                           + ("" if hunger is None else " " + tr(lang, "food {food}", food=f"{hunger:g}")))
+        if owned is not None:
+            fields.append(ownership_text(owned, lang))
         return reply(f"{DIM} | {RESET}".join(fields), status["name"])
 
     @staticmethod

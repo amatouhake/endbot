@@ -4,7 +4,7 @@
   import { confirmDialog, promptDialog } from "./dialogs.svelte";
   import { diffLines } from "./diff";
   import Editor from "./Editor.svelte";
-  import { defaultValues, scriptFields, type Field } from "./fields";
+  import { defaultValues, SCRIPT_NAME, scriptFields, type Field } from "./fields";
   import FieldInput from "./FieldInput.svelte";
   import { formatDate, t } from "./i18n";
   import { href, leave, navigate } from "./route.svelte";
@@ -19,7 +19,6 @@
     onchanged: () => void;
   } = $props();
 
-  const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
   let scripts = $state<any[]>([]);
   let canAuthor = $state(false);
@@ -181,7 +180,7 @@
   }
 
   async function save(): Promise<void> {
-    if (!NAME.test(name)) {
+    if (!SCRIPT_NAME.test(name)) {
       problem = { message: t("scriptNameRule") };
       return;
     }
@@ -197,7 +196,7 @@
       notice = t("scriptSaved");
       leave("scripts", from, open.name);
       await refresh();
-    } else if (answer.code === "conflict") {
+    } else if (answer.code === "conflict" && answer.current) {
       conflict = answer.current;
     } else {
       fail(answer);
@@ -237,20 +236,30 @@
     await refresh();
   }
 
+  /** Whether a new name follows the rule; if not, the page says the rule instead of asking the server. */
+  function named(text: string): boolean {
+    if (SCRIPT_NAME.test(text)) return true;
+    clear();
+    problem = { message: t("scriptNameRule") };
+    return false;
+  }
+
   async function rename(): Promise<void> {
     if (moreMenu) moreMenu.open = false;
     if (!(await leaveOk())) return;
     const next = await promptDialog(t("rename"), t("scriptNewName"), open.name, t("ok"));
     const from = open.name;
-    if (next && next !== from) await action("script.rename", { new: next }, () => reopen(from, next));
+    if (!next || next === from || !named(next)) return;
+    await action("script.rename", { new: next }, () => reopen(from, next));
   }
 
   async function copy(): Promise<void> {
     if (moreMenu) moreMenu.open = false;
     if (!(await leaveOk())) return;
-    const next = await promptDialog(t("copy"), t("scriptCopyName"), `${open.name}_copy`, t("ok"));
+    // A name may be 16 long: the suggestion keeps to that.
+    const next = await promptDialog(t("copy"), t("scriptCopyName"), `${open.name.slice(0, 11)}_copy`, t("ok"));
     const from = open.name;
-    if (next) await action("script.copy", { new: next }, () => reopen(from, next));
+    if (next && named(next)) await action("script.copy", { new: next }, () => reopen(from, next));
   }
 
   async function remove(): Promise<void> {
@@ -424,7 +433,7 @@
           <button class="back" onclick={goBack}>← {t("back")}</button>
           {#if creating}
             <label class="inline">{t("scriptName")}
-              <input bind:value={name} spellcheck="false" maxlength="64" placeholder="my_script" />
+              <input bind:value={name} spellcheck="false" maxlength="16" placeholder="my_script" />
             </label>
             {#if Object.keys(templates).length}
               <select aria-label={t("scriptTemplates")} onchange={useTemplate}>
@@ -530,7 +539,7 @@
     {#if runFields.length === 0}<p class="quiet">{t("runNoParams")}</p>{/if}
     <form onsubmit={(event) => { event.preventDefault(); void run(); }}>
       {#each runFields as field (field.name)}
-        <FieldInput {field} value={values[field.name]} showOptional={false}
+        <FieldInput {field} value={values[field.name]} showOptional={false} required={field.required}
                     onchange={(next) => { values[field.name] = next; }} />
       {/each}
       <div class="dialog-actions">

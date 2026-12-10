@@ -26,7 +26,7 @@ from endbot_core.control import RuntimeControlError, bot_profiles
 from endbot_core.group_forms import GroupListView, GroupView, ResultView
 from endbot_core.group_results import PAGE_SIZE, MemberResult, ResultStore
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
-from endbot_core.ownership import VISIBILITIES, OwnershipRefused, owner_for_gamertag, owner_key
+from endbot_core.ownership import VISIBILITIES, OwnershipRefused, owner_for_gamertag, owner_key, ownership_label
 
 GROUP_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,15}\Z")
 # Indexes stay under 10 digits: a larger number is never a member and must not reach int().
@@ -278,6 +278,10 @@ class GroupCommandService(BotCommandService):
         """The Groups a menu or script parameter offers ``sender``; empty when the store did not load."""
         return self._store(sender).groups if self.groups is not None else ()
 
+    def group_owned(self, group, sender) -> dict | None:
+        """A Group's owner name, visibility and whether it is ``sender``'s; None while ownership is not kept."""
+        return None if self.ownership is None else self.ownership.shown("groups", group.identity, sender)
+
     def _check(self, sender):
         if not self._groups_open or not self.authorize(sender):
             raise _GroupCanceled("Bot control permission was revoked; command canceled")
@@ -317,7 +321,9 @@ class GroupCommandService(BotCommandService):
                         for index, identity in enumerate(group.members, 1))
         available = tuple(sorted((bot for identity, bot in profiles.items() if identity not in group.members),
                                  key=lambda bot: bot["name"].casefold()))
-        return CommandResult(True, view=GroupView(group.identity, group.name, members, available, page))
+        manageable = self.ownership is None or self.ownership.is_owner("groups", group.identity, sender)
+        return CommandResult(True, view=GroupView(group.identity, group.name, members, available, page,
+                                                  manageable=manageable, owned=self.group_owned(group, sender)))
 
     @staticmethod
     def _group_data(group) -> dict:
@@ -348,7 +354,14 @@ class GroupCommandService(BotCommandService):
             return CommandResult(True, view=ResultView(result, history, records,
                                  return_to_operations=bool(guard and guard.operation_menu),
                                  return_to_management=bool(guard and guard.return_to_management)))
-        return CommandResult(True, tuple(reply(line) for line in lines))
+        # The same rows as fields, for a page that lays them out itself (the web).
+        statuses = {"accepted": "accepted", "failed": "failed", "skipped": "not run", "unknown": "acceptance unknown"}
+        lang = _language(sender)
+        data = {"target": result.target, "operation": result.operation, "history": history, "total": len(records),
+                "rows": [{"index": row.index, "name": row.name, "outcome": row.outcome, "code": row.code,
+                          "status": tr(lang, statuses[row.outcome]), "detail": strip_colors(row.detail)}
+                         for row in result.rows]}
+        return CommandResult(True, tuple(reply(line) for line in lines), data=data)
 
     def _profiles(self, sender, *, batch=False) -> dict[str, dict]:
         self._check(sender)
@@ -392,6 +405,13 @@ class GroupCommandService(BotCommandService):
         return CommandResult(True, (reply(tr(lang, "Group {name} is now {visibility}", name=group.name,
                                               visibility=Text(visibility)), f"#{group.name}"),))
 
+    def _owner_only(self, sender, group, template):
+        """Deleting or emptying a Group stays with its owner and the console; an unowned Group has no such limit."""
+        if self.ownership is None or self.ownership.is_owner("groups", group.identity, sender):
+            return
+        entry = self.ownership.get("groups", group.identity)
+        raise OwnershipRefused(template, owner=entry.owner_name or "?", name=group.name)
+
     def _group_owner(self, sender, reference, gamertag, lang):
         """`owner #group <GamerTag>`: the console reassigns a Group's owner (4c)."""
         if getattr(sender, "player_id", None) is not None:
@@ -434,8 +454,12 @@ class GroupCommandService(BotCommandService):
                     if len(tail) in {1, 2}:
                         return self._menu(sender, group, self._positive(tail, 1, PAGE_ERROR))
             if operation == "list" and not tail:
-                names = ", ".join(f"#{group.name} ({len(group.members)})" for group in self._store(sender).groups)
-                return CommandResult(True, (reply(names or tr(lang, "no groups")),))
+                names = []
+                for group in self._store(sender).groups:
+                    owned = self.group_owned(group, sender)
+                    label = "" if owned is None else f"; {ownership_label(owned, lang)}"
+                    names.append(f"#{group.name} ({len(group.members)}{label})")
+                return CommandResult(True, (reply(", ".join(names) or tr(lang, "no groups")),))
             if operation in {"create", "delete", "list"} and len(tail) == 1:
                 name = group_reference(tail[0])
                 if operation == "create":
@@ -446,6 +470,7 @@ class GroupCommandService(BotCommandService):
                 if operation == "delete":
                     group = self._store(sender).get(name)
                     self._form_group(sender, group)
+                    self._owner_only(sender, group, "Only {owner} or the console can delete Group {name}")
                     self._store(sender).delete(name)
                     if self.ownership is not None:
                         self.ownership.forget("groups", group.identity)
@@ -480,6 +505,10 @@ class GroupCommandService(BotCommandService):
                         candidates = {name.casefold(): identity for name, identity in guard.candidates}
                         if candidates.get(target.casefold()) != identity:
                             raise LocalizedError("Bot changed while the menu was open; reopen the menu")
+                if operation == "remove" and group.members == (str(UUID(identity)),):
+                    # Taking out the last member empties the Group, which is as final for its owner as a delete.
+                    self._owner_only(sender, group,
+                                     "Only {owner} or the console can remove the last member of Group {name}")
                 self._check(sender)
                 getattr(self._store(sender), operation)(name, identity)
                 template = "add: {target}" if operation == "add" else "remove: {target}"

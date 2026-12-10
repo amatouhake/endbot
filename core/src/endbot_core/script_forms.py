@@ -580,6 +580,8 @@ def trigger_lines(trigger, lang="en"):
                  starts=stats.get("starts", 0), missed=stats.get("missed", 0),
                  skipped=stats.get("skipped", 0), last=_last_start(stats.get("lastStart"), lang))
     arguments = shlex.join(trigger.arguments) if trigger.arguments else tr(lang, "none")
+    # Why the last start failed, until a start works again; the web shows the same under Stats.
+    failed = (tr(lang, "Last error: {error}", error=stats["lastError"]),) if stats.get("lastError") else ()
     return (
         tr(lang, "Trigger {name}", name=trigger.name),
         tr(lang, "Owner: {owner}", owner=owner),
@@ -590,6 +592,7 @@ def trigger_lines(trigger, lang="en"):
         status_line,
         tr(lang, "Policy: {policy}", policy=policy_text(trigger.policy, lang)),
         tr(lang, "Stats: {stats}", stats=summary),
+        *failed,
     )
 
 

@@ -69,8 +69,9 @@ the operator's file scripts. Running is the same for both roles: the intersectio
 - Assignment: `endbot controllers add <GamerTag> --role scripter|controller`; the same option on an existing grant
   changes the role.
 - Roles are stored in `state/controller-roles.json`, keyed by XUID (S1). A grant with no entry is **scripter**, so
-  controllers granted before 0.5.0 keep authoring. A pending GamerTag's role is kept by name until its first
-  authenticated join.
+  controllers granted before 0.5.0 keep authoring. A GamerTag listed under `[controllers]` in `endbot.toml` has no
+  entry either, so it is a scripter until `--role` gives it a role. A pending GamerTag's role is kept by name until
+  its first authenticated join.
 - The role is read at each action, so a change applies on the next command without a rejoin (S5).
 - A new grant without `--role` is **controller** (least privilege). Release notes and `endbot controllers list` show
   each person's role.
@@ -84,11 +85,16 @@ Bots, Groups, scripts and triggers share one model: the creator is the owner, an
 - By default Bots and Groups are shared and scripts are private. `[permissions] bots-default` and `groups-default`
   change the default for new Bots and Groups (S7).
 - Owners switch visibility per item with `visibility shared|private`.
+- `list`, `status`, the Group list, the menus and the web show the owner of each Bot and Group by display name, with
+  its visibility. An owner key or XUID is never shown to another player.
 - The console can operate everything and reassign owners.
 - Bots and Groups made before 0.5.0 or from the console have no owner and stay shared, like scripts saved before
   ownership; the console can assign owners. A Bot created by a run or trigger is owned by the run's invoker or the
   trigger's owner.
 - Ownership is checked once, before the runtime, for every named Bot, and per member for a Group (S4, S11).
+- Any controller who can see a shared Group may operate it, add members and remove a member while others remain.
+  Deleting the Group, or removing its last member, stays with its owner and the console. A Group with no owner has
+  no such limit.
 - Consistency follows from principle 1: running someone's shared script against your own private Bot works; running
   it against another person's private Bot fails exactly as the command would.
 

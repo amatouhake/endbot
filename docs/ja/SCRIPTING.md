@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 455a786b56a25601782a89f13bae3e713b65ea52 -->
+<!-- source: docs/SCRIPTING.md 45c8372a061ca39305a6feef43507d9c86117d0e -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -300,7 +300,7 @@ params {}
 | 型 | 受け付けるもの |
 | --- | --- |
 | グループ、Bot | 存在するグループか Bot |
-| 位置 | `x y z`。空白を含むときは引用符で囲みます。`~` は送信したときのあなたの位置から決まります。コンソールの位置は絶対座標でなければなりません |
+| 位置 | `x y z`。空白を含むときは引用符で囲みます。`~` は送信したときのあなたの位置から決まります。コンソール、ウェブ、トリガーには位置がないので、そこでは絶対座標を指定します。既定値が `~` のときも、絶対座標に置き換えてください |
 | 数値 | 有限の数値 |
 | 真偽値 | `true` か `false` |
 | choice | その選択肢のどれか |
@@ -448,6 +448,7 @@ if s.mining.active then log("still mining " .. s.mining.blocksBroken) end
 | `data.name` | 今の Bot の名前 |
 | `data.identityId` | Bot の UUID |
 | `data.connectionState` | runtime の接続状態。`online` は接続済み |
+| `data.owner`, `data.visibility` | 持ち主の表示名 (持ち主がいなければ nil) と、`shared` か `private` |
 | `data.vehicle` | 乗っている間は `{type, runtimeId}`、それ以外は nil |
 | `data.position` | 足の位置 `{x, y, z}` |
 | `data.dimension` | `Overworld`、`Nether`、`TheEnd` のどれか |
@@ -753,6 +754,7 @@ end
 - 開始数の上限を超えても、トリガーが止まることはありません。抑制され、再び始まるまでの間に、持ち主にチャットで一度だけ伝えます。
 - 一時停止、サーバーによる無効化、持ち主の実行数の上限による開始の拒否 (開始が成功するまで一度だけ) も、持ち主にチャットで伝えます。
 - トリガーの実行が正常に終わったときは、ログに残すだけで、チャットには出しません。
+- 開始に失敗すると、`trigger show`、トリガーの画面、ウェブが、その理由を「最後のエラー」として表示します。次に開始が成功するまで表示されます。
 - 無効なトリガーは状態を保ち、もう一度有効にできます。
 
 **再起動。**

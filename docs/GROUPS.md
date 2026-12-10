@@ -51,8 +51,8 @@ reconnect and despawn, chunk radius, status and block interaction are all there.
 
 ### Management screen
 
-`/botgroup menu #miners` shows the members in order with their connection state. From here you can add and remove
-members and delete the Group (with a confirmation).
+`/botgroup menu #miners` shows the members in order with their connection state, and the Group's owner and
+visibility. From here you can add and remove members and delete the Group (with a confirmation).
 
 - Members are shown ten per page: `/botgroup menu #miners 2` is page 2.
 - Tap a member to open its ordinary Bot menu. The way back to management is kept as you go deeper.
@@ -60,6 +60,7 @@ members and delete the Group (with a confirmation).
 - Opened directly with `/bot #group menu`, the operation screen goes back to the Bot and Group list instead.
 - Add and remove forms name the Group and submit with **Add** and **Remove**. The delete form names the Group in its
   title, text and button. The Bots stay registered.
+- **Delete group...** is shown only to the Group's owner, and so is **Remove member...** when one member is left.
 
 ### How forms behave
 
@@ -88,12 +89,15 @@ members and delete the Group (with a confirmation).
 | --- | --- |
 | `create` | Makes an empty Group. |
 | `add` | Appends a Bot at the end of the list. |
-| `remove` | Removes a member by Bot name, or by index (`#miners[1]`) to remove the entry of a profile that no longer exists. Later members move up one index. |
-| `delete` | Deletes the Group. Its Bots stay registered. |
-| `list` | Without a Group: the shared Groups. With a Group: its members. |
+| `remove` | Removes a member by Bot name, or by index (`#miners[1]`) to remove the entry of a profile that no longer exists. Later members move up one index. Only the Group's owner or the console removes the last member. |
+| `delete` | Deletes the Group. Its Bots stay registered. Only the Group's owner or the console deletes it. |
+| `list` | Without a Group: the Groups you can see, each as `#miners (3; yours, shared)` with its member count, owner and visibility. With a Group: its members. |
 | `result` | Every member's result of a saved operation ([below](#operation-results)). |
 | `menu` | Opens the Group screens ([below](#menus)). `/botgroup` alone does the same. |
 | `help` | Shows the management syntax. |
+
+Any controller who can see a Group may operate it, add members and remove a member while others remain. A Group
+with no owner (made from the console, or before 0.5.0) can also be deleted or emptied by any controller.
 
 Setting a Group's visibility and owner (`/botgroup visibility`, `/botgroup owner`) is described in
 [COMMANDS.md](COMMANDS.md#shared-group-menus-and-results).

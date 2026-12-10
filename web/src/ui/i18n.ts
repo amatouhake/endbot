@@ -47,7 +47,7 @@ const english = {
   scriptTemplates: "Start from a template",
   scriptPick: "Choose a script, or start a new one.",
   scriptName: "Name",
-  scriptNameRule: "Use 1 to 64 letters, digits, - or _ for the name.",
+  scriptNameRule: "Use 1 to 16 letters, digits or _ for the name, not starting with a digit.",
   scriptFileNote: "This script comes from the operator's folder and cannot be edited here. Copy it to make your own.",
   scriptReadOnly: "Only its owner can change this script. Copy it to make your own.",
   unsaved: "unsaved changes",
@@ -170,6 +170,9 @@ const english = {
   groupDelete: "Delete Group",
   groupDeleteConfirm: "Delete #{name}? Its Bots stay as they are.",
   groupMembers: "Members",
+  groupResult: "Last operation",
+  groupResultOlder: "Older",
+  groupResultNewer: "Newer",
   noMembers: "No Bots in this Group yet.",
   memberGone: "(Bot no longer exists)",
   groupAddLabel: "Bot to add",
@@ -178,6 +181,8 @@ const english = {
   groupOperate: "Operate this Group",
   groupManage: "Manage this Group",
   groupMissing: "This Group no longer exists, or you cannot see it.",
+  ownerNone: "no owner",
+  botPrivate: "This Bot is private to {owner}. You cannot operate it.",
   historyNote: "Your own commands, scripts and jobs. This is kept in memory and is cleared when Endbot restarts.",
   historyEmpty: "Nothing yet. What you run appears here while Endbot is running.",
   historyShow: "Show",
@@ -249,6 +254,7 @@ const english = {
   filterTimeHint: "A time of day, such as 06:00.",
   stateRunning: "running",
   opCannotUndo: "This cannot be undone here.",
+  despawnConfirm: "Take {name} offline? It stays registered; resume or spawn brings it back.",
   leaveAnyway: "Leave",
   removePasskey: "Remove this passkey?",
   removeSession: "Sign this device out?",
@@ -327,7 +333,7 @@ const japanese: Messages = {
   scriptTemplates: "テンプレートから始める",
   scriptPick: "スクリプトを選ぶか、新しく作成してください。",
   scriptName: "名前",
-  scriptNameRule: "名前には 1〜64 文字の英数字、- 、_ を使ってください。",
+  scriptNameRule: "名前には 1〜16 文字の英数字と _ を使い、数字で始めないでください。",
   scriptFileNote: "このスクリプトは管理者のフォルダーにあるもので、ここでは編集できません。コピーすると自分用に編集できます。",
   scriptReadOnly: "このスクリプトは持ち主だけが変更できます。コピーすると自分用に編集できます。",
   unsaved: "未保存の変更あり",
@@ -450,6 +456,9 @@ const japanese: Messages = {
   groupDelete: "グループを削除",
   groupDeleteConfirm: "#{name} を削除しますか？Bot はそのまま残ります。",
   groupMembers: "メンバー",
+  groupResult: "直前の操作",
+  groupResultOlder: "前へ",
+  groupResultNewer: "次へ",
   noMembers: "このグループにはまだ Bot がいません。",
   memberGone: "(存在しない Bot)",
   groupAddLabel: "追加する Bot",
@@ -458,6 +467,8 @@ const japanese: Messages = {
   groupOperate: "このグループを操作",
   groupManage: "このグループを管理",
   groupMissing: "このグループはもうないか、表示できません。",
+  ownerNone: "持ち主なし",
+  botPrivate: "この Bot は {owner} の非公開 Bot です。操作できません。",
   historyNote: "自分のコマンド、スクリプト、ジョブのみです。メモリ上にあり、Endbot を再起動すると消えます。",
   historyEmpty: "まだ何もありません。Endbot の稼働中に、実行したものがここに表示されます。",
   historyShow: "表示",
@@ -529,6 +540,7 @@ const japanese: Messages = {
   filterTimeHint: "06:00 のような時刻。",
   stateRunning: "実行中",
   opCannotUndo: "ここからは元に戻せません。",
+  despawnConfirm: "{name} をオフラインにしますか? 登録は残り、「起動」か「スポーン」で戻せます。",
   leaveAnyway: "離れる",
   removePasskey: "このパスキーを削除しますか？",
   removeSession: "このデバイスをサインアウトさせますか？",
@@ -562,6 +574,13 @@ const messages: Messages = language === "ja" ? japanese : english;
 
 export function t(key: keyof Messages, params: Record<string, string | number> = {}): string {
   return messages[key].replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? ""));
+}
+
+/** `owner · visibility` of a Bot or Group, as the script list words it; empty when endbotd sent neither. */
+export function ownershipLabel(item: { owner?: string | null; visibility?: string; own?: boolean } | undefined): string {
+  if (!item || item.visibility === undefined) return "";
+  const owner = item.own ? t("scriptOwn") : item.owner ?? t("ownerNone");
+  return `${owner} · ${item.visibility === "private" ? t("scriptPrivate") : t("scriptShared")}`;
 }
 
 export function errorText(code: string): string {

@@ -245,17 +245,24 @@ The exception to [ENDBOTD.md S2](ENDBOTD.md#settled-points):
 
 ### P11. What the web shows
 
-- **Status:** server and BDS state in the header at all times; the Bots and Groups the principal may see, and their own
-  runs and jobs, on the screens that act on them. Changes reach an open page by themselves, wherever they came from.
+- **Status:** server and BDS state in the header at all times; every Bot, the Groups the principal may see, and their
+  own runs and jobs, on the screens that act on them. Each Bot and Group shows its owner's name and its visibility.
+  Another person's private Bot is listed as `/bot list` lists it, and cannot be opened or operated. Changes reach an
+  open page by themselves, wherever they came from.
 - **History:** the principal's own run logs, job ends and the Outcomes of their own commands, from chat or the web, as in
   chat. The full server or endbotd log is not on the web; that is console material.
-- **Groups:** creating, deleting and changing members through `/botgroup`, and operating a whole Group.
+- **Groups:** creating, deleting, changing members and, for the owner, setting the Group's visibility, all through
+  `/botgroup`; and operating a whole Group. The Group's page shows how each member answered your last operations on
+  it, as `/botgroup result` does.
 - **Scripts:** the scripts the role may read or edit, saved through the in-game save path with compile,
   declaration, ownership and revision checks; a stale revision is a conflict with the current source shown.
   Diagnostics come from endbotd's compile.
 - **Bot control:** every operation the in-game command offers to that principal, built from the registry, with the
-  same wording from the message catalog (principle 1). Running a script shows its declaration first.
+  same wording from the message catalog (principle 1). Running a script shows its declaration first. `forget` and
+  `despawn` ask first, as the in-game menu does.
 - **Triggers:** managed from the web as in game, with the declaration shown before enabling ([EVENTS.md E10](EVENTS.md)).
+- **Server log:** an operation or a trigger change made from the web leaves the same line in the server log as the
+  typed command does.
 - **Never on the web:** grants, revocations, role changes, owner reassignment, BDS start and stop, `endbot` CLI
   operations. The web principal is never the console, even for the operator's own XUID.
 

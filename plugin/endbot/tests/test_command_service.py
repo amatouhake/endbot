@@ -1,7 +1,9 @@
+import json
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
-from endbot_core.commands import UNREACHABLE_POLL_LIMIT, WAITING_NOTICE_POLLS
+from endbot_core.commands import UNREACHABLE_POLL_LIMIT, WAITING_NOTICE_POLLS, strip_colors
 from endbot_core.control import RuntimeControlError
 from endbot_core.i18n import LocalizedError
 from endbot_core.limits import BotLimits
@@ -957,6 +959,29 @@ class OwnershipEnforcementTests(unittest.TestCase):
         self.assertIn("Mine", self.service.execute(["list"], self.bob).message)
         self.assertTrue(self.service.execute(["Mine", "status"], self.alice).accepted)
         self.assertTrue(self.service.execute(["Mine", "status"], Principal("console")).accepted)
+
+    def test_list_and_status_show_the_owner_and_visibility(self):
+        self.service.execute(["Free", "spawn"], Principal("console"))
+        self.ownership.set_visibility("bots", self.identity, "private")
+        listed = self.service.execute(["list"], self.alice)
+        self.assertIn("Mine [connecting] (yours, private)", strip_colors(listed.message))
+        self.assertIn("Free [connecting] (unowned, shared)", strip_colors(listed.message))
+        self.assertEqual([(bot["name"], bot["owner"], bot["visibility"]) for bot in listed.data["bots"]],
+                         [("Mine", "Alice", "private"), ("Free", None, "shared")])
+        # Another player reads the owner's name, never the owner key.
+        theirs = self.service.execute(["list"], self.bob)
+        self.assertIn("Mine [connecting] (Alice, private)", strip_colors(theirs.message))
+        self.assertNotIn("2535400000000001", theirs.message + json.dumps(theirs.data))
+        status = self.service.execute(["Mine", "status"], self.alice)
+        self.assertIn("yours (private)", strip_colors(status.message))
+        self.assertEqual((status.data["owner"], status.data["visibility"]), ("Alice", "private"))
+        self.ownership.set_visibility("bots", self.identity, "shared")
+        self.assertIn("owner Alice (shared)", strip_colors(self.service.execute(["Mine", "status"], self.bob).message))
+        free = self.service.execute(["Free", "status"], self.bob)
+        self.assertIn("no owner (shared)", strip_colors(free.message))
+        self.assertEqual((free.data["owner"], free.data["visibility"]), (None, "shared"))
+        self.assertIn("持ち主 Alice (共有)", strip_colors(
+            self.service.execute(["Mine", "status"], replace(self.bob, language="ja")).message))
 
     def test_someone_elses_shared_bot_is_operated_but_forget_and_rename_stay_with_the_owner(self):
         self.assertTrue(self.service.execute(["Mine", "move", "forward"], self.bob).accepted)

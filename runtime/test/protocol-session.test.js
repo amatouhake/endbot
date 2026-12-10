@@ -1199,6 +1199,38 @@ test('count ends a jump after that many jumps', async t => {
   assert.deepEqual(inputs.snapshot().ended.jump, { job: jump, reason: 'count reached' })
 })
 
+test('a held jump counts every jump, though BDS reports no landing while the key is down', async t => {
+  const { session, inputs } = await entitySession(t, [])
+  inputs.setAction('jump', 'continuous', undefined, undefined, undefined, undefined, 3)
+  session.applyInputs(inputs)
+  const jump = inputs.actionRevision('jump')
+  // Nothing arrives from BDS: the Bot lands where it took off, one 12-tick hop after another.
+  await until(() => inputs.snapshot().ended.jump?.reason === 'count reached', 20)
+  assert.deepEqual(inputs.snapshot().ended.jump, { job: jump, reason: 'count reached' })
+})
+
+test('a held jump does not land by itself once BDS has moved the Bot in the air', async t => {
+  const { session, client, inputs } = await entitySession(t, [])
+  inputs.setAction('jump', 'continuous', undefined, undefined, undefined, undefined, 2)
+  session.applyInputs(inputs)
+  await until(() => inputs.snapshot().actions.jump?.remainingCount === 1)
+  // Knocked off a ledge, say: where it took off no longer says where it lands.
+  client.emit('correct_player_move_prediction', {
+    prediction_type: 'player', position: { x: 3, y: 64.5, z: 0 }, delta: { x: 0, y: -0.2, z: 0 }, on_ground: false,
+    tick: 1000n
+  })
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  assert.equal(inputs.snapshot().actions.jump?.remainingCount, 1)
+  assert.ok(session.position.y < 64)
+  // BDS reports the landing, and the next jump counts.
+  client.emit('correct_player_move_prediction', {
+    prediction_type: 'player', position: { x: 3, y: 60, z: 0 }, delta: { x: 0, y: 0, z: 0 }, on_ground: true,
+    tick: 2000n
+  })
+  await until(() => inputs.snapshot().ended.jump?.reason === 'count reached')
+  assert.equal(inputs.snapshot().ended.jump.reason, 'count reached')
+})
+
 test('count ends a crosshair attack after that many hits', async t => {
   const queued = []
   const { session, inputs, add } = await entitySession(t, queued)

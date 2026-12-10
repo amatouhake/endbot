@@ -601,6 +601,7 @@ export class BedrockSession extends EventEmitter {
     try { identityId = JSON.parse(data).identityId } catch { return }
     if (identityId !== this.profile.identityId || this.vehicle || !this.onGround) return
     this.onGround = false
+    this.jumpedFrom = undefined
     this.verticalVelocity = 0
   }
 
@@ -609,6 +610,7 @@ export class BedrockSession extends EventEmitter {
     this.vehicle = undefined
     // Fall onto whatever BDS placed us on; its corrections settle the height.
     this.onGround = false
+    this.jumpedFrom = undefined
     this.verticalVelocity = 0
   }
 
@@ -803,6 +805,7 @@ export class BedrockSession extends EventEmitter {
       this.horizontalVelocity = { x: 0, z: 0 }
       this.verticalVelocity = -0.08
       this.onGround = false
+      this.jumpedFrom = undefined
       this.pendingHandledTeleport = true
       const loading = { loading_screen_id: packet.loading_screen_id }
       this.client.queue('serverbound_loading_screen', { type: 1, ...loading })
@@ -820,12 +823,14 @@ export class BedrockSession extends EventEmitter {
       if (String(packet.runtime_entity_id) !== String(this.client.entityId)) return
       this.horizontalVelocity = { x: packet.velocity.x, z: packet.velocity.z }
       this.verticalVelocity = packet.velocity.y
+      this.jumpedFrom = undefined
       if (packet.velocity.y !== 0) this.onGround = false
     })
     this.client.on('correct_player_move_prediction', packet => {
       if (packet.prediction_type !== 'player') return
       this.position = vector(packet.position)
       this.onGround = Boolean(packet.on_ground)
+      this.jumpedFrom = undefined
       this.verticalVelocity = this.onGround ? 0 : Number(packet.delta?.y ?? this.verticalVelocity ?? 0)
       // A correction replaces the prediction; its delta includes commanded
       // movement and must not be added again as a fresh knockback impulse.
@@ -837,6 +842,7 @@ export class BedrockSession extends EventEmitter {
       if (String(packet.runtime_id) === String(this.client.entityId)) {
         this.position = vector(packet.position)
         this.onGround = Boolean(packet.on_ground)
+        this.jumpedFrom = undefined
         if (packet.mode === 'teleport') {
           this.stopMining('teleported', 'canceled', false, true)
           this.horizontalVelocity = { x: 0, z: 0 }
@@ -906,6 +912,7 @@ export class BedrockSession extends EventEmitter {
         offsetY: entity ? EYE_HEIGHT - (entity.position.y - Math.floor(entity.position.y)) : EYE_HEIGHT }
       this.inputs?.setMovement('stop', undefined, 'mounted a vehicle')
       this.horizontalVelocity = { x: 0, z: 0 }
+      this.jumpedFrom = undefined
       this.verticalVelocity = 0
     })
     this.client.on('remove_entity', packet => {
@@ -1020,6 +1027,7 @@ export class BedrockSession extends EventEmitter {
     this.position = vector(packet.position)
     this.verticalVelocity = 0
     this.horizontalVelocity = { x: 0, z: 0 }
+    this.jumpedFrom = undefined
     this.onGround = true
     if (this.respawnPending && this.spawned) this.#sendRespawnAction()
     this.respawnPending = false
@@ -1080,9 +1088,19 @@ export class BedrockSession extends EventEmitter {
     // with nothing to clear. Continuous mode re-triggers every tick, so it
     // keeps holding by re-pressing instead of by predicted state.
     const startedJump = state.triggered.includes('jump')
+    // With the key still down BDS jumps again on the landing tick and never reports a landing, so the
+    // prediction would fall on and a held jump would count once. While nothing from BDS has moved the Bot
+    // since it left the ground, it lands where it took off, as it does on level ground; BDS corrects the rest.
+    if (startedJump && !this.onGround && this.jumpedFrom !== undefined && this.verticalVelocity < 0 &&
+        this.position.y <= this.jumpedFrom) {
+      this.position.y = this.jumpedFrom
+      this.verticalVelocity = 0
+      this.onGround = true
+    }
     if (startedJump && this.onGround) {
       this.verticalVelocity = 0.42
       this.onGround = false
+      this.jumpedFrom = this.position.y
       this.inputs.countHit('jump', this.inputs.actionRevision('jump'))
     }
     if (!this.onGround && !vehicle) {

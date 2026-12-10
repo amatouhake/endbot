@@ -437,6 +437,23 @@ class GroupServiceTests(unittest.TestCase):
                              list(self.store.get("miners").members))
         self.assertEqual(len(self.world.look_targets), 2)
 
+    def test_a_group_count_reaches_every_member(self):
+        for arguments, expected in (
+            (["jump", "count", "3"], {"action": "jump", "mode": "continuous", "count": 3}),
+            (["attack", "interval", "20", "count", "2"],
+             {"action": "attack", "mode": "interval", "intervalTicks": 20, "count": 2}),
+            (["use", "hold", "30", "count", "3"],
+             {"action": "use", "mode": "continuous", "holdTicks": 30, "count": 3}),
+        ):
+            with self.subTest(arguments=arguments):
+                self.control.calls.clear()
+                result = self.service.execute(["#miners", *arguments])
+                self.assertIn("accepted 2, failed 0", messages(result))
+                (batch,) = [p for op, p in self.control.calls if op == "groupInputBatch"]
+                for entry in batch["requests"]:
+                    self.assertEqual(entry["method"], "action")
+                    self.assertEqual({key: entry["params"][key] for key in expected}, expected)
+
     def test_revocation_or_shutdown_during_preparation_prevents_all_inputs(self):
         original = self.world.look_at
         for cancel in (lambda: setattr(self, "allowed", False), self.service.cancel_groups):

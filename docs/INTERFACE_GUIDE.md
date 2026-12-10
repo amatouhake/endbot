@@ -55,6 +55,12 @@ everywhere.
 | Web, forms | Picking from lists, picking coordinates | Pointing is easier than typing |
 | Forms | Quick single taps (for example short moves) stay typed | Form space is limited |
 
+A verb also takes the same repeat clauses on every target it has. Where a target cannot take one, the command
+reference lists it with its reason, next to the verb:
+[targets](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities) (`destroy` has no `interval` and
+one block no repeat; a block or crosshair `interact` is clicked at most once every 4 ticks) and
+[jump, attack and use](COMMANDS.md#jump-attack-and-use) (`use` counts presses, so only with `hold` or `interval`).
+
 ## Glossary
 
 | Term | Japanese | Meaning |

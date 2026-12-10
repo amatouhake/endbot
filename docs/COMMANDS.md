@@ -711,12 +711,16 @@ Repeating block and crosshair interactions:
 - A click that has no target, or is out of reach, is skipped and tried again. After about two seconds without one the
   Bot says once that it is waiting.
 
-Two things differ from an entity target, because the plugin has to find the block for every click:
+Two things follow from the plugin having to find the block for every click:
 
-| Difference | Reason |
+| What | Reason |
 | --- | --- |
 | A block or the crosshair is clicked at most once every 4 ticks; `continuous` and a shorter `interval` run at that pace | Each click is resolved in the world by the plugin, which polls every 4 ticks. An entity is aimed by the Bot itself, every tick |
-| The repeat ends when its player's control permission is revoked, when the Bot becomes private to someone else, when the plugin is disabled, or when Endbot's server side does not respond for 200 input ticks | Each click is resolved for that player. An entity repeat does not end on these; `stop` it from the console |
+| The repeat ends when the plugin is disabled, or when Endbot's server side does not respond for 200 input ticks | Nothing would find the next click |
+
+Like mining, this repeat also ends when its player's control permission is revoked or when the Bot becomes private
+to someone else. Today an `@` entity repeat, a crosshair `attack` and the other inputs keep running in those two
+cases, which is a known defect; until it is fixed, end them with `stop` from the console.
 
 Block types:
 
@@ -891,6 +895,8 @@ minutes at 20 TPS).
 
 - `move`, `look`, `attack`, `use`, `drop` and `interact` do not cancel mining. A continuous loop follows the new sight
   direction for its next block.
+- Starting to mine ends what was running of movement, `attack`, `use` and a repeating `interact`, because mining takes
+  the hand and the look. A repeating `jump` continues. Give those commands again after `destroy` to run them together.
 - Changing the hotbar slot or the held item (a pickup or a broken tool) restarts the current block with the new item.
 - Attacking or using an item while mining sends both inputs; BDS decides the outcome.
 

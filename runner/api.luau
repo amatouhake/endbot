@@ -308,8 +308,11 @@ target = function(name, isGroup)
         return request({type = "waitOnline", target = name, timeout = ticks}).result
     end
     if isGroup then
+        -- The member handles in membership order. For a Group that does not exist: nil, then the failure an
+        -- operation on it would return ({ok = false, code = "not_found", reason = ...}).
         handle.members = function(self)
             local reply = request({type = "members", target = name})
+            if type(reply.result) == "table" then return nil, reply.result end
             local members = {}
             for i = 1, reply.count do members[i] = target(name .. "[" .. i .. "]", false) end
             return members

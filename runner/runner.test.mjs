@@ -233,6 +233,19 @@ group(a.group):destroy{mode="continuous",count=64}`;
   assert.deepEqual(events[3].params, {mode:'continuous',count:64});
 });
 
+test('members of a Group that does not exist are nil and the failure an operation returns', async () => {
+  const logs = [];
+  const missing = { ok: false, code: 'not_found', reason: 'Group nogroup does not exist' };
+  const run = startRun(`params {}
+local members, failure = group("#nogroup"):members()
+log(tostring(members) .. " " .. tostring(failure.ok) .. " " .. failure.code .. " " .. failure.reason)
+local found, none = group("#miners"):members()
+log(#found .. " " .. tostring(none))`, {}, { onMembers: e => e.target === '#nogroup' ? missing : 2 });
+  assert.equal((await run.done).type, 'done');
+  for (const event of run.events) if (event.type === 'log') logs.push(event.text);
+  assert.deepEqual(logs, ['nil false not_found Group nogroup does not exist', '2 nil']);
+});
+
 test('positions are vectors that operations expand, and choices are validated', async () => {
   const events = [];
   const source = `local a=params {param.pos("origin","1 64 2"),param.choice("mode",{"once","continuous"},"once")}

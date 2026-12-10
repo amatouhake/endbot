@@ -376,8 +376,10 @@ Notes:
 - Group operations include counts in `data`. A partial failure has `ok=false`, and the Group's `code` is its first
   failed member's. Each query row also carries its member's `code`.
 - An operation or a `waitOnline` on a Group that does not exist returns `code="not_found"`, like one on a Bot that
-  does not exist, and the run goes on. Two things still end the run: `group:members()` on a Group that does not
-  exist (it returns handles, not a result), and a Group that is deleted or replaced after the run first used it.
+  does not exist, and the run goes on. `group:members()` on such a Group returns `nil` and then that same failure
+  (`local members, failure = g:members()`; `failure.code == "not_found"`), so check the first value before the
+  loop: iterating `nil` ends the run. A Group that is deleted or replaced after the run first used it still ends
+  the run.
 - Revocation, the run deadline, protocol errors and more than `4 × operations-per-second` messages in one
   second (logs and zero waits count) end the run instead of returning.
 - An operation over `operations-per-second` does not fail: it waits for a free slot, and the run log notes the
@@ -1012,7 +1014,8 @@ How options map to the typed command:
 
 Notes:
 
-- `group:members()` returns indexed member handles in a fixed membership order.
+- `group:members()` returns indexed member handles in a fixed membership order. For a Group that does not exist it
+  returns `nil` and the failure `{ok = false, code = "not_found", reason = ...}`.
 - Root `list`, `ping` and `help` keep their root meaning.
 - A script `menu()` returns acceptance without opening any UI.
 - `look` (both forms) returns once BDS reports the new rotation, with the observed `{yaw, pitch}` as `data.look`, so a

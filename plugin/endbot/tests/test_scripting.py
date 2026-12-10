@@ -723,12 +723,20 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(results[6]["ok"])
         self.assertFalse(any(op == "move" for op, _ in self.raw.calls))
 
-    def test_members_of_a_group_that_does_not_exist_still_ends_the_run(self):
-        # members() returns handles, so it has no result to carry a code.
-        self.start([{"type": "members", "id": 2, "target": "#nogroup"}, self.op(3, "jump", {})])
+    def test_members_of_a_group_that_does_not_exist_is_a_not_found_result_too(self):
+        # #306 Q-C8: members() ended the run here. It answers with the failure an operation returns, in place of
+        # its count, and the run goes on.
+        self.service.groups.create("miners")
+        self.service.groups.add("miners", "11111111-1111-4111-8111-111111111111")
+        self.start([{"type": "members", "id": 2, "target": "#nogroup"},
+                    {"type": "members", "id": 3, "target": "#miners"},
+                    self.op(4, "jump", {}), {"type": "done"}])
         self.wait_finished()
-        self.assertEqual(self.results(), {})
-        self.assertTrue(self.ended_with("Group nogroup does not exist"))
+        replies = {reply["id"]: reply for reply in self.runner.replies}
+        self.assertEqual(replies[2], {"type": "reply", "id": 2, "accepted": True, "result": {
+            "ok": False, "code": "not_found", "reason": "Group nogroup does not exist"}})
+        self.assertEqual(replies[3], {"type": "reply", "id": 3, "accepted": True, "count": 1})
+        self.assertTrue(replies[4]["result"]["ok"])
 
     def test_a_group_deleted_after_the_run_used_it_ends_the_run(self):
         # SCRIPTING.md: membership is fixed at the first use; a Group replaced (or gone) after that ends the run.

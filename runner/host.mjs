@@ -151,7 +151,9 @@ export function startRun(source, args = {}, options = {}) {
         send({ type: 'reply', id: event.id, accepted: true, result });
         return;
       } else if (event.type === 'members') {
-        send({ type: 'reply', id: event.id, accepted: true, count: await options.onMembers?.(event) ?? 0 });
+        // A count, or the failure result of a Group that does not exist.
+        const members = await options.onMembers?.(event) ?? 0;
+        send({ type: 'reply', id: event.id, accepted: true, ...(typeof members === 'number' ? { count: members } : { result: members }) });
         return;
       } else if (event.type === 'waitOnline') {
         send({ type: 'reply', id: event.id, accepted: true, result: await options.onWaitOnline?.(event) ?? { ok: true } });

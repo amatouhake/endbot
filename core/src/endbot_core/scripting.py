@@ -526,9 +526,8 @@ class ScriptService:
         try:
             guard = self._guard(run, target)
         except _GroupNotFound as error:
-            if event["type"] == "members":
-                raise  # members() gives handles, not a result that could carry the code
-            # Like a Bot that does not exist (#306 C8): the script reads the code and decides.
+            # Like a Bot that does not exist (#306 C8): the script reads the code and decides. members() answers
+            # with the same result in place of its count, and Luau returns it after nil: there are no handles.
             failure = {"ok": False, "code": error_code(error), "reason": localize_error(error, "en")}
             return failure if event["type"] == "waitOnline" else {"result": failure}
         source = replace(run.source, group_guard=guard)

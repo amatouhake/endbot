@@ -325,10 +325,11 @@ class JapaneseFormTests(unittest.TestCase):
                 "interval <ticks> (20 で 1 秒)",
                 "hold <ticks> (任意。押すたびにこの長さためてから離す)",
                 "for <ticks> (任意。20 で 1 秒。空欄なら止めるまで)",
+                "count <n> (任意。その回数だけ押したら停止)",
             ],
         )
         self.assertEqual(
-            forms.modal_commands(interval, '["10", "4", ""]'), (("Alice", "use", "interval", "10", "hold", "4"),)
+            forms.modal_commands(interval, '["10", "4", "", ""]'), (("Alice", "use", "interval", "10", "hold", "4"),)
         )
 
     def test_translated_choices_still_build_english_commands(self):

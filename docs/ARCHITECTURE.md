@@ -43,6 +43,14 @@ Each loop is bound to a runtime session token and to its initiating controller's
 loop survives that controller's logoff and is ended only when the controller loses permission. Conditional stop/
 continue messages cannot affect a newer loop, and a runtime lease bounds orphaned mining after plugin/control loss.
 
+A repeating `interact` on a block or the crosshair uses the same worker. The runtime keeps the job (its interval,
+`for`, `count` and job id) in the `interact` input channel and only marks a click as due; the worker reads that from
+the status, resolves every due click in one server-thread task, and supplies each to its job by id. A click for a job
+that ended or was replaced is dropped, and one the runtime refuses is resolved again on the next poll. The worker
+renews the job's 200-tick lease on every poll, ends it when its controller loses permission, and never needs to
+know when it finishes: the runtime ends it and records why. An `@entity` repeat is aimed inside the runtime and has
+no lease; the worker follows it only to report once that it is waiting.
+
 ## Control boundary
 
 The plugin and runtime use a versioned JSON request/response protocol over a loopback-only TCP socket. Each request

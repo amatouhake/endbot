@@ -70,7 +70,9 @@ def _job_ended(data, lang, sink):
 
 
 def _job_waiting(data, lang, sink):
-    if data["blockType"]:
+    if data.get("job"):
+        text = tr(lang, "{command} is waiting: nothing to act on in reach", command=data["job"])
+    elif data["blockType"]:
         text = tr(lang, "destroy is waiting: no {block} it can break within 6 blocks; move the Bot closer",
                   block=data["blockType"].removeprefix("minecraft:"))
     else:

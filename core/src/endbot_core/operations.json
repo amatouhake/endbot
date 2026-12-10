@@ -445,7 +445,28 @@
     "interact": [
       {
         "positional": [],
-        "options": {},
+        "options": {
+          "mode": {
+            "type": "string",
+            "choices": [
+              "once",
+              "continuous",
+              "stop"
+            ]
+          },
+          "interval": {
+            "type": "integer",
+            "clause": "interval"
+          },
+          "ticks": {
+            "type": "integer",
+            "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
+          }
+        },
         "prefix": []
       },
       {
@@ -469,7 +490,28 @@
             }
           ]
         ],
-        "options": {},
+        "options": {
+          "mode": {
+            "type": "string",
+            "choices": [
+              "once",
+              "continuous",
+              "stop"
+            ]
+          },
+          "interval": {
+            "type": "integer",
+            "clause": "interval"
+          },
+          "ticks": {
+            "type": "integer",
+            "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
+          }
+        },
         "prefix": []
       },
       {
@@ -507,7 +549,28 @@
             }
           ]
         ],
-        "options": {},
+        "options": {
+          "mode": {
+            "type": "string",
+            "choices": [
+              "once",
+              "continuous",
+              "stop"
+            ]
+          },
+          "interval": {
+            "type": "integer",
+            "clause": "interval"
+          },
+          "ticks": {
+            "type": "integer",
+            "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
+          }
+        },
         "prefix": []
       },
       {
@@ -622,7 +685,9 @@
           "mode": {
             "type": "string",
             "choices": [
-              "continuous"
+              "once",
+              "continuous",
+              "stop"
             ]
           },
           "ticks": {
@@ -682,6 +747,10 @@
           "ticks": {
             "type": "integer",
             "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
           }
         },
         "prefix": []
@@ -706,6 +775,10 @@
           "ticks": {
             "type": "integer",
             "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
           }
         },
         "prefix": []
@@ -767,6 +840,10 @@
           "ticks": {
             "type": "integer",
             "clause": "for"
+          },
+          "count": {
+            "type": "integer",
+            "clause": "count"
           }
         },
         "prefix": []

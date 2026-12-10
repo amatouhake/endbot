@@ -406,6 +406,38 @@ test('use once releases on the following tick', async t => {
   await session.disconnect('test complete')
 })
 
+test('a counted use ends after that many presses, and the last hold runs its full length', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const client = fakeLiveClient()
+  const transactions = []
+  let releases = 0
+  let resolveDone
+  const done = new Promise(resolve => { resolveDone = resolve })
+  client.queue = (name, packet) => {
+    if (name === 'player_auth_input' && packet.transaction) transactions.push('item_use')
+    if (name !== 'inventory_transaction') return
+    transactions.push(packet.transaction.transaction_type)
+    if (packet.transaction.transaction_type === 'item_release' && ++releases === 2) resolveDone()
+  }
+  const { session, connecting } = connectedSession(directory, client)
+  await turn()
+  client.emit('start_game', { player_position: { x: 0, y: 64, z: 0 }, rotation: { x: 0, z: 0 } })
+  client.emit('inventory_content', { window_id: 'inventory', input: [usableHeldItem()] })
+  const inputs = new InputState()
+  inputs.setAction('use', 'continuous', undefined, undefined, 2, undefined, 2)
+  const job = inputs.actionRevision('use')
+  session.applyInputs(inputs)
+  client.emit('spawn')
+  await connecting
+
+  await done
+  assert.deepEqual(transactions, ['item_use', 'item_use', 'item_release', 'item_use', 'item_use', 'item_release'])
+  assert.deepEqual(inputs.snapshot().ended.use, { job, reason: 'count reached' })
+  assert.equal(inputs.snapshot().actions.use, undefined)
+  await session.disconnect('test complete')
+})
+
 test('use stop and global stop release an active continuous use immediately', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
@@ -1070,7 +1102,7 @@ test('targeted attack continuous re-aims and skips triggers with nothing in reac
   await until(() => entityClicks(queued).length > 0)
   const attack = queued.find(entry => entry.packet?.transaction?.transaction_type === 'item_use_on_entity')
   assert.equal(attack.packet.transaction.transaction_data.action_type, 'attack')
-  assert.throws(() => inputs.setAction('interact', 'continuous'), /entity target/)
+  assert.throws(() => inputs.setAction('interact', 'continuous'), /needs a target/)
   assert.throws(() => inputs.setAction('jump', 'continuous', undefined, undefined, undefined, { type: 'cow' }), /attack and interact/)
   assert.throws(() => inputs.setAction('attack', 'once', undefined, undefined, undefined, { type: 'cow' }, 2), /Count/)
   client.emit('remove_entity', { entity_id_self: -90n })
@@ -1105,4 +1137,77 @@ test('mining accepts a block up to six blocks from the eyes, the reach the plugi
   session.startMining({ blockPosition: [0, 64, 6], blockRuntimeId: 1, blockName: 'minecraft:stone', face: 2 })
   assert.equal(session.miningStatus().state, 'active')
   assert.throws(() => session.startMining({ blockPosition: [0, 64, 7], blockRuntimeId: 1, face: 2 }), /out of reach/)
+})
+
+test('a supplied block click is sent only for the job that waits for it and counts toward its count', async t => {
+  const queued = []
+  const { session, inputs } = await entitySession(t, queued)
+  inputs.setAction('interact', 'interval', 2, undefined, undefined, { supplied: true, label: 'chest' }, 1)
+  session.applyInputs(inputs)
+  const job = inputs.actionRevision('interact')
+  await until(() => inputs.snapshot().actions.interact?.due)
+  assert.equal(inputs.snapshot().actions.interact.due, true)
+  const click = { blockPosition: [0, 63, 1], blockRuntimeId: 5, face: 1 }
+  assert.throws(() => session.interactBlock({ ...click, job: job + 1 }), /No interaction is due/)
+  session.interactBlock({ ...click, job })
+  await until(() => inputs.snapshot().ended.interact?.reason === 'count reached')
+  assert.deepEqual(inputs.snapshot().ended.interact, { job, reason: 'count reached' })
+  const sent = queued.filter(entry => entry.name === 'player_auth_input' && entry.packet.transaction?.data?.block_runtime_id === 5)
+  assert.equal(sent.length, 1)
+  // The job is over: a late click for it is refused, and a plain one-shot click still works.
+  assert.throws(() => session.interactBlock({ ...click, job }), /No interaction is due/)
+  session.interactBlock(click)
+})
+
+test('a supplied entity click belongs to its job, and a trigger without a click only marks one due', async t => {
+  const queued = []
+  const { session, inputs, add } = await entitySession(t, queued)
+  add(70n, 'minecraft:cow', { x: 0, y: 64, z: 2 })
+  inputs.setAction('interact', 'continuous', undefined, undefined, undefined, { supplied: true, label: 'crosshair' }, 1)
+  session.applyInputs(inputs)
+  const job = inputs.actionRevision('interact')
+  await until(() => inputs.snapshot().actions.interact?.due)
+  assert.deepEqual(entityClicks(queued), [])
+  assert.throws(() => session.interactEntity({ runtimeId: '70', job: job + 1 }), /No interaction is due/)
+  assert.equal(session.interactEntity({ runtimeId: '70', job }).type, 'minecraft:cow')
+  await until(() => inputs.snapshot().ended.interact?.reason === 'count reached')
+  assert.deepEqual(inputs.snapshot().ended.interact, { job, reason: 'count reached' })
+  assert.deepEqual(entityClicks(queued), ['70'])
+})
+
+test('count ends a jump after that many jumps', async t => {
+  const { session, inputs } = await entitySession(t, [])
+  inputs.setAction('jump', 'continuous', undefined, undefined, undefined, undefined, 1)
+  session.applyInputs(inputs)
+  const jump = inputs.actionRevision('jump')
+  await until(() => inputs.snapshot().ended.jump?.reason === 'count reached')
+  assert.deepEqual(inputs.snapshot().ended.jump, { job: jump, reason: 'count reached' })
+})
+
+test('count ends a crosshair attack after that many hits', async t => {
+  const queued = []
+  const { session, inputs, add } = await entitySession(t, queued)
+  inputs.setAction('attack', 'interval', 2, undefined, undefined, undefined, 2)
+  session.applyInputs(inputs)
+  const attack = inputs.actionRevision('attack')
+  // Swings at nothing do not count.
+  await until(() => queued.filter(entry => entry.name === 'animate').length >= 2)
+  assert.equal(inputs.snapshot().actions.attack.remainingCount, 2)
+  add(71n, 'minecraft:zombie', { x: 0, y: 64.62, z: 2 })
+  await until(() => inputs.snapshot().ended.attack?.reason === 'count reached')
+  assert.deepEqual(inputs.snapshot().ended.attack, { job: attack, reason: 'count reached' })
+  assert.deepEqual(entityClicks(queued), ['71', '71'])
+})
+
+test('a targeted repeat that finds nothing reports itself as waiting until it hits', async t => {
+  const queued = []
+  const { session, inputs, add } = await entitySession(t, queued)
+  inputs.setAction('attack', 'continuous', undefined, undefined, undefined, { runtimeId: '72' })
+  session.applyInputs(inputs)
+  await until(() => inputs.snapshot().actions.attack?.waiting)
+  assert.equal(inputs.snapshot().actions.attack.waiting, true)
+  add(72n, 'minecraft:zombie', { x: 0, y: 64, z: 2 })
+  await until(() => !inputs.snapshot().actions.attack?.waiting)
+  assert.equal(inputs.snapshot().actions.attack.waiting, undefined)
+  assert.equal(entityClicks(queued)[0], '72')
 })

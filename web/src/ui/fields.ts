@@ -61,6 +61,69 @@ export function defaultValues(fields: Field[]): Record<string, any> {
     .map((field) => [field.name, field.spec.default]));
 }
 
+/** One shape of an operation in the registry: what it must be given, what it may be, and its literal words. */
+export type Variant = { positional: [string, Spec][]; options: Record<string, Spec>; prefix: string[] };
+export type Mode = "once" | "continuous" | "interval" | "stop";
+
+// Left to the typed command, as in the in-game forms.
+const COMMAND_ONLY = new Set(["facing", "facingX", "facingY", "facingZ"]);
+// Each mode takes only its own clauses: `interval` replaces once and continuous, and `once` has no duration.
+// A shape is asked only for those it has: `destroy` has no interval, and only `use` a hold.
+const MODE_FIELDS: Record<Mode, string[]> = {
+  once: ["hold"], continuous: ["hold", "ticks", "count"], interval: ["interval", "hold", "ticks", "count"], stop: [],
+};
+
+export function shownOptions(item: Variant): [string, Spec][] {
+  return Object.entries(item.options).filter(([name, spec]) => spec.type !== "area" && !COMMAND_ONLY.has(name));
+}
+
+/** The command's modes as buttons, as on the in-game menu's first screen. */
+export function modesOf(item: Variant | undefined): Mode[] {
+  const named = item?.options.mode?.choices as Mode[] | undefined;
+  if (!item || !named) return [];
+  return item.options.interval ? [...named.filter((name) => name !== "stop"), "interval", "stop"] : named;
+}
+
+/** The grammar takes an area with a block type, or with continuous destroying; an entity and `stop` take none. */
+export function areaOffered(item: Variant, mode: Mode | null, entityTarget = false): boolean {
+  if (!item.options.area) return false;
+  return item.positional.length ? !entityTarget && mode !== "stop" : mode === "continuous";
+}
+
+/**
+ * An operation form's inputs: what names the target, then the chosen mode's clauses, then an area where one applies.
+ * `mode` is one of `modesOf(item)` or nothing yet; `entityTarget` says the one typed target is an `@` entity.
+ */
+export function operationFields(item: Variant, mode: Mode | null, entityTarget = false): Field[] {
+  const positional = item.positional.map(([name, spec]): Field => ({ name, spec, required: true, blank: true }));
+  const within = item.options.area;
+  const area: Field[] = within && areaOffered(item, mode, entityTarget)
+    ? [{ name: "area", spec: within, required: false, blank: true, placeholder: "within 6 except ~ ~-1 ~" }] : [];
+  if (modesOf(item).length) {
+    const clauses = (mode === null ? [] : MODE_FIELDS[mode]).flatMap((name): Field[] => {
+      const spec = item.options[name];
+      return spec ? [{ name, spec, required: name === "interval", blank: true }] : [];
+    });
+    return [...positional, ...clauses, ...area];
+  }
+  return [
+    ...positional,
+    ...shownOptions(item).map(([name, spec]): Field => ({ name, spec, required: false, blank: true })),
+    ...area,
+  ];
+}
+
+/** The params of the typed operation a form sends. `interval` is said by its own clause, so it is no mode word. */
+export function operationParams(fields: Field[], mode: Mode | null, values: Record<string, any>): Record<string, unknown> {
+  const given: Record<string, unknown> = mode && mode !== "interval" ? { mode } : {};
+  for (const { name, spec } of fields) {
+    const value = values[name];
+    if (value === undefined || value === "" || (spec.type === "boolean" && value === false)) continue;
+    given[name] = convert(value, spec);
+  }
+  return given;
+}
+
 /** The area clause text the server reads: `within <values> [except <values>]`. */
 export function areaClause(within: unknown, except: unknown = ""): string {
   const inside = String(within ?? "").trim();

@@ -567,3 +567,36 @@ test('move, action and destroy forward durations and hold to the online Bot', as
   assert.throws(() => lifecycle.action('Alice', 'jump', 'once', undefined, 20), /Duration/)
   await lifecycle.close()
 })
+
+test('supply renews a supplied interact job and passes its click, and starting to mine ends the job', async () => {
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  await turn()
+  const target = { supplied: true, label: 'chest' }
+  const started = lifecycle.action('Alice', 'interact', 'continuous', undefined, undefined, undefined, target)
+  const job = started.inputs.actions.interact.job
+  assert.deepEqual(started.inputs.actions.interact.target, target)
+  assert.equal(lifecycle.supply('Alice', { job }).current, true)
+  assert.equal(sessions[0].interactions.length, 0)
+  const block = { blockPosition: [1, 64, 2], blockRuntimeId: 42, face: 1 }
+  lifecycle.supply('Alice', { job, block })
+  assert.deepEqual(sessions[0].interactions, [{ ...block, job }])
+  lifecycle.supply('Alice', { job, entity: { runtimeId: '20' } })
+  assert.deepEqual(sessions[0].entityTarget, { runtimeId: '20', type: undefined, job })
+  // A click for a job that is no longer running is dropped, not sent.
+  assert.equal(lifecycle.supply('Alice', { job: job + 1, block }).current, false)
+  assert.equal(sessions[0].interactions.length, 1)
+  assert.throws(() => lifecycle.supply('Alice', { job: 'x' }), /Invalid job/)
+  assert.throws(() => lifecycle.supply('Alice', { job, block, entity: { runtimeId: '20' } }), /not both/)
+  assert.throws(() => lifecycle.supply('Alice', { job, entity: { runtimeId: 'cow' } }), /entity ID/)
+  for (const label of ['', 'x'.repeat(97), 'a\nb', 7]) {
+    assert.throws(() => lifecycle.action('Alice', 'interact', 'continuous', undefined, undefined, undefined,
+      { supplied: true, label }), /label/)
+  }
+  lifecycle.action('Alice', 'jump', 'continuous')
+  lifecycle.mine('Alice', { blockPosition: [0, 64, 2], blockRuntimeId: 42, face: 2, yaw: 20, pitch: 5 })
+  const inputs = lifecycle.status('Alice').inputs
+  assert.deepEqual(inputs.ended.interact, { job, reason: 'mining started' })
+  assert.deepEqual(Object.keys(inputs.actions), ['jump'])
+  await lifecycle.close()
+})

@@ -498,8 +498,7 @@ class RepetitionTests(unittest.TestCase):
         self.assertEqual(parse_command(["Alice", "attack", "@cow", "stop"]).parameters,
                          {"action": "attack", "mode": "stop"})
         for arguments in (["interact", "9"], ["entity", "cow"], ["attack", "@cow", "once", "count", "2"],
-                          ["interact", "@cow", "count", "0"],
-                          ["destroy", "oak_log", "stop"]):
+                          ["interact", "@cow", "count", "0"]):
             with self.subTest(arguments=arguments), self.assertRaises(CommandSyntaxError):
                 parse_command(["Alice", *arguments])
 
@@ -508,7 +507,7 @@ class RepetitionTests(unittest.TestCase):
             "interact": {"mode": "continuous", "intervalTicks": None, "target": {"type": "minecraft:cow"},
                          "remainingCount": 2},
             "jump": {"mode": "continuous", "intervalTicks": None}}})
-        self.assertEqual(summary, "timed: interact @cow continuous 2 left")
+        self.assertEqual(summary, "inputs: interact @cow continuous 2 left, jump continuous")
         self.assertIn("残り 2 回", PlainCommandService._timed_inputs_summary({"actions": {
             "attack": {"mode": "continuous", "target": {"runtimeId": "42"}, "remainingCount": 2}}}, "ja"))
 

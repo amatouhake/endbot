@@ -71,7 +71,7 @@ WORLD_METHODS = frozenset({
     "default_spawn", "resolve_spawn_placement", "queue_spawn_placement", "clear_pending_placement", "observe",
     "target", "block_info", "reachable_block", "find_blocks", "resolve_area", "describe_entities", "inventory",
     "held_book_pages", "fill_held_book", "teleport", "look_at", "resolve_interaction", "resolve_mining",
-    "resolve_mining_batch",
+    "resolve_mining_batch", "resolve_interaction_batch",
     "resolve_dismount", "assert_name_available", "capacity",
 })
 
@@ -254,6 +254,58 @@ def error_from_wire(detail: object) -> Exception:
             return error
         return ValueError(message)
     return LinkError(code, message)
+
+
+BLOCK_FACE_NUMBERS = {"down": 0, "up": 1, "north": 2, "south": 3, "west": 4, "east": 5}
+
+
+def resolve_interaction_batch(world, requests: list[dict]) -> list[dict]:
+    """Resolve one click per request for the repeating interactions of a poll, isolating failures per item.
+
+    A request is ``{"identityId": str}`` plus one target: ``"crosshair": True``, ``"blockType": str``
+    (with an optional resolved ``"area"``) or ``"coordinates": [x, y, z]`` (with an optional ``"face"``).
+    Item *i* of the result is ``{"block": <resolve_interaction result>}``, ``{"entity": {"runtimeId": str}}``
+    (the crosshair is on an entity), ``{}`` when there is nothing to click now, or ``{"error":
+    error_to_wire(exc)}``. A ``ValueError`` from the world means nothing to click: out of reach, hidden, or
+    the Bot not in the world for the moment. Malformed input raises ``ValueError`` for the whole call.
+    """
+    if not isinstance(requests, list):
+        raise ValueError("interaction batch must be a list")  # noqa: TRY004 - malformed input is a ValueError here
+    for request in requests:
+        if not isinstance(request, dict) or not isinstance(request.get("identityId"), str) or not request["identityId"]:
+            raise ValueError("interaction batch items need a non-empty identityId")
+        if sum(key in request for key in ("crosshair", "blockType", "coordinates")) != 1:
+            raise ValueError("interaction batch items need exactly one target")
+    results = []
+    for request in requests:
+        identity = request["identityId"]
+        try:
+            try:
+                if request.get("crosshair"):
+                    seen = world.target(identity)
+                    if seen["kind"] == "entity":
+                        results.append({"entity": {"runtimeId": str(seen["entity"]["runtimeId"])}})
+                        continue
+                    if seen["kind"] != "block":
+                        results.append({})
+                        continue
+                    block = seen["block"]
+                    parameters = {"coordinates": [block["x"], block["y"], block["z"]],
+                                  "face": BLOCK_FACE_NUMBERS[block["face"]]}
+                elif "blockType" in request:
+                    area = request.get("area")
+                    cell = (world.reachable_block(identity, request["blockType"], 6.0) if area is None
+                            else world.reachable_block(identity, request["blockType"], 6.0, area=area))
+                    parameters = {"coordinates": cell}
+                else:
+                    parameters = {"coordinates": request["coordinates"],
+                                  **({"face": request["face"]} if request.get("face") is not None else {})}
+                results.append({"block": world.resolve_interaction(identity, parameters, None)})
+            except ValueError:
+                results.append({})
+        except Exception as error:  # noqa: BLE001 - one job's failure stays with its item
+            results.append({"error": error_to_wire(error)})
+    return results
 
 
 def resolve_mining_batch(world, requests: list[dict]) -> list[dict]:

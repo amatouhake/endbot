@@ -772,7 +772,7 @@ class CommandServiceTests(unittest.TestCase):
         status = self.service.execute(["Alice", "status"]).message
         self.assertIn("destroy continuous waiting for a block in sight (3 blocks)", status)
 
-    def test_status_lists_inputs_that_end_on_their_own(self):
+    def test_status_lists_running_inputs_with_what_is_left_of_them(self):
         self.service.execute(["Alice", "spawn"])
         self.control.bots["Alice"]["inputs"] = {
             "movement": "forward", "movementRemainingTicks": 30, "actions": {
@@ -783,11 +783,11 @@ class CommandServiceTests(unittest.TestCase):
         }
         status = self.service.execute(["Alice", "status"]).message
         self.assertIn(
-            "timed: move forward 30 ticks left, jump interval 20 80 ticks left, use interval 40 hold 30", status
+            "inputs: move forward 30 ticks left, attack continuous, jump interval 20 80 ticks left, "
+            "use interval 40 hold 30", status
         )
-        self.assertNotIn("attack", status)
         self.control.bots["Alice"]["inputs"] = {"movement": None, "actions": {}}
-        self.assertNotIn("timed:", self.service.execute(["Alice", "status"]).message)
+        self.assertNotIn("inputs:", self.service.execute(["Alice", "status"]).message)
 
     def test_failed_action_identifies_bot_and_operation(self):
         def unavailable(operation, **parameters):

@@ -286,6 +286,34 @@ b:interact("chest", {area = area.cell(1, 64, 2)})`;
   }
 });
 
+test('every interact target, jump and a crosshair attack take the repeat options', async () => {
+  const events = [];
+  const source = `params{}
+local b = bot("Alice")
+b:interact({mode = "continuous", count = 16})
+b:interact(1, 64, 2, {interval = 20})
+b:interact(vector.create(1, 64, 2), "up", {ticks = 100})
+b:interact("chest", {interval = 20, count = 3})
+b:interact({mode = "stop"})
+b:jump({interval = 10, count = 3})
+b:attack({mode = "continuous", count = 2})
+b:destroy("oak_log", {mode = "stop"})
+b:use({interval = 40, hold = 30, count = 3})`;
+  const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(events.map(e => [e.operation, e.params]), [
+    ['interact', { mode: 'continuous', count: 16 }],
+    ['interact', { x: 1, y: 64, z: 2, interval: 20 }],
+    ['interact', { x: 1, y: 64, z: 2, face: 'up', ticks: 100 }],
+    ['interact', { target: 'chest', interval: 20, count: 3 }],
+    ['interact', { mode: 'stop' }],
+    ['jump', { interval: 10, count: 3 }],
+    ['attack', { mode: 'continuous', count: 2 }],
+    ['destroy', { type: 'oak_log', mode: 'stop' }],
+    ['use', { interval: 40, hold: 30, count: 3 }],
+  ]);
+});
+
 test('typed API rejects surplus options, bad types and command-string escape attempts before IPC', async () => {
   for (const call of ['bot("A"):move("forward",{raw="stop"})', 'bot("A"):look(true,0)',
     'bot("A"):tp("Player",{raw="stop"})', 'bot("A"):command("stop")']) {

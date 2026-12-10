@@ -142,6 +142,8 @@ class RuntimeKinds:
         if event.kind != JOB_EVENT:
             return
         data = event.data if isinstance(event.data, dict) else {}
+        if data.get("occurrence") is False:
+            return  # A notice for chat and the log only.
         bot, job = data.get("bot"), data.get("job")
         if not isinstance(bot, str) or not bot or not isinstance(job, str) or not job:
             return

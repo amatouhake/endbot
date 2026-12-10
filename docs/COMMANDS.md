@@ -231,17 +231,25 @@ Category names follow Minecraft's control settings. An online Bot has:
 
 #### Mode forms
 
-Jump, Attack, Use item and Destroy blocks first offer the command's modes: `once`, `continuous`, `interval`, `stop`,
-plus `for` for Use item and `x y z` for Destroy blocks.
+Jump, Attack, Use item, Interact and Destroy blocks first offer the command's modes: `once`, `continuous`,
+`interval`, `stop`, plus `for` for Use item. These act at the crosshair. A target has its own button:
+
+| Button | On | Target |
+| --- | --- | --- |
+| `x y z...` | Interact, Destroy blocks | One block, with its face |
+| `<block type>...` | Interact, Destroy blocks | The nearest block of a type, with `within` and `except` |
+| `@<entity>...` | Attack, Interact | An entity type, `nearest` or an id |
 
 - A mode without parameters runs at once.
 - A mode with parameters opens a form with only its clauses, named as typed: `interval <ticks>`, `hold <ticks>`,
-  `for <ticks>`, and `count <blocks>` on the Destroy blocks continuous form. Ticks are 20 per second.
-- A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no block limit.
+  `for <ticks>` and `count`. Ticks are 20 per second.
+- A target form asks for the target, then a `mode` (`once`, `continuous`, `interval`) and the same clauses. Destroy
+  blocks `x y z...` is one block and has none.
+- A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no limit.
 - Use item `once` opens a form because it accepts `hold`.
 - Move opens one form for `move <direction> [for <ticks>]`; a quick single tap of movement is left to the command.
 
-Example: three charged bow shots are Use item, `interval...`, with interval 30, hold 20, for 80.
+Example: three charged bow shots are Use item, `interval...`, with interval 30, hold 20, count 3.
 
 #### Using the forms
 
@@ -447,6 +455,9 @@ Press an action once, keep it going, or repeat it on an interval.
 
 ```text
 /bot <name> jump|attack|use [once|continuous|interval <ticks>|stop]
+/bot <name> jump|attack [continuous|interval <ticks>] count <n>
+/bot <name> use interval <ticks> count <n>
+/bot <name> use hold <ticks> [interval <ticks>] count <n>
 ```
 
 | Mode | Meaning |
@@ -457,6 +468,13 @@ Press an action once, keep it going, or repeat it on an interval.
 | `stop` | Stops this action |
 
 Example: `/bot Alice attack interval 20` attacks once a second.
+
+`count <n>` (1–72000) ends a repeating `jump` after that many jumps and a repeating `attack` after that many hits on
+an entity; a swing at nothing is not counted. Alone it means `continuous`.
+
+`use` counts presses, each counted when it is released, so its `count` needs `interval` or `hold`:
+`use hold 30 count 3` shoots a bow three times. A plain `use continuous` is one press however long it lasts, and
+takes no `count`. A trigger with nothing usable in hand presses nothing and is not counted.
 
 `use` uses the held item in the air, such as food, a bow or a trident. With an empty hand it does nothing. Endbot
 never invents an item or runs a server command.
@@ -515,8 +533,8 @@ How `for` runs:
 - When it ends, only that input stops; movement, other actions, sprint/sneak and mining continue.
 - A new command for the same input replaces its deadline; a command without `for` removes it.
 - `stop`, `<input> stop`, death and disconnect end it early.
-- `status` lists inputs that end on their own, with the ticks left, for example
-  `timed: move forward 30 ticks left, use interval 40 hold 30`.
+- `status` lists every input that is running, with the ticks left where it has a `for`, for example
+  `inputs: move forward 30 ticks left, attack continuous, use interval 40 hold 30, sprint`.
 
 How `interval` treats the held item:
 
@@ -657,6 +675,16 @@ Left- and right-click verbs stay separate (`attack`/`destroy`, `use`/`interact`)
 `@` follows vanilla's entity-selector sign and is required for every entity, including `entity @cow` and ids
 (`interact @9`). Listings show ids that way (`cow @9 (3.4m)`), and script data carries it as `selector`.
 
+Every target takes the same repeat clauses: `continuous` or `interval <ticks>`, then `for <ticks>` and
+`count <n>` (1–72000) in any order. `count` alone means `continuous`. `once`, the default, is a single click. After a
+target, `stop` ends the repeat of that verb, whatever the target was.
+
+| Verb | Repeats on | Not available |
+| --- | --- | --- |
+| `interact` | the crosshair, `<x> <y> <z> [face]`, a block type, `@` entities | |
+| `attack` | the crosshair, `@` entities | blocks: use `destroy` |
+| `destroy` | the crosshair (`destroy continuous`), a block type | `<x> <y> <z>` is one block, so it takes no `for` or `count`; no `interval`, because the loop waits for the next block by itself |
+
 Repeating entity targets:
 
 - `attack @zombie continuous|interval <ticks>|for <ticks>` aims at the nearest match on every trigger and does nothing
@@ -668,6 +696,31 @@ Repeating entity targets:
   ticks, because a click with an outdated held item is rejected.
 - `once` is a single click. `attack @cow stop`, `interact stop` or `stop` ends a run.
 - `status` shows the running target and the clicks left, for example `interact @cow continuous 2 left`.
+- A repeat that finds nothing in reach for about two seconds says so once (`attack @9 is waiting: nothing to act on
+  in reach`) and keeps waiting. This also covers an `@<id>` whose entity is gone: stop it with `attack stop`.
+
+Repeating block and crosshair interactions:
+
+- `interact continuous` holds right-click on whatever the Bot looks at: each click targets what is in the crosshair
+  at that moment, a block or an entity. `interact count 16` with blocks in hand places sixteen.
+- `interact 1 64 2 interval 20` clicks that block once a second. `~` is fixed when the command is given, so the Bot
+  keeps clicking the same block after it moves.
+- `interact chest continuous within 5` clicks the nearest reachable block of that type each time. An area's `~` is
+  also fixed when the command is given.
+- `count` counts the clicks that were sent; BDS decides what each click does.
+- A click that has no target, or is out of reach, is skipped and tried again. After about two seconds without one the
+  Bot says once that it is waiting.
+
+Two things follow from the plugin having to find the block for every click:
+
+| What | Reason |
+| --- | --- |
+| A block or the crosshair is clicked at most once every 4 ticks; `continuous` and a shorter `interval` run at that pace | Each click is resolved in the world by the plugin, which polls every 4 ticks. An entity is aimed by the Bot itself, every tick |
+| The repeat ends when the plugin is disabled, or when Endbot's server side does not respond for 200 input ticks | Nothing would find the next click |
+
+Like mining, this repeat also ends when its player's control permission is revoked or when the Bot becomes private
+to someone else. Today an `@` entity repeat, a crosshair `attack` and the other inputs keep running in those two
+cases, which is a known defect; until it is fixed, end them with `stop` from the console.
 
 Block types:
 
@@ -675,7 +728,8 @@ Block types:
   block of that type for each block and waits while none is in reach. It never walks.
 - Unknown block types are reported as such, and `destroy @…` points to `attack`.
 
-In Luau: `bot:interact("@cow")`, `bot:interact("chest")`, `bot:destroy("oak_log")`, `bot:attack("@zombie")`.
+In Luau: `bot:interact("@cow")`, `bot:interact("chest")`, `bot:destroy("oak_log")`, `bot:attack("@zombie")`,
+`bot:interact({ mode = "continuous", count = 16 })`, `bot:interact("chest", { interval = 20 })`.
 
 ### Areas: `within` and `except`
 
@@ -720,10 +774,12 @@ Rules:
 /bot <name> interact
 /bot <name> interact <x> <y> <z> [face]
 /bot <name> interact <block type> [within <area>] [except <area>]
+/bot <name> interact [<target>] [continuous|interval <ticks>] [for <ticks>] [count <n>]
+/bot <name> interact stop
 ```
 
 BDS decides reach, legality, collision, placement and item use. A placeable held item can therefore place a block in
-Survival, without Endbot editing the world. Targets are explained in
+Survival, without Endbot editing the world. Targets and repeating are explained in
 [targets](#targets-crosshair-coordinates-block-types-and--entities).
 
 `use` and `interact` differ: `use` uses the held item in the air, `interact` right-clicks a block or an entity.
@@ -738,7 +794,7 @@ Break blocks with ordinary Survival mining: hold left-click on a block, or keep 
 /bot <name> destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy for <ticks>
 /bot <name> destroy count <blocks>
-/bot <name> destroy <block type> [continuous] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+/bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
 ```
 
@@ -751,7 +807,7 @@ Break blocks with ordinary Survival mining: hold left-click on a block, or keep 
 | `destroy count <blocks>` | Continuous mining until that many blocks are gone (same as `continuous count`) |
 | `destroy <block type>` | The nearest block of that type the Bot can reach within 6 blocks ([targets](#targets-crosshair-coordinates-block-types-and--entities)) |
 | `destroy <block type> continuous` (or `for`/`count`) | Continuous mining, turning to the nearest visible block of that type for each block |
-| `destroy stop` | Stops mining, including a waiting continuous loop |
+| `destroy stop`, `destroy <block type> stop` | Stops mining, including a waiting continuous loop |
 
 Example:
 
@@ -839,6 +895,8 @@ minutes at 20 TPS).
 
 - `move`, `look`, `attack`, `use`, `drop` and `interact` do not cancel mining. A continuous loop follows the new sight
   direction for its next block.
+- Starting to mine ends what was running of movement, `attack`, `use` and a repeating `interact`, because mining takes
+  the hand and the look. A repeating `jump` continues. Give those commands again after `destroy` to run them together.
 - Changing the hotbar slot or the held item (a pickup or a broken tool) restarts the current block with the new item.
 - Attacking or using an item while mining sends both inputs; BDS decides the outcome.
 
@@ -1112,8 +1170,10 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice move forward|backward|left|right for <ticks>
 /bot Alice jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot Alice jump|attack|use [continuous|interval <ticks>] for <ticks>
+/bot Alice jump|attack [continuous|interval <ticks>] [for <ticks>] count <n>
+/bot Alice use interval <ticks> [for <ticks>] count <n>
 /bot Alice use for <ticks>
-/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>]
+/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>] [count <n>]
 /bot Alice sprint on|off
 /bot Alice sneak on|off
 /bot Alice inventory
@@ -1122,10 +1182,10 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice swap <a> <b>
 /bot Alice hold <item>
 /bot Alice interact [<x> <y> <z> [face] | <block type> [within <area>] [except <area>] | @<type|id|nearest>]
+/bot Alice interact [<target>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice attack @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
-/bot Alice interact @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice interact stop
-/bot Alice destroy <block type> [continuous] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+/bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice entities
 /bot Alice entity [@<type|id|nearest>]

@@ -542,6 +542,12 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 - Pass an entity's `selector` (`"@9"`) to `:interact(e.selector)` or `:attack(e.selector)`. Entities always take `@`.
 - Repetition uses the final options table: `bot:interact("@cow", {count=5})`,
   `bot:attack("@zombie", {interval=20, ticks=200})`, `bot:destroy("oak_log", {count=10})`.
+- Every `interact` target repeats the same way: `bot:interact({mode="continuous", count=16})` at the crosshair,
+  `bot:interact(1, 64, 2, {interval=20})`, `bot:interact("chest", {interval=20, ticks=200})`. Each returns an
+  `interact` job. A block or the crosshair is clicked at most once every 4 ticks
+  ([why](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities)).
+- `count` also ends a repeating `jump` (jumps), a crosshair `attack` (hits) and a `use` with `hold` or `interval`
+  (presses): `bot:jump({interval=10, count=3})`, `bot:use({mode="continuous", hold=30, count=3})`.
 
 ### World queries
 
@@ -932,19 +938,19 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:hotbar()` | slot: integer | none |
 | `:radius()` | none | none |
 | `:radius()` | value: integerOrDefault | none |
-| `:interact()` | none | none |
-| `:interact()` | x: coordinate, y: coordinate, z: coordinate | none |
-| `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | none |
+| `:interact()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:interact()` | x: coordinate, y: coordinate, z: coordinate | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
 | `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east |
-| `:destroy()` | type: string | mode: continuous, ticks: integer, count: integer, area: area |
+| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
-| `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer |
-| `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer |
+| `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
+| `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
-| `:use()` | none | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer |
+| `:use()` | none | mode: once / continuous / stop, interval: integer, hold: integer, ticks: integer, count: integer |
 | `:sprint()` | value: boolean | none |
 | `:sneak()` | value: boolean | none |
 | `:list()` | none | none |

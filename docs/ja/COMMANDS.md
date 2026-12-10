@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 03b2188f94b2a97171c53a69949594b15cef107a -->
+<!-- source: docs/COMMANDS.md c9dc281c4cc6721ccfb4e5b30a2ef2484a64632c -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -235,15 +235,22 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 <a id="mode-forms"></a>
 #### モードのフォーム
 
-ジャンプ (jump)、攻撃 (attack)、アイテムを使う (use)、ブロックを壊す (destroy) は、最初にコマンドのモードを並べます。`once`、`continuous`、`interval`、`stop` に加えて、アイテムを使う (use) では `for`、ブロックを壊す (destroy) では `x y z` があります。
+ジャンプ (jump)、攻撃 (attack)、アイテムを使う (use)、操作 (interact)、ブロックを壊す (destroy) は、最初にコマンドのモードを並べます。`once`、`continuous`、`interval`、`stop` に加えて、アイテムを使う (use) では `for` があります。これらは照準の先に対して動きます。対象を指定するときは、専用のボタンを使います。
+
+| ボタン | ある場所 | 対象 |
+| --- | --- | --- |
+| `x y z...` | 操作 (interact)、ブロックを壊す (destroy) | 1 つのブロックとその面 |
+| `<block type>...` | 操作 (interact)、ブロックを壊す (destroy) | その種類のいちばん近いブロック。`within` と `except` も指定できます |
+| `@<entity>...` | 攻撃 (attack)、操作 (interact) | エンティティの種類、`nearest`、id のどれか |
 
 - パラメーターのないモードは、すぐに実行されます。
-- パラメーターのあるモードは、その句だけのフォームを開きます。句の名前は入力するときと同じで、`interval <ticks>`、`hold <ticks>`、`for <ticks>`、それにブロックを壊す (destroy) の continuous のフォームでは `count <blocks>` です。tick は 1 秒に 20 です。
-- 任意の句を空欄にすると省略されます。`for` が空欄なら止めるまで続き、`count` が空欄ならブロック数の制限はありません。
+- パラメーターのあるモードは、その句だけのフォームを開きます。句の名前は入力するときと同じで、`interval <ticks>`、`hold <ticks>`、`for <ticks>`、`count` です。tick は 1 秒に 20 です。
+- 対象のフォームでは、対象に続けて `mode` (`once`、`continuous`、`interval`) と同じ句を指定します。ブロックを壊す (destroy) の `x y z...` は 1 ブロックなので、これらはありません。
+- 任意の句を空欄にすると省略されます。`for` が空欄なら止めるまで続き、`count` が空欄なら回数の制限はありません。
 - アイテムを使う (use) の `once` は `hold` を受け付けるので、フォームを開きます。
 - 歩く (move) は `move <direction> [for <ticks>]` のフォームを 1 つ開きます。短く 1 回だけ動くのは、コマンドの入力に任せています。
 
-例: ためた弓を 3 回撃つには、アイテムを使う (use) で `interval...` を選び、interval 30、hold 20、for 80 にします。
+例: ためた弓を 3 回撃つには、アイテムを使う (use) で `interval...` を選び、interval 30、hold 20、count 3 にします。
 
 <a id="using-the-forms"></a>
 #### フォームの使い方
@@ -443,6 +450,9 @@ Bot をある角度、またはある地点のほうへ向けます。
 
 ```text
 /bot <name> jump|attack|use [once|continuous|interval <ticks>|stop]
+/bot <name> jump|attack [continuous|interval <ticks>] count <n>
+/bot <name> use interval <ticks> count <n>
+/bot <name> use hold <ticks> [interval <ticks>] count <n>
 ```
 
 | モード | 意味 |
@@ -453,6 +463,10 @@ Bot をある角度、またはある地点のほうへ向けます。
 | `stop` | このアクションを止める |
 
 例: `/bot Alice attack interval 20` は 1 秒に 1 回攻撃します。
+
+`count <n>` (1–72000) を付けると、繰り返しの `jump` はその回数だけ跳んだら終わり、繰り返しの `attack` はその回数だけエンティティに当たったら終わります。空振りは数えません。`count` だけなら `continuous` になります。
+
+`use` は押した回数を数えます。1 回は、離したときに数えます。そのため、`use` の `count` には `interval` か `hold` が必要です。`use hold 30 count 3` は弓を 3 回撃ちます。ただの `use continuous` は、どれだけ長くても 1 回の押下なので、`count` は付けられません。使えるものを持っていないときは何も押さないので、数えません。
 
 `use` は、食べ物、弓、トライデントのように、手に持ったアイテムを空中で使います。手が空なら何も起きません。Endbot がアイテムを作り出したり、サーバーコマンドを実行したりすることはありません。
 
@@ -507,7 +521,7 @@ Bot をある角度、またはある地点のほうへ向けます。
 - 終わると、その入力だけが止まります。移動、ほかのアクション、スプリント / スニーク、採掘は続きます。
 - 同じ入力への新しいコマンドは期限を置き換え、`for` のないコマンドは期限を外します。
 - `stop`、`<input> stop`、死亡、切断で早めに終わります。
-- `status` は、自分で終わる入力を残りの tick 数とともに表示します。例: `時間指定: move forward 残り 30 tick, use interval 40 hold 30`。
+- `status` は、動いている入力をすべて表示します。`for` があるものには残りの tick 数が付きます。例: `入力: move forward 残り 30 tick, attack continuous, use interval 40 hold 30, sprint`。
 
 `interval` での手に持つアイテムの扱い:
 
@@ -639,6 +653,14 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 
 `@` はバニラのエンティティセレクターの記号にならったもので、`entity @cow` や id (`interact @9`) も含め、すべてのエンティティで必要です。一覧では id をこの形で表示し (`cow @9 (3.4m)`)、スクリプトのデータでは `selector` として運びます。
 
+どの対象でも、繰り返しの書き方は同じです。`continuous` か `interval <ticks>` のあとに、`for <ticks>` と `count <n>` (1–72000) を好きな順で付けます。`count` だけなら `continuous` になります。既定の `once` は 1 回のクリックです。対象のあとに `stop` を書くと、対象が何であっても、その動詞の繰り返しが終わります。
+
+| 動詞 | 繰り返せる対象 | 使えないもの |
+| --- | --- | --- |
+| `interact` | 照準、`<x> <y> <z> [face]`、ブロックの種類、`@` のエンティティ | |
+| `attack` | 照準、`@` のエンティティ | ブロック: `destroy` を使います |
+| `destroy` | 照準 (`destroy continuous`)、ブロックの種類 | `<x> <y> <z>` は 1 ブロックなので `for` も `count` も付けられません。`interval` はありません。次のブロックを自分で待つからです |
+
 エンティティを対象にした繰り返し:
 
 - `attack @zombie continuous|interval <ticks>|for <ticks>` は、発動のたびにいちばん近い一致を狙い、届く範囲にいなければ何もしません。照準の先に切り替えることはないので、そこにいるプレイヤーを叩くことはありません。
@@ -647,13 +669,31 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - クリックのたびに、次のクリックは、BDS が手に持つアイテムの変化 (小麦を食べた、剣がすり減った) を報告するまで、最大 10 tick 待ちます。古い手持ちのアイテムのままのクリックは拒否されるからです。
 - `once` は 1 回のクリックです。`attack @cow stop`、`interact stop`、`stop` で実行が終わります。
 - `status` は、実行中の対象と残りのクリック数を表示します。例: `interact @cow continuous 残り 2 回`。
+- 届く範囲に対象がないまま約 2 秒たつと、繰り返しは一度だけそのことを伝え (`attack @9 は待機中です: 届く範囲に対象がありません`)、そのまま待ち続けます。エンティティがいなくなった `@<id>` も同じです。`attack stop` で止めてください。
+
+ブロックと照準への interact の繰り返し:
+
+- `interact continuous` は、Bot が見ているものを右クリックし続けます。クリックのたびに、そのとき照準にあるものを対象にします。ブロックのこともエンティティのこともあります。ブロックを手に持って `interact count 16` とすれば、16 個置きます。
+- `interact 1 64 2 interval 20` は、そのブロックを 1 秒に 1 回クリックします。`~` はコマンドを出した時点で決まるので、Bot が動いても同じブロックをクリックし続けます。
+- `interact chest continuous within 5` は、クリックのたびに、届く範囲でいちばん近いその種類のブロックをクリックします。範囲の `~` も、コマンドを出した時点で決まります。
+- `count` は、送ったクリックの回数を数えます。クリックの結果は BDS が決めます。
+- 対象がない、または届かないクリックは飛ばして、次にもう一度試します。クリックできないまま約 2 秒たつと、Bot は待機中であることを一度だけ伝えます。
+
+クリックのたびにプラグインがブロックを探すので、次の 2 つがあります。
+
+| 内容 | 理由 |
+| --- | --- |
+| ブロックと照準へのクリックは 4 tick に 1 回までです。`continuous` と、それより短い `interval` はこの間隔で動きます | クリックの対象は、4 tick ごとに動くプラグインがワールドで調べます。エンティティは Bot 自身が毎 tick 狙います |
+| この繰り返しは、プラグインが無効になったとき、Endbot のサーバー側が 200 入力 tick 応答しないときに終わります | 次のクリックを探すものがなくなるからです |
+
+採掘と同じように、この繰り返しは、出したプレイヤーの操作権限が取り消されたときと、Bot がほかの人の非公開になったときにも終わります。現在、`@` のエンティティへの繰り返し、照準への `attack`、そのほかの入力は、この 2 つの場合でも動き続けます。これは既知の不具合です。直るまでは、コンソールから `stop` で止めてください。
 
 ブロックの種類:
 
 - `destroy oak_log count 10` (または `continuous`/`for`) は連続採掘です。1 ブロックごとに、見えているその種類のいちばん近いブロックのほうを向き、届く範囲になければ待ちます。歩くことはありません。
 - 不明なブロックの種類はそのように報告され、`destroy @…` は `attack` を案内します。
 
-Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak_log")`、`bot:attack("@zombie")` です。
+Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak_log")`、`bot:attack("@zombie")`、`bot:interact({ mode = "continuous", count = 16 })`、`bot:interact("chest", { interval = 20 })` です。
 
 <a id="areas-within-and-except"></a>
 ### 範囲: `within` と `except`
@@ -692,9 +732,11 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 /bot <name> interact
 /bot <name> interact <x> <y> <z> [face]
 /bot <name> interact <block type> [within <area>] [except <area>]
+/bot <name> interact [<target>] [continuous|interval <ticks>] [for <ticks>] [count <n>]
+/bot <name> interact stop
 ```
 
-届く距離、可否、当たり判定、設置、アイテムの使用は BDS が決めます。そのため、手に持ったアイテムが置けるものなら、Endbot がワールドを編集しなくても、サバイバルでブロックを置けます。対象の指定は[対象](#targets-crosshair-coordinates-block-types-and--entities)で説明しています。
+届く距離、可否、当たり判定、設置、アイテムの使用は BDS が決めます。そのため、手に持ったアイテムが置けるものなら、Endbot がワールドを編集しなくても、サバイバルでブロックを置けます。対象の指定と繰り返しは[対象](#targets-crosshair-coordinates-block-types-and--entities)で説明しています。
 
 `use` と `interact` の違い: `use` は手に持ったアイテムを空中で使い、`interact` はブロックやエンティティを右クリックします。
 
@@ -709,7 +751,7 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 /bot <name> destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy for <ticks>
 /bot <name> destroy count <blocks>
-/bot <name> destroy <block type> [continuous] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+/bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
 ```
 
@@ -722,7 +764,7 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 | `destroy count <blocks>` | その数のブロックがなくなるまでの連続採掘 (`continuous count` と同じ) |
 | `destroy <block type>` | Bot が 6 ブロック以内で届く、その種類のいちばん近いブロック ([対象](#targets-crosshair-coordinates-block-types-and--entities)) |
 | `destroy <block type> continuous` (または `for`/`count`) | 連続採掘。1 ブロックごとに、見えているその種類のいちばん近いブロックのほうを向きます |
-| `destroy stop` | 採掘を止めます。待機中の連続採掘も止まります |
+| `destroy stop`、`destroy <block type> stop` | 採掘を止めます。待機中の連続採掘も止まります |
 
 例:
 
@@ -804,6 +846,7 @@ destroy continuous は視線の先のブロックを待っています (前回: 
 #### 採掘中のほかのコマンド
 
 - `move`、`look`、`attack`、`use`、`drop`、`interact` では採掘は止まりません。連続採掘は、次のブロックを新しい視線の方向で選びます。
+- 採掘を始めると、動いていた移動、`attack`、`use`、繰り返しの `interact` は終わります。採掘は手と視線を使うからです。繰り返しの `jump` は続きます。一緒に動かしたいときは、`destroy` のあとでもう一度そのコマンドを出してください。
 - ホットバーのスロットや手に持つアイテムが変わる (拾った、道具が壊れた) と、今のブロックを新しいアイテムでやり直します。
 - 採掘中に攻撃やアイテムの使用をすると、両方の入力を送ります。結果は BDS が決めます。
 
@@ -1067,8 +1110,10 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice move forward|backward|left|right for <ticks>
 /bot Alice jump|attack|use [once|continuous|interval <ticks>|stop]
 /bot Alice jump|attack|use [continuous|interval <ticks>] for <ticks>
+/bot Alice jump|attack [continuous|interval <ticks>] [for <ticks>] count <n>
+/bot Alice use interval <ticks> [for <ticks>] count <n>
 /bot Alice use for <ticks>
-/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>]
+/bot Alice use hold <ticks> [interval <ticks>] [for <ticks>] [count <n>]
 /bot Alice sprint on|off
 /bot Alice sneak on|off
 /bot Alice inventory
@@ -1077,10 +1122,10 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice swap <a> <b>
 /bot Alice hold <item>
 /bot Alice interact [<x> <y> <z> [face] | <block type> [within <area>] [except <area>] | @<type|id|nearest>]
+/bot Alice interact [<target>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice attack @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
-/bot Alice interact @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice interact stop
-/bot Alice destroy <block type> [continuous] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+/bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice entities
 /bot Alice entity [@<type|id|nearest>]

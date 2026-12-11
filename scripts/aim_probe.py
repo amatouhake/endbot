@@ -31,6 +31,29 @@ def install_probe(plugin_class):
         original_enable(self)
         base = Path(os.environ["ENDBOT_AIM_PROBE"])
         self._aim_probe = None
+        # What BDS itself says of each hit: the last damage events, and how many there were.
+        self._aim_damage, self._aim_damage_count = [], 0
+        try:
+            from endstone.event import ActorDamageEvent, event_handler
+
+            plugin = self
+
+            class Damage:
+                @event_handler
+                def on_damage(self, event: ActorDamageEvent):
+                    source = event.damage_source
+                    attacker = getattr(source, "actor", None)
+                    plugin._aim_damage_count += 1
+                    plugin._aim_damage.append({
+                        "victim": getattr(event.actor, "name", None) or event.actor.type,
+                        "amount": event.damage, "cause": str(source.type),
+                        "by": None if attacker is None else getattr(attacker, "name", None) or attacker.type})
+                    del plugin._aim_damage[:-20]
+
+            self._aim_damage_listener = Damage()
+            self.register_events(self._aim_damage_listener)
+        except Exception as error:  # noqa: BLE001 - the probe reports that it could not listen
+            self._aim_damage = [repr(error)]
 
         def sample():
             player = self.server.get_player("RakNetSpike")
@@ -116,6 +139,8 @@ def install_probe(plugin_class):
                 for dx in range(-4, 5) for dz in range(-4, 10) for y in range(200, 206))
             state = {
                 **self._aim_probe,
+                "damage": list(self._aim_damage),
+                "damage_count": self._aim_damage_count,
                 "players": [
                     {"name": other.name, "runtime_id": str(other.runtime_id), "health": other.health,
                      "position": [other.location.x, other.location.y, other.location.z]}
@@ -377,6 +402,24 @@ def exercise_aim(output: Path, console, control, wait, report, log):
         control("look", yaw=yaw, pitch=pitch)
         time.sleep(0.4)
 
+    def swing(health, look_at, height):
+        """One counted attack with the look ``height`` above a point: whether the Bot picked an entity (the count
+        ends at the first swing that reached one), whether the victim lost health, and what BDS says of it."""
+        face(look_at, height)
+        earlier, previous, events = ended("attack"), health(), state().get("damage_count", 0)
+        console("bot RakNetSpike attack count 1")
+        struck, deadline = False, time.monotonic() + 2.5
+        while time.monotonic() < deadline:
+            now = health()
+            struck = struck or (now is not None and previous is not None and now < previous)
+            previous = now
+            time.sleep(0.03)
+        now = ended("attack")
+        reply("attack stop")
+        new = state().get("damage_count", 0) - events
+        return {"picked": now != earlier and (now or {}).get("reason") == "count reached", "bds_damaged": struck,
+                "bds_damage_events": state().get("damage", [])[-new:] if new > 0 else []}
+
     for name, shell in (("stone", True), ("glass", "glass"), ("fence", "oak_fence")):
         prepare(f"plain-{name}", cow=2.0, boxed=shell)
         cow = cows()[0]
@@ -406,53 +449,61 @@ def exercise_aim(output: Path, console, control, wait, report, log):
         "still_running": job("attack") is not None,
     }
     reply("attack stop")
+    # Does BDS need the look on the body? A look over the cow's back, inside the attack's 20 degrees.
+    prepare("plain-fence-over-the-back", cow=2.0, boxed="oak_fence")
+    plain["cow_with_the_look_over_its_back"] = swing(cow_health, cows()[0]["position"], 1.6)
 
-    # A player: a second Bot two blocks ahead, in the open and behind stone.
+    # A player: a second Bot ahead of the first. Each case is tried with two looks: the runtime once took another
+    # player's eyes for its feet, so that only a look over the head picked it (found by this probe, Q-B3g).
     def buddy():
         return next((entry for entry in state().get("players", []) if entry["name"] == BUDDY), None)
 
-    def buddy_hit(seconds=3):
-        previous = buddy()["health"]
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            now = buddy()["health"]
-            if now < previous:
-                return True
-            previous = now
-            time.sleep(0.03)
-        return False
+    def buddy_health():
+        return buddy()["health"]
 
+    def stand(label, distance, cells=()):
+        request({"id": label, "buddy": distance})
+        control("stop")
+        wait(f"{label} fixture ready", lambda: state().get("id") == label, 10)
+        if cells:
+            patch(label, "wall", cells)
+        wait(f"{label}: the second Bot stands ahead", lambda: abs(
+            buddy()["position"][2] - (state()["origin"][1] + 0.5 + distance)) < 0.3, 10)
+        time.sleep(1.5)  # the first Bot has the other's new position
+
+    looks = (("at_the_chest", 1.0), ("over_the_head", 2.62))
     console(f"bot {BUDDY} spawn")
     try:
         wait("the second Bot is in the world", lambda: buddy() is not None, 90)
         time.sleep(3)  # a fresh survival spawn finishes falling
         player = {"listed_among_the_dimensions_entities": state()["player_actors"]}
+        plain["player"] = player
+        # Its position reached the first Bot by a teleport.
         for name, cells in (("open", []), ("stone", [[0, y, 1, "stone"] for y in (200, 201, 202)]),
                             ("fence", [[0, y, 1, "oak_fence"] for y in (200, 201, 202)])):
-            label = f"plain-player-{name}"
-            request({"id": label, "buddy": 2.0})
-            control("stop")
-            wait(f"{label} fixture ready", lambda label=label: state().get("id") == label, 10)
-            if cells:
-                patch(label, name, cells)
-            wait(f"{label}: the second Bot stands ahead", lambda: abs(
-                buddy()["position"][2] - (state()["origin"][1] + 2.5)) < 0.3, 10)
-            time.sleep(1.5)  # the first Bot has the other's new position
             player[name] = {}
-            # Two looks. The runtime holds another player's position at its eyes and aims a block above that, so
-            # at two blocks only a look over the head is within the attack's 20 degrees (found by this probe).
-            for look, height in (("at_the_chest", 1.0), ("over_the_head", 2.62)):
-                face(buddy()["position"], height)
-                answer = reply("attack")
-                struck = buddy_hit()
-                # Whether the Bot picked anything, whatever BDS did with it: a counted attack ends at its first
-                # swing that reached an entity.
-                reply("attack count 1")
-                time.sleep(2)
-                player[name][look] = {"reply": answer, "bds_damaged": struck,
-                                      "picked": (ended("attack") or {}).get("reason") == "count reached"}
-                reply("attack stop")
-        plain["player"] = player
+            for look, height in looks:
+                stand(f"plain-player-{name}-{look}", 2.0, cells)
+                player[name][look] = swing(buddy_health, buddy()["position"], height)
+        # ... by walking, as a real player's does.
+        player["after_a_walk"] = {}
+        for look, height in looks:
+            stand(f"plain-player-walk-{look}", 4.0)
+            console(f"bot {BUDDY} move forward for 7")
+            time.sleep(2.0)
+            where = buddy()["position"]
+            player["after_a_walk"][look] = {"blocks_ahead": round(where[2] - (state()["origin"][1] + 0.5), 2),
+                                            **swing(buddy_health, where, height)}
+        # ... and when the first Bot joins and finds it standing there.
+        player["seen_on_joining"] = {}
+        for look, height in looks:
+            stand(f"plain-player-join-{look}", 2.0)
+            reply("despawn")
+            wait("the Bot is offline", lambda: control("status")["connectionState"] == "offline", 20)
+            reply(f"spawn in overworld at {ox + 0.5} 200 {oz + 0.5}")
+            wait("the Bot is online again", lambda: control("status")["connectionState"] == "online", 60)
+            time.sleep(2.0)
+            player["seen_on_joining"][look] = swing(buddy_health, buddy()["position"], height)
     finally:
         console(f"bot {BUDDY} despawn")
 

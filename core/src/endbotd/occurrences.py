@@ -332,9 +332,9 @@ class OccurrenceHub:
         for subscription in listed:
             if since is not None and subscription.created > since:
                 continue
-            if subscription.active and matches(spec, subscription, item):
-                if self._call(subscription.on_item, dict(item)):
-                    delivered += 1
+            if (subscription.active and matches(spec, subscription, item)
+                    and self._call(subscription.on_item, dict(item))):
+                delivered += 1
         return delivered
 
     def _call(self, callback, value) -> bool:

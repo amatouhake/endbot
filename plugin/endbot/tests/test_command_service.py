@@ -9,7 +9,7 @@ from endbot_core.i18n import LocalizedError
 from endbot_core.limits import BotLimits
 from endbot_core.link import LinkError, error_from_wire, error_to_wire, resolve_mining_batch
 from endbot_core.operations import Operation
-from endbot_core.ownership import Ownership, OwnershipStore
+from endbot_core.ownership import Ownership, OwnershipStore, OwnershipUnsaved
 from endbot_core.principal import Principal
 from plain_service import PlainCommandService
 
@@ -1260,6 +1260,36 @@ class PerControllerLimitTests(unittest.TestCase):
         self.assertNotIn("Gamma", self.control.bots)
         # Only lookups ran (the existing-profile probe, the ownership check's profile list); nothing was created.
         self.assertNotIn("spawn", [operation for operation, _ in self.control.calls[calls:]])
+
+    def test_a_bot_whose_owner_cannot_be_saved_is_not_left_behind(self):
+        alice = self.player()
+        for error in (OwnershipUnsaved(), ValueError("Ownership must not be a symlink")):
+            self.control.calls.clear()
+            with patch.object(self.ownership, "_change", side_effect=error):
+                result = self.service.execute(["Alpha", "spawn"], alice)
+            self.assertFalse(result.accepted)
+            self.assertIn(str(error), result.message)
+            done = [(operation, parameters.get("name")) for operation, parameters in self.control.calls
+                    if operation in {"spawn", "despawn", "forget"}]
+            self.assertEqual(done, [("spawn", "Alpha"), ("despawn", "Alpha"), ("forget", "Alpha")])
+            self.assertEqual(self.world.placements, [])
+            self.control.bots.clear()  # The fake control only records forget.
+        self.assertTrue(self.service.execute(["Alpha", "spawn"], alice).accepted)
+
+    def test_a_new_bot_that_cannot_be_removed_either_still_reports_the_first_error(self):
+        request = self.control.request
+
+        def refuse(operation, **parameters):
+            if operation == "despawn":
+                raise RuntimeControlError("disconnect_failed", "Failed to close session")
+            return request(operation, **parameters)
+
+        with (patch.object(self.ownership, "_change", side_effect=OwnershipUnsaved()),
+              patch.object(self.control, "request", side_effect=refuse),
+              self.assertLogs("endbot_core.commands", level="ERROR")):
+            result = self.service.execute(["Alpha", "spawn"], self.player())
+        self.assertEqual(result.code, "unavailable")
+        self.assertIn("Ownership could not be saved", result.message)
 
     def test_another_player_has_their_own_count(self):
         alice, bob = self.player(), self.player("Bob", xuid="2535400000000002",

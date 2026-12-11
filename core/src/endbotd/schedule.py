@@ -28,7 +28,8 @@ Restarts (#306 Q-C3): the trigger engine keeps each armed trigger's next ``every
 trigger again after a restart, so a restart no longer starts the countdown again. The first firing after a
 restart waits for the plugin link, because a start without it would only be counted as skipped (S3): an
 interval that came due while endbotd was down fires once, at the moment it fires, and the countdown goes on
-from there. The wait ends with the first link after the restart: a later stop of BDS is skipped and counted. Due moments are seconds since the epoch on the wall clock, as before: when the clock is set
+from there. The wait ends with the first link after the restart: a later stop of BDS is skipped and counted.
+Due moments are seconds since the epoch on the wall clock, as before: when the clock is set
 forward a schedule fires once and keeps its rhythm; a due moment further away than one interval means the
 clock went back, and the countdown starts again from the present.
 """
@@ -116,15 +117,15 @@ class DueFile:
         """``(owner, name) -> (every, next)`` for every entry that can be used; never raises."""
         try:
             if self.path.is_symlink() or (self.path.exists() and not self.path.is_file()):
-                raise ValueError("not a regular file")  # noqa: TRY301 - one place reports every bad file
+                raise ValueError("not a regular file")
             if not self.path.exists():
                 return {}
             document = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(document, dict) or document.get("schemaVersion") != STATE_SCHEMA_VERSION:
-                raise ValueError("unsupported schemaVersion")  # noqa: TRY301
+                raise ValueError("unsupported schemaVersion")
             rows = document.get("schedules")
             if not isinstance(rows, list):
-                raise ValueError("no schedules list")  # noqa: TRY004, TRY301 - persisted JSON, reported below
+                raise ValueError("no schedules list")  # noqa: TRY004 - persisted JSON, reported below
         except (OSError, ValueError, RecursionError) as error:
             self._log("warning", f"{self.path.name} could not be read ({type(error).__name__}: {error}); "
                                  "schedule countdowns start again")

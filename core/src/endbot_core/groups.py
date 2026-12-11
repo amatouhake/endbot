@@ -389,6 +389,14 @@ class GroupCommandService(BotCommandService):
         return CommandResult(True, (reply(localize_error(error, lang), target, ERROR),), accepted=False,
                              code=error_code(error))
 
+    def _undo_create(self, group) -> None:
+        """Remove a Group this command has just created."""
+        try:
+            # Not the sender's view of the Groups: a Group with no owner is not theirs to delete.
+            self.groups.delete(group.name)
+        except (OSError, ValueError) as error:
+            LOGGER.error("Endbot could not remove the new Group %s, which has no owner: %s", group.name, error)
+
     def _group_visibility(self, sender, reference, visibility, lang):
         """`visibility #group shared|private`: the owner or the console; an unowned Group is refused (4c)."""
         group = self._store(sender).get(group_reference(reference))
@@ -493,7 +501,12 @@ class GroupCommandService(BotCommandService):
                 if operation == "create":
                     group = self._store(sender).create(name)
                     if self.ownership is not None:
-                        self.ownership.record("groups", group.identity, sender)
+                        try:
+                            self.ownership.record("groups", group.identity, sender)
+                        except (OSError, ValueError):
+                            # Without its owner the new Group would be shared, whatever the default says.
+                            self._undo_create(group)
+                            raise
                     return CommandResult(True, (reply(tr(lang, "group created"), f"#{group.name}"),))
                 if operation == "delete":
                     group = self._store(sender).get(name)

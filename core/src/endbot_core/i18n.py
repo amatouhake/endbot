@@ -809,7 +809,8 @@ JA: dict[str, str] = {
     "Target is air or liquid": "対象が空気か液体です",
     "Target is blocked by another block": "対象がほかのブロックにさえぎられています",
     "Target is blocked by {block} at {x} {y} {z}": "対象が {x} {y} {z} の {block} にさえぎられています",
-    "No block in the Bot's line of sight within {reach} blocks": "Bot の視線の先 {reach} ブロック以内にブロックがありません",
+    "No block in the Bot's line of sight within {reach} blocks":
+        "Bot の視線の先 {reach} ブロック以内にブロックがありません",
     "{block} cannot be destroyed in Survival": "サバイバルでは {block} を壊せません",
     "A dimension is required for this command source": "このコマンドの出し方ではディメンションの指定が必要です",
     "Relative coordinates require a player command source": "相対座標はプレイヤーだけが使えます",
@@ -1036,6 +1037,8 @@ JA.update({
     "Script operation rate limit reached": "スクリプトの操作頻度が上限を超えました",
     "Invalid script group target": "スクリプトのグループ対象が正しくありません",
     "Invalid script runner request": "スクリプト実行プログラムからの要求が正しくありません",
+    "Ownership could not be saved; see the server log":
+        "持ち主の情報を保存できませんでした。サーバーのログを確認してください",
     "Groups could not be saved; see the server log": "グループを保存できませんでした。サーバーのログを確認してください",
     "Only the owner {owner} may change script {name}; use Copy and edit":
         "スクリプト {name} を変更できるのは持ち主の {owner} だけです。コピーして編集を使ってください",
@@ -1110,7 +1113,8 @@ JA.update({
         "スクリプト名は英字か下線で始まる 1 から 16 文字の英数字と下線にしてください",
     "Script {name} already has the book's source": "スクリプト {name} はすでに本と同じ内容です",
     "log limit reached; further logs are dropped": "ログの上限に達しました。以降のログは記録されません",
-    "operation rate limit reached; operations now wait for a free slot": "操作頻度の上限に達しました。以降の操作は空きを待って実行されます",
+    "operation rate limit reached; operations now wait for a free slot":
+        "操作頻度の上限に達しました。以降の操作は空きを待って実行されます",
     "({count} log lines not shown)": "(ログ {count} 行を省略)",
     "Not loaded: a stored script named {name} already exists":
         "読み込みませんでした。同じ名前の保存済みスクリプト {name} があります",

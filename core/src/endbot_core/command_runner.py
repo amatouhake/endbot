@@ -108,7 +108,7 @@ class AsyncCommandRunner:
         if self._on_result is not None:
             try:
                 self._on_result(source, arguments, command, result)
-            except Exception:  # noqa: BLE001 - a history line must never cost a command its reply
+            except Exception:  # noqa: BLE001, S110 - a history line must never cost a command its reply
                 pass
 
     def call(self, arguments: list[str], principal: Principal, *, command: str = "bot", timeout: float = 30.0,

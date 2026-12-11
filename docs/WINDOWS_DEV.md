@@ -58,7 +58,7 @@ These run unmodified on Windows:
 
 ```powershell
 python scripts\check_portability.py
-ruff check scripts tests plugin\endbot core
+ruff check scripts tests plugin\endbot cli\endbot core
 python -m unittest discover -s tests -v
 $env:PYTHONPATH = "plugin\endbot\src;core\src"
 python -m unittest discover -s plugin\endbot\tests -v

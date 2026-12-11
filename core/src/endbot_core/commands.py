@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import shlex
@@ -27,6 +28,8 @@ from endbot_core.ownership import (
     ownership_text,
 )
 from endbot_core.principal import as_job, names_caller
+
+LOGGER = logging.getLogger(__name__)
 
 
 class CommandSyntaxError(LocalizedError):
@@ -841,7 +844,7 @@ def _repeat(name: str, action: str, tokens: list[str], usage: CommandSyntaxError
 def _counted_action(name: str, action: str, remaining: list[str]) -> BotCommand:
     """`jump|attack [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]` at the crosshair."""
     usage = CommandSyntaxError(COUNT_USAGE, action=action)
-    count, tokens = _take_count(remaining, usage)
+    count, _ = _take_count(remaining, usage)
     if count is None:
         return _action(name, action, remaining)
     return BotCommand("action", name, _repeat(name, action, list(remaining), usage))
@@ -1466,6 +1469,15 @@ class BotCommandService:
                 reserved=limits.reserved_player_slots,
             )
 
+    @staticmethod
+    def _undo_spawn(control, name: str) -> None:
+        """Remove a Bot this spawn has just created."""
+        try:
+            control.request("despawn", name=name)
+            control.request("forget", name=name)
+        except (RuntimeError, ValueError) as error:
+            LOGGER.error("Endbot could not remove the new Bot %s, which has no owner: %s", name, error)
+
     def check_controller_limit(self, sender) -> None:
         """Refuse a new Bot when its owner already owns the per-controller limit.
 
@@ -1685,7 +1697,8 @@ class BotCommandService:
                     raise failure
                 item = results[request]
                 if not isinstance(item, dict):
-                    raise RuntimeError("resolve_interaction_batch returned an unexpected result")
+                    # RuntimeError is what the job's own error handling below expects.
+                    raise RuntimeError("resolve_interaction_batch returned an unexpected result")  # noqa: TRY004
                 if "error" in item:
                     raise error_from_wire(item["error"])
                 click = {kind: item[kind] for kind in ("block", "entity") if item.get(kind) is not None}
@@ -1807,7 +1820,7 @@ class BotCommandService:
         """The runtime IDs this Bot can strike now, for an entity action that starts (#306 B3)."""
         sights = self.world.entity_sight([identity])
         if not isinstance(sights, dict) or not isinstance(sights.get(identity), list):
-            raise ValueError("Bot is not present in the world")
+            raise ValueError("Bot is not present in the world")  # noqa: TRY004 - a refusal, answered as one
         return [str(value) for value in sights[identity]]
 
     def _watch_input(self, name, identity, channel, job, source, label, target=None, area=None) -> None:
@@ -2218,7 +2231,12 @@ class BotCommandService:
             self.world.assert_name_available(command.name, existing.get("identityId") if existing else None)
             result = control.request("spawn", name=command.name)
             if result.get("created") and self.ownership is not None:
-                self.ownership.record("bots", result["identityId"], sender)
+                try:
+                    self.ownership.record("bots", result["identityId"], sender)
+                except (OSError, ValueError):
+                    # Without its owner the new Bot would be shared, whatever the default says.
+                    self._undo_spawn(control, result["name"])
+                    raise
             if result.get("alreadyOnline"):
                 state = result.get("connectionState")
                 if state == "connecting":

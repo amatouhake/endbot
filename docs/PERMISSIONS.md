@@ -86,7 +86,9 @@ Bots, Groups, scripts and triggers share one model: the creator is the owner, an
   change the default for new Bots and Groups (S7).
 - Owners switch visibility per item with `visibility shared|private`.
 - `list`, `status`, the Group list, the menus and the web show the owner of each Bot and Group by display name, with
-  its visibility. An owner key or XUID is never shown to another player.
+  its visibility, never by owner key or XUID. A trigger is named by its owner and its own name, so the web page's
+  data for a shared trigger carries its owner's key, which holds an XUID, to every page that may see the trigger
+  ([WEB_PROTOCOL.md](WEB_PROTOCOL.md)).
 - The console can operate everything, and reassign the owner of a Bot, a Group or a stored script. A trigger's
   owner is fixed when it is made.
 - Bots and Groups made before 0.5.0 or from the console have no owner and stay shared, like scripts saved before

@@ -11,7 +11,7 @@ from endbot_core.control import RuntimeControlError
 from endbot_core.events import render
 from endbot_core.group_forms import group_screen
 from endbot_core.groups import GroupCommandService, GroupStore
-from endbot_core.ownership import Ownership, OwnershipStore
+from endbot_core.ownership import Ownership, OwnershipStore, OwnershipUnsaved
 from endbot_core.principal import Principal
 from test_command_service import FakeControl, FakeWorld
 
@@ -112,6 +112,15 @@ class GroupOwnershipTests(unittest.TestCase):
         deleted = self.service.execute_group(["delete", "#miners"], self.player())
         self.assertIn("group deleted; Bots retained", messages(deleted))
         self.assertIsNone(self.ownership.get("groups", identity))
+
+    def test_a_group_whose_owner_cannot_be_saved_is_not_created(self):
+        with patch.object(self.ownership, "_change", side_effect=OwnershipUnsaved()):
+            result = self.service.execute_group(["create", "#miners"], self.player())
+        self.assertFalse(result.accepted)
+        self.assertEqual(result.code, "unavailable")
+        self.assertIn("Ownership could not be saved", messages(result))
+        self.assertEqual(self.store.groups, ())
+        self.assertIn("group created", messages(self.service.execute_group(["create", "#miners"], self.player())))
 
     def test_console_create_records_nothing(self):
         self.service.execute_group(["create", "#miners"])

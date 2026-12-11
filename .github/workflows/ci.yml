@@ -43,7 +43,7 @@ jobs:
         run: python scripts/check_translations.py
 
       - name: Lint Python
-        run: ruff check scripts tests plugin/endbot cli/endbot
+        run: ruff check scripts tests plugin/endbot cli/endbot core
 
       - name: Test safety preflight
         run: |

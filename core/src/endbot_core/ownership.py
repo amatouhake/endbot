@@ -9,7 +9,7 @@ ignores it: after a rollback, private Bots and Groups are shared again.
 The store only records owners and visibility and answers who may see or own an item;
 its callers refuse operations (S4, S12). The console creates Bots and Groups that stay
 unowned. A change that cannot be saved is not made, except that ``forget``
-always drops its entry.
+always drops its entry and ``hold`` keeps one in memory.
 """
 
 from __future__ import annotations
@@ -196,17 +196,30 @@ class OwnershipStore:
 
     def record(self, kind: str, identity: str, principal) -> None:
         """Record ``principal`` as the owner unless it is the console or an entry already exists."""
-        kind = _kind(kind)
+        kind, identity = _kind(kind), _identity(identity)
+        entry = self._new_entry(kind, identity, principal)
+        if entry is not None:
+            self._change(kind, identity, entry)
+
+    def hold(self, kind: str, identity: str, principal) -> None:
+        """As ``record``, in memory only: for a new item whose ``record`` failed, until it has been removed again.
+
+        If it cannot be removed, it stays its creator's and not everyone's, and the next change that is saved
+        writes the entry too.
+        """
+        kind, identity = _kind(kind), _identity(identity)
+        entry = self._new_entry(kind, identity, principal)
+        if entry is not None:
+            self._entries = self._changed(kind, identity, entry)
+
+    def _new_entry(self, kind: str, identity: str, principal) -> Ownership | None:
         owner = owner_key(principal)
-        if owner is None:
-            return
-        identity = _identity(identity)
-        if identity in self._entries[kind]:
-            return
+        if owner is None or identity in self._entries[kind]:
+            return None
         name = getattr(principal, "name", None)
         if not isinstance(name, str) or len(name) > MAX_OWNER_NAME_LENGTH:
             name = None
-        self._change(kind, identity, Ownership(owner, name, self._defaults[kind]))
+        return Ownership(owner, name, self._defaults[kind])
 
     def set_visibility(self, kind: str, identity: str, visibility: str) -> None:
         kind = _kind(kind)

@@ -327,6 +327,15 @@ class OwnershipStoreTests(unittest.TestCase):
             self.assertEqual(saved.get("groups", GROUP), Ownership(f"xuid:{XUID}", "Alice", "shared"))
             self.assertEqual(saved.get("bots", BOT), Ownership(f"xuid:{OTHER_XUID}", "Bob", "private"))
 
+    def test_a_held_entry_is_in_memory_until_the_next_change_is_saved(self):
+        store = OwnershipStore(self.path, bots_default="private")
+        store.hold("bots", BOT, principal())
+        self.assertFalse(store.visible_to("bots", BOT, principal("Bob", xuid=OTHER_XUID, player_id=OTHER_PLAYER)))
+        self.assertFalse(self.path.exists())
+        store.record("groups", GROUP, principal())
+        self.assertEqual(OwnershipStore(self.path).get("bots", BOT),
+                         Ownership(f"xuid:{XUID}", "Alice", "private"))
+
     def test_an_item_that_is_gone_is_forgotten_even_when_the_file_cannot_be_written(self):
         store = OwnershipStore(self.path)
         store.record("bots", BOT, principal())

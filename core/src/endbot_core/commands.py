@@ -1469,14 +1469,17 @@ class BotCommandService:
                 reserved=limits.reserved_player_slots,
             )
 
-    @staticmethod
-    def _undo_spawn(control, name: str) -> None:
-        """Remove a Bot this spawn has just created."""
+    def _undo_spawn(self, control, created: dict, sender) -> None:
+        """Remove a Bot this spawn has just created; one that cannot be removed stays its creator's."""
+        name, identity = created["name"], created["identityId"]
+        self.ownership.hold("bots", identity, sender)
         try:
             control.request("despawn", name=name)
             control.request("forget", name=name)
-        except (RuntimeError, ValueError) as error:
-            LOGGER.error("Endbot could not remove the new Bot %s, which has no owner: %s", name, error)
+        except (RuntimeError, ValueError, OSError) as error:
+            LOGGER.error("Endbot could not remove the new Bot %s, whose owner is not saved: %s", name, error)
+            return
+        self.ownership.forget("bots", identity)
 
     def check_controller_limit(self, sender) -> None:
         """Refuse a new Bot when its owner already owns the per-controller limit.
@@ -2235,7 +2238,7 @@ class BotCommandService:
                     self.ownership.record("bots", result["identityId"], sender)
                 except (OSError, ValueError):
                     # Without its owner the new Bot would be shared, whatever the default says.
-                    self._undo_spawn(control, result["name"])
+                    self._undo_spawn(control, result, sender)
                     raise
             if result.get("alreadyOnline"):
                 state = result.get("connectionState")

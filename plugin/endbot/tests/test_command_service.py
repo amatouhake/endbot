@@ -1273,10 +1273,12 @@ class PerControllerLimitTests(unittest.TestCase):
                     if operation in {"spawn", "despawn", "forget"}]
             self.assertEqual(done, [("spawn", "Alpha"), ("despawn", "Alpha"), ("forget", "Alpha")])
             self.assertEqual(self.world.placements, [])
+            self.assertFalse(self.ownership.has_entries("bots"))
             self.control.bots.clear()  # The fake control only records forget.
         self.assertTrue(self.service.execute(["Alpha", "spawn"], alice).accepted)
 
-    def test_a_new_bot_that_cannot_be_removed_either_still_reports_the_first_error(self):
+    def test_a_new_bot_that_cannot_be_removed_either_stays_its_creators(self):
+        self.ownership._defaults["bots"] = "private"
         request = self.control.request
 
         def refuse(operation, **parameters):
@@ -1290,6 +1292,9 @@ class PerControllerLimitTests(unittest.TestCase):
             result = self.service.execute(["Alpha", "spawn"], self.player())
         self.assertEqual(result.code, "unavailable")
         self.assertIn("Ownership could not be saved", result.message)
+        bob = self.player("Bob", xuid="2535400000000002", player_id="0000000c-0000-4000-8000-00000000000d")
+        self.assertEqual(self.service.execute(["Alpha", "stop"], bob).code, "unauthorized")
+        self.assertTrue(self.service.execute(["Alpha", "stop"], self.player()).accepted)
 
     def test_another_player_has_their_own_count(self):
         alice, bob = self.player(), self.player("Bob", xuid="2535400000000002",

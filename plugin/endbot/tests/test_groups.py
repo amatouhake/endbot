@@ -120,7 +120,17 @@ class GroupOwnershipTests(unittest.TestCase):
         self.assertEqual(result.code, "unavailable")
         self.assertIn("Ownership could not be saved", messages(result))
         self.assertEqual(self.store.groups, ())
+        self.assertFalse(self.ownership.has_entries("groups"))
         self.assertIn("group created", messages(self.service.execute_group(["create", "#miners"], self.player())))
+
+    def test_a_new_group_that_cannot_be_removed_either_stays_its_creators(self):
+        with patch.object(self.ownership, "_change", side_effect=OwnershipUnsaved()), \
+                patch.object(self.store, "delete", side_effect=OSError("disk failure")), \
+                self.assertLogs("endbot_core.groups", level="ERROR"):
+            result = self.service.execute_group(["create", "#miners"], self.player())
+        self.assertEqual(result.code, "unavailable")
+        self.assertEqual(self.ownership.get("groups", self.store.get("miners").identity),
+                         Ownership("xuid:2535400000000001", "Alice", "private"))
 
     def test_console_create_records_nothing(self):
         self.service.execute_group(["create", "#miners"])

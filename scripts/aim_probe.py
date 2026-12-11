@@ -500,7 +500,7 @@ def exercise_aim(output: Path, console, control, wait, report, log):
             stand(f"plain-player-join-{look}", 2.0)
             reply("despawn")
             wait("the Bot is offline", lambda: control("status")["connectionState"] == "offline", 20)
-            reply(f"spawn at {ox + 0.5} 200 {oz + 0.5}")
+            reply(f"spawn in overworld at {ox + 0.5} 200 {oz + 0.5}")
             wait("the Bot is online again", lambda: control("status")["connectionState"] == "online", 60)
             time.sleep(2.0)
             player["seen_on_joining"][look] = swing(buddy_health, buddy()["position"], height)

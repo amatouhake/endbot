@@ -869,8 +869,13 @@ export class BedrockSession extends EventEmitter {
         const next = BigInt(packet.tick) + 1n
         if (next > this.tick) this.tick = next
       } else {
+        // Another player. This packet gives its eyes, add_player its feet (read on BDS 1.26.65.1, #306
+        // Q-B3g); entities are kept by their feet, so an attack aims at a player as at any other.
         const entity = this.entities.get(String(packet.runtime_id))
-        if (entity) entity.position = vector(packet.position)
+        if (entity) {
+          const eyes = vector(packet.position)
+          entity.position = { x: eyes.x, y: eyes.y - EYE_HEIGHT, z: eyes.z }
+        }
       }
     })
     this.client.on('update_block', packet => {
@@ -1307,7 +1312,7 @@ export class BedrockSession extends EventEmitter {
   }
 
   // The entity nearest the crosshair, within 20 degrees of the look and 4.5 blocks.
-  // this.position is already the eye (see EYE_HEIGHT); an entity's is its feet.
+  // this.position is already the eye (see EYE_HEIGHT); an entity's is its feet, another player's too.
   // `visible`, when given, holds the runtime IDs in the Bot's line of sight.
   #target (state, visible = undefined) {
     const look = this.#lookVector(state)

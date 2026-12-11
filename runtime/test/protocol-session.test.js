@@ -1162,6 +1162,40 @@ test('an attack without a target picks only what its sight list holds, players t
   assert.deepEqual(await once([]), [])
 })
 
+test('an attack without a target aims at the body of a player that has moved', async t => {
+  // #306 Q-B3g: add_player gives a player's feet and move_player its eyes. Taken as feet, the eyes put the
+  // aim a block over the head, and a look at a player two blocks ahead picked nothing.
+  const queued = []
+  const { session, client, inputs } = await entitySession(t, queued)
+  const feet = 64 - 1.62  // on the Bot's floor: the Bot's own position is its eyes
+  client.emit('add_player', { runtime_id: 23n, unique_id: -23n, position: { x: 0, y: feet, z: 4 } })
+  const moved = z => client.emit('move_player', {
+    runtime_id: 23n, position: { x: 0, y: 64, z }, pitch: 0, yaw: 180, mode: 'normal', on_ground: true, tick: 30n
+  })
+  const once = async () => {
+    const swings = () => queued.filter(entry => entry.name === 'animate').length
+    const before = { swings: swings(), hits: attackClicks(queued).length }
+    inputs.setAction('attack', 'once')
+    session.applyInputs(inputs)
+    await until(() => swings() > before.swings)
+    return attackClicks(queued).slice(before.hits)
+  }
+  moved(2)
+  // The Bot looks straight ahead, at the player's head; the aim is a block above its feet.
+  assert.deepEqual(await once(), ['23'])
+  // A look over the head, where the aim was before, picks nothing at this distance.
+  inputs.setLook(0, -27)
+  assert.deepEqual(await once(), [])
+  // A teleport of the player is taken the same way.
+  inputs.setLook(0, 0)
+  moved(30)
+  assert.deepEqual(await once(), [])
+  client.emit('move_player', {
+    runtime_id: 23n, position: { x: 0, y: 64, z: 2 }, pitch: 0, yaw: 180, mode: 'teleport', on_ground: true, tick: 31n
+  })
+  assert.deepEqual(await once(), ['23'])
+})
+
 test('a sighted attack without a target swings every tick, as an unsighted one does', async t => {
   const queued = []
   const { session, inputs, add } = await entitySession(t, queued)

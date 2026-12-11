@@ -18,6 +18,7 @@
     "initialDelayMs": 1000,
     "maximumDelayMs": 30000,
     "maximumAttempts": 8,
+    "stableAfterMs": 30000,
     "sessionReplacementDelayMs": 1000
   }
 }

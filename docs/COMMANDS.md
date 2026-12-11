@@ -132,6 +132,8 @@ What `/bot list` and `status` mean by each state:
 - Each Bot reconnects and takes input independently of every other Bot.
 - After an unexpected disconnect, a Bot keeps its UUID and retries with growing waits, at most 30 seconds apart, until
   the configured number of attempts.
+- The attempts start again once the Bot has stayed online for 30 seconds. A Bot that loses its connection sooner after
+  each login ends `failed`; `resume`, `reconnect` or `spawn` starts it again.
 - `reconnect` and a live `rename` wait for the old connection to close first, so two sessions never overlap.
 
 ### Command results

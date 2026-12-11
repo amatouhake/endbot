@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md afb1a3cace83c5d9d09e6d56f44628f2e26da120 -->
+<!-- source: docs/COMMANDS.md 2aef5684a7a0372356400e428fcd0a8fc529e314 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -133,6 +133,7 @@ Endbot ヘルプ: move
 
 - 各 Bot の再接続と入力は、ほかのすべての Bot から独立しています。
 - 予期しない切断の後、Bot は UUID を保ち、待ち時間を延ばしながら (間隔は最大 30 秒) 再試行し、設定した試行回数で止めます。
+- 試行回数は、Bot が 30 秒間オンラインを保つと最初から数え直します。ログインのたびにそれより早く切断される Bot は `failed` で止まります。`resume`、`reconnect`、`spawn` のいずれかで再開できます。
 - `reconnect` とオンライン中の `rename` は、先に古い接続が閉じるのを待ちます。そのため、2 つのセッションが重なることはありません。
 
 <a id="command-results"></a>

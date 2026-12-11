@@ -52,6 +52,9 @@ export class BotLifecycle extends EventEmitter {
       initialDelayMs: reconnect.initialDelayMs ?? 1000,
       maximumDelayMs: reconnect.maximumDelayMs ?? 30_000,
       maximumAttempts: reconnect.maximumAttempts ?? 8,
+      // The attempts start again only after a Bot has stayed online this long (#306 Q-B3j). Counted from the
+      // login, a Bot that fell out a moment after each one joined and left without end.
+      stableAfterMs: reconnect.stableAfterMs ?? 30_000,
       sessionReplacementDelayMs: reconnect.sessionReplacementDelayMs ?? 1000,
       // BDS is starting: on loopback a try costs next to nothing, and every second here is a second the Bot is away.
       notReadyDelayMs: reconnect.notReadyDelayMs ?? 2000,
@@ -514,7 +517,7 @@ export class BotLifecycle extends EventEmitter {
       desiredState: profile.desiredOnline ? 'online' : 'offline',
       connectionState: state.state,
       selectedHotbarSlot: state.state === 'online' && state.session?.selectedHotbarSlot ? state.session.selectedHotbarSlot() + 1 : null,
-      reconnectAttempt: state.reconnectAttempt,
+      reconnectAttempt: this.#attempts(state),
       nextReconnectAt: state.nextReconnectAt,
       lastError: state.lastError,
       chunkRadius: profile.chunkRadius ?? this.defaultChunkRadius,
@@ -558,7 +561,7 @@ export class BotLifecycle extends EventEmitter {
       // Before the attempt counts as a success: a login that fails here every time must use up the attempts.
       session.applyInputs(state.inputs)
       state.state = 'online'
-      state.reconnectAttempt = 0
+      state.onlineSince = Date.now()
       state.waitingForBdsSince = undefined
       state.lastError = null
       this.emit('state', this.#status(currentProfile))
@@ -588,6 +591,9 @@ export class BotLifecycle extends EventEmitter {
     if (state.handledGeneration === generation) return
     state.handledGeneration = generation
     state.session = undefined
+    // A stay that was long enough starts the attempts again; this loss then counts as the first.
+    state.reconnectAttempt = this.#attempts(state)
+    state.onlineSince = undefined
     // Replaying held input after transport loss is surprising and can trap a
     // malformed interaction in a reconnect loop. Lifecycle desire survives;
     // transient input does not.
@@ -616,6 +622,12 @@ export class BotLifecycle extends EventEmitter {
     }
     const delay = Math.min(this.reconnect.maximumDelayMs, this.reconnect.initialDelayMs * (2 ** (state.reconnectAttempt - 1)))
     this.#retryAfter(delay, profile, identityId, generation, state)
+  }
+
+  // The attempts already used: none once the Bot has stayed online long enough.
+  #attempts (state) {
+    const stable = state.onlineSince !== undefined && Date.now() - state.onlineSince >= this.reconnect.stableAfterMs
+    return stable ? 0 : state.reconnectAttempt
   }
 
   #retryAfter (delay, profile, identityId, generation, state) {

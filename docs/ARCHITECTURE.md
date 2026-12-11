@@ -98,15 +98,19 @@ An error thrown while a session handles a packet from BDS is such a loss, for th
 the cause as its last error (`Could not handle the <packet> packet: ...`), the runtime writes one
 `endbot_session_error` line with the stack to its output, and the Bot reconnects by the same sequence. The runtime
 process and the other Bots go on. A login that fails while the Bot's inputs are attached is closed before the next
-attempt and counts against the attempts. A fault that returns only after each login does not: that Bot joins and
-leaves until it is despawned. Errors outside a session's packet handlers (a rejected promise, a timer other than the
-session tick) are not covered and still end the runtime process.
+attempt and counts against the attempts. So does a fault that returns a moment after each login, by the rule of the
+stay below: that Bot ends `failed`. Errors outside a session's packet handlers (a rejected promise, a timer other than
+the session tick) are not covered and still end the runtime process.
 
 Lifecycle mutations are serialized per immutable UUID. Every possible session start carries a generation and rechecks
 profile existence, desired state, and generation after asynchronous closure/delay/connect boundaries. A newer despawn
 or forget therefore invalidates stale starts. A failed close retains the session reference in `failed` state so forget
 remains blocked and a later lifecycle command can retry closure before any replacement. Explicit spawn, resume, and
 reconnect reset the retry budget; attempts within one automatic reconnect sequence preserve bounded backoff state.
+A login does not reset it. The attempts start again only once the Bot has stayed online for `reconnect.stableAfterMs`
+(30 seconds unless configured): a Bot that loses its connection sooner after each login goes on with the count and the
+delay it had, and ends `failed`. Status reports no attempts used once that stay is reached. Waiting for a BDS that is
+still starting costs no attempt, as before.
 
 ## World-state authority
 

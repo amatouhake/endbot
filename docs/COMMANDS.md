@@ -714,11 +714,11 @@ How the target is picked differs, and so does what stands in the way:
 | Command | Picked by | A wall in between | Players |
 | --- | --- | --- | --- |
 | `interact`, `destroy` and `target` without a target | A ray from the Bot's eyes, in the plugin: the first block or entity within 6 blocks | Is hit first | Never picked |
-| `attack` without a target | The entity nearest the look direction, within about 20 degrees and 4.5 blocks, in the Bot itself on every input tick | Is not checked | Can be picked |
+| `attack` without a target | The entity nearest the look direction, within about 20 degrees and 4.5 blocks, among those in sight, in the Bot itself on every input tick | Hides the entity when it fills its cell: the Bot swings at the air | Can be picked |
 | `attack @...`, `interact @...` | The nearest match in reach and in sight | Stops the click when it fills its cell | Never picked |
 
 BDS itself does not check the line of sight: on BDS 1.26.65.1 it applied an attack and fed a cow through a stone
-wall, with or without `@`. Endbot checks it for `attack @...` and `interact @...`, in the plugin:
+wall, with or without `@`. Endbot checks it for every `attack` and for `interact @...`, in the plugin:
 
 - A line must run from the Bot's eyes to the entity, half a block or one block above its feet.
 - A block that fills its cell stops the line: stone and every other full block, and also glass, leaves and ice.
@@ -727,8 +727,10 @@ wall, with or without `@`. Endbot checks it for `attack @...` and `interact @...
   fence gates, walls, doors, trapdoors, panes and bars. A Bot outside a pen reaches the animals in it.
 - An entity in reach that is hidden is refused with `Target is blocked by another block` (code `blocked`). With a
   type or `nearest`, the nearest one in sight is taken.
-- `attack` without a target is still not checked: it is picked in the Bot because a ray in the plugin would hold
-  it to the plugin's pace of one check every 4 ticks.
+- `attack` without a target follows the same line. It is still picked in the Bot on every input tick, but only
+  among the entities and players that the plugin reports as in sight. When the one in front is hidden, the Bot
+  swings at the air and the reply is `requested`, as for any swing at nothing: this form names no entity to refuse.
+  A single `attack` asks the plugin what the Bot sees before it swings, which takes up to one server tick.
 
 Every target takes the same repeat clauses: `continuous` or `interval <ticks>`, then `for <ticks>` and
 `count <n>` (1–72000) in any order. `count` alone means `continuous`. `once`, the default, is a single click. After a
@@ -760,6 +762,9 @@ Repeating entity targets:
   `attack stop`.
 - When the plugin cannot report the Bot's sight for 10 seconds (BDS stopped, or the link to it is down), the repeat
   ends with `controller timed out`, as a repeating block interaction does.
+- `attack continuous` and `attack interval <ticks>` without a target are checked the same way: when they start and
+  about five times a second, at their own pace, and they end with `controller timed out` after 10 seconds without
+  the plugin. They never say that they wait: they swing whether or not anything is there.
 
 Repeating block and crosshair interactions:
 

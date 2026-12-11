@@ -130,6 +130,7 @@ Lines typed in the `endbot start` terminal reach the BDS console as well.
 | BDS, on its own | Stops endbotd and the runtime gracefully and exits with BDS's exit code. BDS is never restarted automatically. With the web enabled, see [below](#with-the-web-enabled). |
 | The runtime or endbotd, while BDS runs | Restarts it after 1 s, 2 s, 4 s ... (at most 30 s). A replacement that does not become ready counts as another failure. |
 | The same child, 5 times within 5 minutes | Stops BDS and exits non-zero. |
+| Nothing: the runtime hit an error that nothing in it caught | The runtime writes an `endbot_runtime_error` line and goes on. At the fifth such error within a minute it exits by itself, which counts as one failure above. |
 
 While endbotd restarts:
 
@@ -158,7 +159,7 @@ so the web stays up, and the supervisor logs BDS's exit code. Two console lines 
 
 | File | Contents |
 | --- | --- |
-| `state/run/logs/<start>/runtime.log` | Runtime output. An `endbot_session_error` line names a Bot whose connection ended on a packet it could not handle, with the cause; the Bot reconnects by itself and the others are not affected |
+| `state/run/logs/<start>/runtime.log` | Runtime output. An `endbot_session_error` line names a Bot whose connection ended on a packet it could not handle, with the cause; the Bot reconnects by itself and the others are not affected. An `endbot_runtime_error` line is an error that nothing in the runtime caught, with its stack: the runtime went on, and the line is worth a report |
 | `state/run/logs/<start>/endbotd.log` | endbotd output: audit lines, script run logs, run ends, controller bindings |
 | `state/run/logs/<start>/server.log` | Endstone/BDS output |
 | `state/run/last-exit.json` | The latest exit codes |

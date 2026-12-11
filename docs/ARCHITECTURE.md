@@ -58,6 +58,11 @@ stops trusting a list after 20 ticks, and ends the job as `controller timed out`
 single `attack @...` or `interact @...` carries the list the same way, and the runtime refuses an entity in reach
 that is not on it as `blocked`. The swings are never paced by the poll.
 
+An `attack` without a target picks its entity in the runtime on the tick it swings. It takes the same list, which
+holds other players too: a single swing gets it with its request, a repeat with its start and then on every poll,
+under the same lease. The runtime picks the entity nearest the crosshair among the list and swings at the air when
+none is on it.
+
 ## Control boundary
 
 The plugin and runtime use a versioned JSON request/response protocol over a loopback-only TCP socket. Each request

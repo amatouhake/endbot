@@ -226,8 +226,11 @@ test('a supplied interact job marks clicks due, counts the ones sent and needs i
   const supplied = { supplied: true, label: 'chest' }
   assert.throws(() => inputs.setAction('interact', 'continuous', undefined, undefined, undefined, supplied, undefined,
     undefined, ['7']), /sight list/)
-  assert.throws(() => inputs.setAction('attack', 'continuous', undefined, undefined, undefined, undefined, undefined,
-    undefined, ['7']), /sight list/)
+  // An attack without a target takes one, because it picks its entity in the runtime; no other action does.
+  for (const [action, mode] of [['jump', 'continuous'], ['use', 'continuous'], ['use', 'once'], ['attack', 'stop']]) {
+    assert.throws(() => inputs.setAction(action, mode, undefined, undefined, undefined, undefined, undefined,
+      undefined, ['7']), /sight list/)
+  }
   assert.throws(() => inputs.setAction('interact', 'once', undefined, undefined, undefined, supplied), /supplied target/)
   assert.throws(() => inputs.setAction('attack', 'continuous', undefined, undefined, undefined, supplied), /supplied target/)
   assert.throws(() => inputs.setAction('interact', 'continuous'), /needs a target/)
@@ -272,6 +275,39 @@ test('count needs no target, counts use presses only with interval or hold, and 
   assert.equal(inputs.snapshot().actions.attack.waiting, true)
   inputs.countHit('attack', attack)
   assert.equal(inputs.snapshot().actions.attack.waiting, undefined)
+})
+
+test('an attack without a target carries its sight list to the tick that swings', () => {
+  // #306 B3. A single attack is over by the time its swing is made, so the list is in the tick's result.
+  const inputs = new InputState()
+  const sighted = (mode, visible) => inputs.setAction('attack', mode, undefined, undefined, undefined, undefined,
+    undefined, undefined, visible)
+  sighted('once', ['7'])
+  const tick = inputs.step()
+  assert.deepEqual(tick.triggered, ['attack'])
+  assert.deepEqual([...tick.sights.attack], ['7'])
+  assert.equal(inputs.snapshot().actions.attack, undefined)
+  // Nobody checks the sight of this one, and its tick says nothing about sight.
+  inputs.setAction('attack', 'once')
+  assert.equal(inputs.step().sights, undefined)
+
+  // A repeat trusts a list for a second, swings at nothing after that, and ends without a controller.
+  sighted('continuous', ['7', '8'])
+  const job = inputs.actionRevision('attack')
+  assert.equal(inputs.snapshot().actions.attack.target, undefined)
+  for (let step = 0; step < 19; step++) assert.deepEqual([...inputs.step().sights.attack], ['7', '8'])
+  let stale = inputs.step()
+  assert.deepEqual([stale.triggered, [...stale.sights.attack]], [['attack'], []])
+  assert.equal(inputs.renewSight('attack', job, ['9']), true)
+  assert.deepEqual([...inputs.step().sights.attack], ['9'])
+  for (let step = 0; step < 198; step++) stale = inputs.step()
+  assert.deepEqual([stale.triggered, [...stale.sights.attack]], [['attack'], []])
+  assert.equal(inputs.actionRevision('attack'), job)
+  inputs.step()
+  assert.deepEqual(inputs.snapshot().ended.attack, { job, reason: 'controller timed out' })
+  // One with an interval reports its list only on the ticks that swing.
+  inputs.setAction('attack', 'interval', 3, undefined, undefined, undefined, undefined, undefined, ['7'])
+  assert.deepEqual([0, 1, 2, 3].map(() => inputs.step().sights !== undefined), [true, false, false, true])
 })
 
 test('a sighted entity repeat trusts its sight list for a second and ends without a controller', () => {

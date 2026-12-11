@@ -20,7 +20,7 @@ from endbot_core.commands import (
     error_code,
     parse_command,
     reply,
-    sighted_repeat,
+    sighted_action,
     strip_colors,
 )
 from endbot_core.control import RuntimeControlError, bot_profiles
@@ -573,10 +573,11 @@ class GroupCommandService(BotCommandService):
         lang = _language(sender)
         try:
             profiles = self._profiles(sender, batch=True)
-            # An entity repeat starts with what each member sees (#306 B3): one world call for the Group.
+            # An entity repeat, or an attack without a target, starts with what each member sees (#306 B3): one
+            # world call for the Group.
             sights = (self.world.entity_sight([identity for _, identity in members])
                       if command.operation == "action" and self.world is not None
-                      and sighted_repeat(command.parameters) else None)
+                      and sighted_action(command.parameters) else None)
             for index, identity in members:
                 self._check(sender)
                 bot = profiles.get(identity)

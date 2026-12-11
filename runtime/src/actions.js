@@ -9,9 +9,10 @@ const DIRECTIONS = new Set(['forward', 'backward', 'left', 'right'])
 // A supplied-target job ends unless its controller renews it this often, so
 // losing the controller cannot leave the Bot waiting for clicks forever.
 const SUPPLIED_LEASE_TICKS = 200
-// An entity repeat whose controller checks the line of sight is given the IDs
-// in sight (#306 B3). A list this old is no longer trusted, so the repeat
-// waits; without a new one for SUPPLIED_LEASE_TICKS it ends like a supplied job.
+// An attack or an entity repeat whose controller checks the line of sight is
+// given the IDs in sight (#306 B3). A list this old is no longer trusted, so
+// nothing is picked; without a new one for SUPPLIED_LEASE_TICKS the job ends
+// like a supplied one.
 const SIGHT_FRESH_TICKS = 20
 // A repeat that found no target for this long reports itself as waiting.
 const WAITING_TICKS = 40
@@ -55,8 +56,9 @@ export class InputState {
   // use press that was released. A plain held use is one press with nothing
   // to count, so use takes a count only with interval or hold.
   // `reason` is why a running job of this action ends when this call stops it.
-  // `visible` (runtime IDs) makes an entity target a sighted one: each trigger
-  // chooses among the IDs its controller last reported as in sight.
+  // `visible` (runtime IDs) makes an entity target, or an attack without a
+  // target, a sighted one: each trigger chooses among the IDs its controller
+  // last reported as in sight.
   setAction (action, mode = 'once', intervalTicks = undefined, durationTicks = undefined, holdTicks = undefined,
     target = undefined, count = undefined, reason = 'stopped', visible = undefined) {
     if (!ACTIONS.has(action)) throw new Error(`Unsupported action: ${action}`)
@@ -67,8 +69,9 @@ export class InputState {
     if (target?.supplied && (action !== 'interact' || mode === 'once')) {
       throw new Error('A supplied target needs interact with continuous or interval')
     }
-    if (visible !== undefined && (target === undefined || target.supplied || mode === 'stop')) {
-      throw new Error('Only an entity target takes a sight list')
+    if (visible !== undefined && (mode === 'stop' || target?.supplied ||
+        (target === undefined && action !== 'attack'))) {
+      throw new Error('Only an entity target or an attack takes a sight list')
     }
     if (count !== undefined && (mode === 'once' || mode === 'stop' ||
         (action === 'use' && mode !== 'interval' && holdTicks === undefined) ||
@@ -121,9 +124,12 @@ export class InputState {
   // The IDs a sighted repeat may choose among now: none once the list is
   // stale. Undefined for a job nobody checks the sight of.
   actionSight (action) {
-    const sight = this.actions.get(action)?.sight
-    if (!sight) return undefined
-    return sight.age < SIGHT_FRESH_TICKS ? sight.visible : new Set()
+    return InputState.#sightNow(this.actions.get(action))
+  }
+
+  static #sightNow (state) {
+    if (!state?.sight) return undefined
+    return state.sight.age < SIGHT_FRESH_TICKS ? state.sight.visible : new Set()
   }
 
   // The controller of a supplied-target job calls this on every poll; false
@@ -261,6 +267,9 @@ export class InputState {
   step () {
     this.tick += 1
     const triggered = []
+    // The sight list of each sighted action triggered this tick: a `once`
+    // action is over by the time its click is made, so the list goes with it.
+    const sights = {}
     if (this.movementEndTick !== undefined && this.tick >= this.movementEndTick) {
       this.setMovement('stop', undefined, 'duration elapsed')
     }
@@ -280,7 +289,10 @@ export class InputState {
       if (this.tick < state.nextTick) continue
       // A supplied target is clicked when its controller answers, not this tick.
       if (state.target?.supplied) state.due = true
-      else triggered.push(action)
+      else {
+        triggered.push(action)
+        if (state.sight) sights[action] = InputState.#sightNow(state)
+      }
       if (state.mode === 'once' && state.holdTicks !== undefined) state.nextTick = Infinity
       else if (state.mode === 'once') this.#endAction(action, 'completed')
       else state.nextTick = this.tick + state.interval
@@ -288,6 +300,7 @@ export class InputState {
     return {
       tick: this.tick,
       triggered,
+      ...(Object.keys(sights).length ? { sights } : {}),
       transitions: this.transitions.splice(0),
       movement: this.movement,
       sprint: this.sprint,

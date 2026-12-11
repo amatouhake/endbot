@@ -655,8 +655,32 @@ class GroupServiceTests(unittest.TestCase):
         for bot in self.control.bots.values():
             bot["inputs"] = {"actions": {"jump": {"job": 7}}}
         self.service.execute(["#miners", "jump", "continuous"])
-        self.service.execute(["#miners", "attack", "continuous"])
+        self.service.execute(["#miners", "use", "continuous"])
+        self.service.execute(["#miners", "attack", "stop"])
         self.assertEqual(self.world.sights, [])
+
+    def test_a_group_attack_without_a_target_goes_with_what_each_member_sees(self):
+        # #306 B3: a single one too, in the one batch and with one world call.
+        for bot in self.control.bots.values():
+            bot["inputs"] = {"actions": {"attack": {"job": 7}}}
+        self.world.visible = ["9", "12"]
+        members = list(self.store.get("miners").members)
+        for arguments, repeats in ((["attack"], False), (["attack", "continuous"], True)):
+            with self.subTest(arguments=arguments):
+                self.control.calls.clear()
+                self.world.sights.clear()
+                result = self.service.execute(["#miners", *arguments])
+                self.assertIn("accepted 2, failed 0", messages(result))
+                self.assertEqual(self.world.sights, [members])
+                batch = [parameters for operation, parameters in self.control.calls if operation == "groupInputBatch"]
+                self.assertEqual(len(batch), 1)
+                self.assertEqual([(request["method"], request["params"].get("target"), request["params"]["visible"])
+                                  for request in batch[0]["requests"]], [("action", None, ["9", "12"])] * 2)
+                self.world.sights.clear()
+                self.service.poll_inputs(lambda _: True)
+                # Only a repeat is followed by the poll, with one world call for the two members.
+                self.assertEqual([sorted(identities) for identities in self.world.sights],
+                                 [sorted(members)] if repeats else [])
 
     def test_a_revoke_ends_the_input_a_group_command_started_on_every_member(self):
         from endbot_core.commands import ENTITY_WATCH_POLLS

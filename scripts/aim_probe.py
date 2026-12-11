@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 
 EYE = 1.62
+# The second Bot that stands in front of the first as a player.
+BUDDY = "AimBuddy"
 # The fence gate a repeating block interact clicks, relative to the origin.
 GATE = (1, 200, 1)
 # One block type per height, four blocks in front of the Bot, to read where a look lands.
@@ -57,6 +59,12 @@ def install_probe(plugin_class):
                     player.inventory.set_item(slot, ItemStack(item, count))
                 player.inventory.held_item_slot = 0
                 player.teleport(Location(dimension, x + 0.5, 200, z + 0.5, 0, 0))
+                if request.get("buddy") is not None:
+                    # A second Bot in front of the first: an attack without a target can pick a player.
+                    buddy = self.server.get_player(BUDDY)
+                    if buddy is None:
+                        return
+                    buddy.teleport(Location(dimension, x + 0.5, 200, z + 0.5 + float(request["buddy"]), 0, 180))
                 if request.get("column"):
                     for index, block in enumerate(COLUMN):
                         dimension.get_block_at(x, 200 + index, z + 4).set_type(f"minecraft:{block}")
@@ -107,6 +115,13 @@ def install_probe(plugin_class):
                 for dx in range(-4, 5) for dz in range(-4, 10) for y in range(200, 206))
             state = {
                 **self._aim_probe,
+                "players": [
+                    {"name": other.name, "runtime_id": str(other.runtime_id), "health": other.health,
+                     "position": [other.location.x, other.location.y, other.location.z]}
+                    for other in self.server.online_players if other.name != player.name
+                ],
+                # Whether a dimension lists its players among its entities.
+                "player_actors": sum(actor.type == "minecraft:player" for actor in loc.dimension.actors),
                 "origin": [x0, z0],
                 "player": [loc.x, loc.y, loc.z],
                 "rotation": [loc.yaw, loc.pitch],
@@ -201,11 +216,17 @@ def exercise_aim(output: Path, console, control, wait, report, log):
         return False
 
     def patch(label, name, cells):
-        """Change blocks of the running fixture ``label``; returns once BDS has them."""
+        """Change blocks of the running fixture ``label``; returns when BDS has them, to a tick or two.
+
+        The harness's own wait looks once a second, which would hide the first second after the change."""
         temporary = output / "aim-patch.tmp"
         temporary.write_text(json.dumps({"fixture": label, "id": name, "cells": cells}))
         temporary.replace(output / "aim-patch.json")
-        wait(f"{label}: {name} applied", lambda: state().get("patch") == name, 10)
+        deadline = time.monotonic() + 10
+        while state().get("patch") != name:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{label}: {name} was not applied")
+            time.sleep(0.03)
         return time.monotonic()
 
     def hits(seconds):
@@ -345,6 +366,94 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     }
     reply("attack stop")
     results["through_a_wall"] = wall
+
+    # Q-B3d: `attack` without a target picks its entity in the Bot, among what the plugin reports in sight.
+    plain = {}
+    results["without_a_target"] = plain
+
+    def face(position, height):
+        yaw, pitch = angles([position[0], position[1] + height, position[2]])
+        control("look", yaw=yaw, pitch=pitch)
+        time.sleep(0.4)
+
+    for name, shell in (("stone", True), ("glass", "glass"), ("fence", "oak_fence")):
+        prepare(f"plain-{name}", cow=2.0, boxed=shell)
+        cow = cows()[0]
+        face(cow["position"], 0.7)
+        plain[name] = {"reply": reply("attack"), "bds_damaged": damaged(cow["health"])}
+    # A repeat through the fence; then stone replaces the fence between the two, and the fence comes back.
+    label = "plain-fence-repeat"
+    prepare(label, cow=2.0, boxed="oak_fence")
+    face(cows()[0]["position"], 0.7)
+    def cow_health():
+        return min((cow["health"] for cow in cows()), default=None)
+
+    # It hits from its first tick, while the reply is still awaited; a cow has ten hits in it.
+    started = reply("attack continuous")
+    opened = hits(2.0)
+    walled, at_the_wall = patch(label, "stone", [[*cell, "stone"] for cell in front]), cow_health()
+    behind = hits(3.0)
+    reopened, at_the_fence = patch(label, "fence", [[*cell, "oak_fence"] for cell in front]), cow_health()
+    again = hits(3.0)
+    plain["wall_mid_run"] = {
+        "reply": started,
+        "hits_in_2s_through_the_fence": len(opened),
+        "cow_health_when_the_wall_went_up": at_the_wall,
+        "hits_after_the_wall": [round(moment - walled, 2) for moment in behind],
+        "cow_health_when_the_fence_came_back": at_the_fence,
+        "first_hit_after_the_fence_is_back": round(again[0] - reopened, 2) if again else None,
+        "still_running": job("attack") is not None,
+    }
+    reply("attack stop")
+
+    # A player: a second Bot two blocks ahead, in the open and behind stone.
+    def buddy():
+        return next((entry for entry in state().get("players", []) if entry["name"] == BUDDY), None)
+
+    def buddy_hit(seconds=3):
+        previous = buddy()["health"]
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            now = buddy()["health"]
+            if now < previous:
+                return True
+            previous = now
+            time.sleep(0.03)
+        return False
+
+    console(f"bot {BUDDY} spawn")
+    try:
+        wait("the second Bot is in the world", lambda: buddy() is not None, 90)
+        time.sleep(3)  # a fresh survival spawn finishes falling
+        player = {"listed_among_the_dimensions_entities": state()["player_actors"]}
+        for name, cells in (("open", []), ("stone", [[0, y, 1, "stone"] for y in (200, 201, 202)]),
+                            ("fence", [[0, y, 1, "oak_fence"] for y in (200, 201, 202)])):
+            label = f"plain-player-{name}"
+            request({"id": label, "buddy": 2.0})
+            control("stop")
+            wait(f"{label} fixture ready", lambda label=label: state().get("id") == label, 10)
+            if cells:
+                patch(label, name, cells)
+            wait(f"{label}: the second Bot stands ahead", lambda: abs(
+                buddy()["position"][2] - (state()["origin"][1] + 2.5)) < 0.3, 10)
+            time.sleep(1.5)  # the first Bot has the other's new position
+            player[name] = {}
+            # Two looks. The runtime holds another player's position at its eyes and aims a block above that, so
+            # at two blocks only a look over the head is within the attack's 20 degrees (found by this probe).
+            for look, height in (("at_the_chest", 1.0), ("over_the_head", 2.62)):
+                face(buddy()["position"], height)
+                answer = reply("attack")
+                struck = buddy_hit()
+                # Whether the Bot picked anything, whatever BDS did with it: a counted attack ends at its first
+                # swing that reached an entity.
+                reply("attack count 1")
+                time.sleep(2)
+                player[name][look] = {"reply": answer, "bds_damaged": struck,
+                                      "picked": (ended("attack") or {}).get("reason") == "count reached"}
+                reply("attack stop")
+        plain["player"] = player
+    finally:
+        console(f"bot {BUDDY} despawn")
 
     # Section A: a repeating interact on a block, by coordinates and by type. Each click toggles the gate.
     repeat = {}

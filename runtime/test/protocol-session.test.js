@@ -378,6 +378,28 @@ test('start-game rotation seeds the first serialized auth-input tick', async t =
   await session.disconnect('test complete')
 })
 
+test('a teleport with a pitch outside the range a client can hold does not end the session', async t => {
+  // #306 B3 (Q-B3f): a plugin teleported a Bot with pitch 180, and the throw in the packet handler ended the
+  // runtime process with every Bot in it.
+  const queued = []
+  const { client, inputs } = await entitySession(t, queued)
+  for (const [pitch, held] of [[180, 90], [-123, -90], [45, 45]]) {
+    assert.doesNotThrow(() => client.emit('move_player', {
+      runtime_id: client.entityId, position: { x: 0, y: 64, z: 0 }, pitch, yaw: 200, mode: 'teleport',
+      on_ground: true, tick: 20n
+    }))
+    assert.deepEqual(inputs.snapshot().look, { yaw: 200, pitch: held })
+  }
+  const before = queued.length
+  await until(() => queued.slice(before).some(entry => entry.name === 'player_auth_input'))
+  assert.equal(queued.slice(before).find(entry => entry.name === 'player_auth_input').packet.pitch, 45)
+  // The start of a game with such a look is taken the same way.
+  assert.doesNotThrow(() => client.emit('start_game', {
+    entity_id: -5n, player_position: { x: 0, y: 64, z: 0 }, rotation: { x: 400, z: 10 }
+  }))
+  assert.deepEqual(inputs.snapshot().look, { yaw: 10, pitch: 90 })
+})
+
 test('use once releases on the following tick', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }))

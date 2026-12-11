@@ -37,6 +37,10 @@ test('server teleport rotation can synchronize subsequent client input', () => {
   assert.deepEqual(serverRotation({ yaw: 123, pitch: 10 }), { yaw: 123, pitch: 10 })
   assert.deepEqual(serverRotation({ rotation: { x: -15, z: 245 } }), { yaw: 245, pitch: -15 })
   assert.equal(serverRotation({ yaw: Number.NaN, pitch: 10 }), undefined)
+  // #306 B3 (Q-B3f): a pitch no client can hold is held to the range, and the yaw is taken as it comes.
+  assert.deepEqual(serverRotation({ yaw: 540, pitch: 180 }), { yaw: 540, pitch: 90 })
+  assert.deepEqual(serverRotation({ rotation: { x: -270, z: -90 } }), { yaw: -90, pitch: -90 })
+  assert.equal(serverRotation({ yaw: 0, pitch: Infinity }), undefined)
 })
 
 const require = createRequire(import.meta.url)

@@ -58,7 +58,8 @@ def install_probe(plugin_class):
                 for slot, (item, count) in enumerate(request.get("items", [])):
                     player.inventory.set_item(slot, ItemStack(item, count))
                 player.inventory.held_item_slot = 0
-                player.teleport(Location(dimension, x + 0.5, 200, z + 0.5, 0, 0))
+                # Location takes the pitch before the yaw. `tilt` is a pitch, and may be one no client can hold.
+                player.teleport(Location(dimension, x + 0.5, 200, z + 0.5, float(request.get("tilt", 0)), 0))
                 if request.get("buddy") is not None:
                     # A second Bot in front of the first: an attack without a target can pick a player.
                     buddy = self.server.get_player(BUDDY)
@@ -541,6 +542,16 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     # A face as the fourth value in chat, for both; the registry now writes it the same way for both.
     grammar["face"] = {line: reply(line) for line in (f"destroy {ox} 200 {oz + 4} up",
                                                         f"interact {ox} 200 {oz + 4} north")}
+    # Q-B3f: a plugin teleports the Bot with a pitch no client can hold. The runtime ended there, and every
+    # Bot with it; now it holds the pitch to the range and goes on.
+    prepare("pitch-outside-range", tilt=180)
+    time.sleep(1.0)
+    status = control("status")
+    tilted = {"connection": status["connectionState"], "runtime_look": status["inputs"].get("look"),
+              "bds_rotation": state()["rotation"], "next_command": reply("look 10 20")}
+    time.sleep(0.5)
+    tilted["bds_rotation_after_it"] = state()["rotation"]
+    results["pitch_outside_range"] = tilted
     control("stop")
     # Last, since it reconnects the Bot: spawn with the dimension first and a point to face.
     reply("despawn")

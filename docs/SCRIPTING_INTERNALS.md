@@ -103,6 +103,8 @@ host.
 ### Targeting blocks
 
 Block properties come from minecraft-data for the locked Bedrock version (`scripts/generate_block_properties.py`).
+The same table says which blocks fill their cell (from the collision shapes); the line of sight to an entity target
+stops only at those.
 
 ### Jobs and waits
 

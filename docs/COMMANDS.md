@@ -715,11 +715,20 @@ How the target is picked differs, and so does what stands in the way:
 | --- | --- | --- | --- |
 | `interact`, `destroy` and `target` without a target | A ray from the Bot's eyes, in the plugin: the first block or entity within 6 blocks | Is hit first | Never picked |
 | `attack` without a target | The entity nearest the look direction, within about 20 degrees and 4.5 blocks, in the Bot itself on every input tick | Is not checked | Can be picked |
-| `attack @...`, `interact @...` | The nearest match in reach | Is not checked | Never picked |
+| `attack @...`, `interact @...` | The nearest match in reach and in sight | Stops the click when it fills its cell | Never picked |
 
 BDS itself does not check the line of sight: on BDS 1.26.65.1 it applied an attack and fed a cow through a stone
-wall, with or without `@`. A Bot can therefore reach an entity that a player's crosshair cannot. `attack` without a
-target is picked in the Bot because a ray in the plugin would slow it to one swing every 4 ticks.
+wall, with or without `@`. Endbot checks it for `attack @...` and `interact @...`, in the plugin:
+
+- A line must run from the Bot's eyes to the entity, half a block or one block above its feet.
+- A block that fills its cell stops the line: stone and every other full block, and also glass, leaves and ice.
+  Blocks that are nearly full stop it too, such as chests, farmland, soul sand and mud.
+- Everything else lets it through: air, water and lava, plants, and partial shapes such as slabs, stairs, fences,
+  fence gates, walls, doors, trapdoors, panes and bars. A Bot outside a pen reaches the animals in it.
+- An entity in reach that is hidden is refused with `Target is blocked by another block` (code `blocked`). With a
+  type or `nearest`, the nearest one in sight is taken.
+- `attack` without a target is still not checked: it is picked in the Bot because a ray in the plugin would hold
+  it to the plugin's pace of one check every 4 ticks.
 
 Every target takes the same repeat clauses: `continuous` or `interval <ticks>`, then `for <ticks>` and
 `count <n>` (1–72000) in any order. `count` alone means `continuous`. `once`, the default, is a single click. After a
@@ -733,8 +742,12 @@ target, `stop` ends the repeat of that verb, whatever the target was.
 
 Repeating entity targets:
 
-- `attack @zombie continuous|interval <ticks>|for <ticks>` aims at the nearest match on every trigger and does nothing
-  while none is in reach. It never falls back to the crosshair, so a player there is never hit.
+- `attack @zombie continuous|interval <ticks>|for <ticks>` aims at the nearest match in sight on every trigger and
+  does nothing while none is in reach and in sight. It never falls back to the crosshair, so a player there is never
+  hit.
+- The line of sight of a repeat is checked when it starts and then about five times a second, not before every
+  click, so the clicks keep their pace. A wall that goes up is noticed at the next check; one click already on its
+  way can still land.
 - `interact @cow count 5` (or `interval`/`for`) right-clicks a matching entity it has not clicked yet in this run, then
   the one clicked longest ago, so a herd is fed one by one.
 - `count` counts clicks sent to an entity; BDS decides the outcome (a cow already in love eats nothing).
@@ -742,8 +755,11 @@ Repeating entity targets:
   ticks, because a click with an outdated held item is rejected.
 - `once` is a single click. `attack @cow stop`, `interact stop` or `stop` ends a run.
 - `status` shows the running target and the clicks left, for example `interact @cow continuous 2 left`.
-- A repeat that finds nothing in reach for about two seconds says so once (`attack @9 is waiting: nothing to act on
-  in reach`) and keeps waiting. This also covers an `@<id>` whose entity is gone: stop it with `attack stop`.
+- A repeat that finds nothing in reach and in sight for about two seconds says so once (`attack @9 is waiting:
+  nothing to act on in reach`) and keeps waiting. This also covers an `@<id>` whose entity is gone: stop it with
+  `attack stop`.
+- When the plugin cannot report the Bot's sight for 10 seconds (BDS stopped, or the link to it is down), the repeat
+  ends with `controller timed out`, as a repeating block interaction does.
 
 Repeating block and crosshair interactions:
 
@@ -1034,8 +1050,9 @@ Right-click an entity, ride, and get off.
 /bot <name> dismount
 ```
 
-`interact @<type|nearest|id>` picks the nearest matching non-player entity within 6 blocks, turns the Bot toward it
-and right-clicks it with the held item on the next input tick.
+`interact @<type|nearest|id>` picks the nearest matching non-player entity within 6 blocks that no block hides (see
+[targets](#targets-crosshair-coordinates-block-types-and--entities)), turns the Bot toward it and right-clicks it with the held item on the next
+input tick.
 
 - `cow` and `minecraft:cow` are the same.
 - `nearest` takes any type except dropped items, orbs, projectiles and effects.

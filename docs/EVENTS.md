@@ -197,8 +197,9 @@ trigger = { name, owner (identity id), visibility (private|shared),
   would say so. It is never refused, a `player` filter is not checked (the player may be offline), and a Bot
   renamed later is not followed.
 - Ownership follows PERMISSIONS: the owner enables, disables and removes the trigger and changes its policy and
-  visibility; `shared` only makes the trigger visible in other people's lists; the console can do everything and
-  reassign owners.
+  visibility; `shared` only makes the trigger visible in other people's lists; the console can do everything an
+  owner can. A trigger's owner is fixed when it is made: no command reassigns it, so remove the trigger and let the
+  new owner add it again.
 - **Nothing else is edited in place.** A trigger's kind, filter, script, arguments and name are fixed when it is
   made, on every surface: to change one, remove the trigger and add it again, which approves the script's
   declaration again. Renaming a script does not carry its triggers: each one still names the old script and is

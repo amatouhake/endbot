@@ -48,8 +48,15 @@ A repeating `interact` on a block or the crosshair uses the same worker. The run
 the status, resolves every due click in one server-thread task, and supplies each to its job by id. A click for a job
 that ended or was replaced is dropped, and one the runtime refuses is resolved again on the next poll. The worker
 renews the job's 200-tick lease on every poll, ends it when its controller loses permission, and never needs to
-know when it finishes: the runtime ends it and records why. An `@entity` repeat is aimed inside the runtime and has
-no lease; the worker follows it only to report once that it is waiting.
+know when it finishes: the runtime ends it and records why.
+
+An `@entity` repeat is aimed inside the runtime, which knows no blocks. The plugin does: `entity_sight` lists, for
+each Bot asked about, the entities in reach that no filling block hides (one pass over a dimension's entities for
+all of them). The command sends that list with the start, and the worker sends a new one on every poll through the
+`sight` request, in one server-thread task for all entity repeats. The runtime aims only at entities on the list,
+stops trusting a list after 20 ticks, and ends the job as `controller timed out` after 200 ticks without one. A
+single `attack @...` or `interact @...` carries the list the same way, and the runtime refuses an entity in reach
+that is not on it as `blocked`. The swings are never paced by the poll.
 
 ## Control boundary
 

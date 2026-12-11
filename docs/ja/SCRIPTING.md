@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md af7fdd0fd95758ab937f1a2af0f0868545b06022 -->
+<!-- source: docs/SCRIPTING.md 9a96d5db8d4d1ddf11c03fb22d7a2fdb48b9dda9 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -341,7 +341,7 @@ assert(r.ok, r.reason)
 | `invalid_argument` | 要求を直す |
 | `unavailable` | 後でもう一度試す |
 | `conflict` | 今の Bot の状態ではできない。たとえばオフライン、名前が使用中 |
-| `not_a_target`、`out_of_reach`、`blocked`、`unbreakable` | Bot がそのブロックを狙えない。[ブロックの狙い方](#targeting-blocks)を参照 |
+| `not_a_target`、`out_of_reach`、`blocked`、`unbreakable` | Bot がそのブロックを狙えない。[ブロックの狙い方](#targeting-blocks)を参照。`blocked` は、届く範囲の一致するエンティティがすべてブロックに隠れているときの `attack("@...")` と `interact("@...")` のコードでもあります |
 
 補足:
 

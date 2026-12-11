@@ -8,8 +8,8 @@ export function hasUsableHeldItem (item) {
 }
 
 // The look a server packet gives the Bot. A plugin can teleport a player with
-// any pitch (BDS sent 180 on to the Bot), and a look outside the range a
-// client can hold must not end the runtime: the pitch is held to ±90.
+// any pitch, and BDS sends one outside ±90 on to the Bot. A look no client can
+// hold must not end the runtime: the pitch is held to ±90.
 export function serverRotation (packet) {
   const yaw = packet?.yaw ?? packet?.rotation?.z
   const pitch = packet?.pitch ?? packet?.rotation?.x

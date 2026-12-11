@@ -7,11 +7,14 @@ export function hasUsableHeldItem (item) {
   return item != null && Number(item.network_id) !== 0
 }
 
+// The look a server packet gives the Bot. A plugin can teleport a player with
+// any pitch, and BDS sends one outside ±90 on to the Bot. A look no client can
+// hold must not end the runtime: the pitch is held to ±90.
 export function serverRotation (packet) {
   const yaw = packet?.yaw ?? packet?.rotation?.z
   const pitch = packet?.pitch ?? packet?.rotation?.x
   if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return undefined
-  return { yaw, pitch }
+  return { yaw, pitch: Math.max(-90, Math.min(90, pitch)) }
 }
 
 export function addJumpInputFlags (inputData, { started, airborne }) {

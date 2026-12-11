@@ -174,7 +174,16 @@ export class BedrockSession extends EventEmitter {
         timeoutMs: this.options.connectTimeoutMs
       })
       if (this.client.connection?.nethernet) attach()
-      else this.client.once('connect_allowed', attach)
+      else {
+        this.client.once('connect_allowed', () => {
+          try {
+            attach()
+          } catch (error) {
+            // Inside the client's emit: thrown on, it would end the runtime (see #onPacket).
+            this.#fail(error)
+          }
+        })
+      }
     }
     // Upstream's initial chunk request reads this property, not an option.
     this.client.viewDistance = this.chunkRadius
@@ -213,10 +222,16 @@ export class BedrockSession extends EventEmitter {
         if (settled) return
         settled = true
         this.client.off('close', closed)
-        this.spawned = true
-        this.#announceHeldItem()
-        this.#requestChunks()
-        this.client.queue('serverbound_loading_screen', { type: 2 })
+        try {
+          this.spawned = true
+          this.#announceHeldItem()
+          this.#requestChunks()
+          this.client.queue('serverbound_loading_screen', { type: 2 })
+        } catch (error) {
+          // As for any packet handler: this attempt fails, the runtime goes on.
+          reject(this.#failPacket('spawn', error))
+          return
+        }
         this.timer = setInterval(() => {
           try {
             this.#sendTick()
@@ -753,10 +768,10 @@ export class BedrockSession extends EventEmitter {
   }
 
   #wireClient () {
-    this.client.on('item_registry', packet => {
+    this.#onPacket('item_registry', packet => {
       this.itemPalette = new Map(packet.itemstates.map(item => [item.name, item.runtime_id]))
     })
-    this.client.on('script_custom_event', packet => {
+    this.#onPacket('script_custom_event', packet => {
       if (packet.event_name === GROUND_EVENT) return this.#acceptUnsupported(packet.event_data)
       if (packet.event_name !== INVENTORY_EVENT || !this.spawned || this.disconnecting || this.transportClosed) return
       try {
@@ -782,15 +797,15 @@ export class BedrockSession extends EventEmitter {
         // Partial/unknown observations never replace a good native cache.
       }
     })
-    this.client.on('chunk_radius_update', packet => {
+    this.#onPacket('chunk_radius_update', packet => {
       if (Number.isSafeInteger(packet.chunk_radius) && packet.chunk_radius > 0) {
         this.serverChunkRadius = packet.chunk_radius
       }
     })
-    this.client.on('packet_violation_warning', packet => {
+    this.#onPacket('packet_violation_warning', packet => {
       this.#fail(new Error(`BDS rejected a malformed protocol packet: ${packet.reason}`))
     })
-    this.client.on('start_game', packet => {
+    this.#onPacket('start_game', packet => {
       this.uniqueId = String(packet.entity_id)
       this.position = vector(packet.player_position)
       this.dimension = packet.dimension
@@ -800,7 +815,7 @@ export class BedrockSession extends EventEmitter {
       this.#setAuthoritativeLook(packet)
       this.client.queue('serverbound_loading_screen', { type: 1 })
     })
-    this.client.on('change_dimension', packet => {
+    this.#onPacket('change_dimension', packet => {
       this.inputs?.cancelTimedUse()
       this.stopMining('dimension changed', 'canceled', true, true)
       // Discard all old-dimension prediction/targets before acknowledging the
@@ -833,14 +848,14 @@ export class BedrockSession extends EventEmitter {
       })
       this.client.queue('serverbound_loading_screen', { type: 2, ...loading })
     })
-    this.client.on('set_entity_motion', packet => {
+    this.#onPacket('set_entity_motion', packet => {
       if (String(packet.runtime_entity_id) !== String(this.client.entityId)) return
       this.horizontalVelocity = { x: packet.velocity.x, z: packet.velocity.z }
       this.verticalVelocity = packet.velocity.y
       this.jumpedFrom = undefined
       if (packet.velocity.y !== 0) this.onGround = false
     })
-    this.client.on('correct_player_move_prediction', packet => {
+    this.#onPacket('correct_player_move_prediction', packet => {
       if (packet.prediction_type !== 'player') return
       this.position = vector(packet.position)
       this.onGround = Boolean(packet.on_ground)
@@ -852,7 +867,7 @@ export class BedrockSession extends EventEmitter {
       const next = BigInt(packet.tick) + 1n
       if (next > this.tick) this.tick = next
     })
-    this.client.on('move_player', packet => {
+    this.#onPacket('move_player', packet => {
       if (String(packet.runtime_id) === String(this.client.entityId)) {
         this.position = vector(packet.position)
         this.onGround = Boolean(packet.on_ground)
@@ -878,25 +893,25 @@ export class BedrockSession extends EventEmitter {
         }
       }
     })
-    this.client.on('update_block', packet => {
+    this.#onPacket('update_block', packet => {
       if (packet.layer !== 0 || this.mining?.state !== 'active') return
       const job = this.mining
       if (job.blockPosition.every((value, index) => value === packet.position[['x', 'y', 'z'][index]]) &&
           packet.block_runtime_id !== job.blockRuntimeId) this.#completeMining()
     })
     for (const event of ['add_player', 'add_entity']) {
-      this.client.on(event, packet => this.entities.set(String(packet.runtime_id), {
+      this.#onPacket(event, packet => this.entities.set(String(packet.runtime_id), {
         runtimeId: packet.runtime_id,
         uniqueId: packet.unique_id,
         position: vector(packet.position),
         type: packet.entity_type ?? 'minecraft:player'
       }))
     }
-    this.client.on('move_entity', packet => {
+    this.#onPacket('move_entity', packet => {
       const entity = this.entities.get(String(packet.runtime_entity_id))
       if (entity) entity.position = vector(packet.position)
     })
-    this.client.on('move_entity_delta', packet => {
+    this.#onPacket('move_entity_delta', packet => {
       const entity = this.entities.get(String(packet.runtime_entity_id))
       if (!entity) return
       // Protocol 2193 names this packet historically, but its present optional
@@ -905,14 +920,14 @@ export class BedrockSession extends EventEmitter {
         if (Number.isFinite(packet[axis])) entity.position[axis] = packet[axis]
       }
     })
-    this.client.on('update_attributes', packet => {
+    this.#onPacket('update_attributes', packet => {
       // Hunger and saturation exist only in the client view; the SDK exposes health alone.
       if (String(packet.runtime_entity_id) !== String(this.client.entityId)) return
       for (const attribute of packet.attributes ?? []) {
         if (VITALS[attribute.name]) this.attributes[VITALS[attribute.name]] = Number(attribute.current)
       }
     })
-    this.client.on('set_entity_link', packet => {
+    this.#onPacket('set_entity_link', packet => {
       const link = packet.link
       if (String(link.rider_entity_id) !== this.uniqueId) return
       if (link.type === 0) {
@@ -934,21 +949,21 @@ export class BedrockSession extends EventEmitter {
       this.jumpedFrom = undefined
       this.verticalVelocity = 0
     })
-    this.client.on('remove_entity', packet => {
+    this.#onPacket('remove_entity', packet => {
       const uniqueId = String(packet.entity_id_self)
       if (this.vehicle?.uniqueId === uniqueId) this.#leaveVehicle()
       for (const [runtimeId, entity] of this.entities) {
         if (String(entity.uniqueId) === uniqueId) this.entities.delete(runtimeId)
       }
     })
-    this.client.on('inventory_content', packet => {
+    this.#onPacket('inventory_content', packet => {
       if (!this.#isPlayerInventory(packet.window_id)) return
       this.inventory = packet.input
       this.inventoryKnown = true
       this.#selectHeldItem()
       this.#announceHeldItem()
     })
-    this.client.on('inventory_slot', packet => {
+    this.#onPacket('inventory_slot', packet => {
       if (!this.#isPlayerInventory(packet.window_id)) return
       this.inventory[packet.slot] = packet.item
       if (packet.slot === this.hotbarSlot) {
@@ -956,28 +971,28 @@ export class BedrockSession extends EventEmitter {
         this.#announceHeldItem()
       }
     })
-    this.client.on('player_hotbar', packet => {
+    this.#onPacket('player_hotbar', packet => {
       if (!this.#isPlayerInventory(packet.window_id)) return
       this.hotbarSlot = packet.selected_slot
       this.#selectHeldItem()
       this.#announceHeldItem()
     })
-    this.client.on('mob_equipment', packet => {
+    this.#onPacket('mob_equipment', packet => {
       if (String(packet.runtime_entity_id) !== String(this.client.entityId) || !this.#isPlayerInventory(packet.window_id)) return
       this.hotbarSlot = packet.selected_slot
       this.inventory[this.hotbarSlot] = packet.item
       this.#setHeldItem(packet.item)
       this.#announceHeldItem()
     })
-    this.client.on('set_health', packet => {
+    this.#onPacket('set_health', packet => {
       if (Number(packet.health) <= 0) this.#requestRespawn()
       else {
         this.respawnPending = false
         this.respawnReadySent = false
       }
     })
-    this.client.on('death_info', () => this.#requestRespawn())
-    this.client.on('respawn', packet => this.#handleRespawn(packet))
+    this.#onPacket('death_info', () => this.#requestRespawn())
+    this.#onPacket('respawn', packet => this.#handleRespawn(packet))
     this.client.on('error', error => {
       this.#fail(error)
     })
@@ -985,11 +1000,44 @@ export class BedrockSession extends EventEmitter {
       this.#fail(new Error(`Kicked: ${packet.message}`))
     })
     this.client.on('close', reason => {
-      this.stopMining('connection closed', 'canceled', true)
+      try {
+        this.stopMining('connection closed', 'canceled', true)
+      } catch (error) {
+        // The close must still be reported, or the Bot would never reconnect.
+        this.terminalError ??= error
+      }
       clearInterval(this.timer)
       this.transportClosed = true
       this.#emitClose(this.terminalError ?? new Error(`Connection closed: ${reason || 'unknown reason'}`))
     })
+  }
+
+  // A handler that throws would be an uncaught error inside the client's emit
+  // and end the whole runtime process, with every Bot in it (#306 Q-B3i: a
+  // teleport with a pitch of 180 did). This Bot's session fails instead: it
+  // closes with the error, and the lifecycle reconnects it by its usual rules.
+  #onPacket (name, handler) {
+    this.client.on(name, packet => {
+      try {
+        handler(packet)
+      } catch (error) {
+        this.#failPacket(name, error)
+      }
+    })
+  }
+
+  #failPacket (name, error) {
+    const failure = new Error(`Could not handle the ${name} packet: ${error?.message ?? error}`, { cause: error })
+    // The one place the cause is kept: the status carries only the message. Only the first failure of a session is
+    // written: until the transport closes, a packet that comes every tick would write a line each time.
+    if (!this.failureCloseRequested && !this.transportClosed) {
+      process.stderr.write(`${JSON.stringify({
+        event: 'endbot_session_error', bot: this.profile.name, packet: name, error: failure.message,
+        stack: String(error?.stack ?? error)
+      })}\n`)
+    }
+    this.#fail(failure)
+    return failure
   }
 
   #emitClose (error) {

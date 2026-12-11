@@ -42,6 +42,9 @@ const advertise = (id, motd, levelName) => ({ sender_id: id, data: Buffer.from(`
 test('the configured BDS is chosen even when another LAN host answers first', async () => {
   const { module, created } = fakeNethernet([
     { sender_id: 1n, data: Buffer.from('garbage').toString('hex') },
+    // A sender that is no number: thrown on from the handler, it would end the runtime process (#306 Q-B3i).
+    { sender_id: 'not a number', data: Buffer.from('Endstone Server|Bedrock level').toString('hex') },
+    { data: Buffer.from('Endstone Server|Bedrock level').toString('hex') },
     advertise(2282111279482269435n, 'amatouhake', 'LaminaSort Test'),
     advertise(42n, 'Endstone Server', 'Bedrock level')
   ])

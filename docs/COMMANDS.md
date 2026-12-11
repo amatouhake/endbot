@@ -730,7 +730,7 @@ wall, with or without `@`. Endbot checks it for every `attack` and for `interact
 - `attack` without a target follows the same line. It is still picked in the Bot on every input tick, but only
   among the entities and players that the plugin reports as in sight. When the one in front is hidden, the Bot
   swings at the air and the reply is `requested`, as for any swing at nothing: this form names no entity to refuse.
-  A single `attack` asks the plugin what the Bot sees before it swings, which takes up to one server tick.
+  A single `attack` asks the plugin what the Bot sees before it swings, so it starts a moment later than before.
 
 Every target takes the same repeat clauses: `continuous` or `interval <ticks>`, then `for <ticks>` and
 `count <n>` (1–72000) in any order. `count` alone means `continuous`. `once`, the default, is a single click. After a

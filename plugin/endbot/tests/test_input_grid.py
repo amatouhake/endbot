@@ -320,6 +320,41 @@ class InteractJobTests(unittest.TestCase):
         self.assertEqual(self.world.sights, [[IDENTITY]] * 3)
         self.assertEqual(self.runtime.supplied(), [])  # the runtime aims by itself, as before
 
+    def test_a_repeating_attack_without_a_target_is_told_what_the_bot_sees_on_every_poll(self):
+        # #306 B3: the crosshair's attack picks its entity in the runtime, among what the world reports.
+        self.world.visible = ["9", "12"]
+        result = self.service.execute(["Alice", "attack", "continuous"], self.source)
+        self.assertIn("attack continuous started", result.messages[0])
+        started = [params for operation, params in self.runtime.calls if operation == "action"][-1]
+        self.assertEqual((started.get("target"), started["visible"]), (None, ["9", "12"]))
+        job = self.runtime.actions["attack"]["job"]
+        self.world.visible = []
+        self.assertEqual(self.poll(), [])
+        self.world.visible = ["12"]
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(self.runtime.sighted(), [
+            {"name": "Alice", "action": "attack", "job": job, "visible": []},
+            {"name": "Alice", "action": "attack", "job": job, "visible": ["12"]}])
+        # It swings at air when nothing is in sight, so it never says that it waits.
+        self.runtime.actions["attack"]["waiting"] = False
+        self.assertEqual([notice for _ in range(ENTITY_WATCH_POLLS * 2) for notice in self.poll()], [])
+        # A single attack takes the channel and its own list, and is not followed: the old watch goes.
+        self.service.execute(["Alice", "attack"], self.source)
+        self.assertEqual([params for operation, params in self.runtime.calls if operation == "action"][-1]["visible"],
+                         ["12"])
+        before = len(self.runtime.sighted())
+        self.poll()
+        self.assertEqual(len(self.runtime.sighted()), before + 1)  # answered: no longer the running job
+        self.poll()
+        self.assertEqual(len(self.runtime.sighted()), before + 1)
+
+    def test_jump_and_use_repeats_are_not_followed(self):
+        for arguments in (["jump", "continuous"], ["use", "continuous"]):
+            self.service.execute(["Alice", *arguments], self.source)
+        asked = len(self.runtime.calls)
+        self.poll()
+        self.assertEqual((len(self.runtime.calls), self.world.sights), (asked, []))
+
     def test_a_sighted_entity_repeat_says_once_that_it_waits_and_stays_followed(self):
         self.service.execute(["Alice", "interact", "@cow", "interval", "20"], self.source)
         self.assertEqual(self.poll(), [])

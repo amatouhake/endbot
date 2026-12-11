@@ -1230,8 +1230,10 @@ export class BedrockSession extends EventEmitter {
     }))
   }
 
+  // With a sight list (#306 B3) only an entity on it is picked: one behind a
+  // block is swung at like empty air.
   #attack (inputData, state) {
-    const target = this.#target(state)
+    const target = this.#target(state, state.sights?.attack)
     if (!target) {
       inputData.push('missed_swing')
       this.client.queue('animate', { action_id: 'swing_arm', runtime_entity_id: this.client.entityId, data: 0, has_swing_source: false })
@@ -1306,10 +1308,12 @@ export class BedrockSession extends EventEmitter {
 
   // The entity nearest the crosshair, within 20 degrees of the look and 4.5 blocks.
   // this.position is already the eye (see EYE_HEIGHT); an entity's is its feet.
-  #target (state) {
+  // `visible`, when given, holds the runtime IDs in the Bot's line of sight.
+  #target (state, visible = undefined) {
     const look = this.#lookVector(state)
     let best
     for (const entity of this.entities.values()) {
+      if (visible && !visible.has(String(entity.runtimeId))) continue
       const delta = { x: entity.position.x - this.position.x, y: entity.position.y + 1 - this.position.y, z: entity.position.z - this.position.z }
       const distance = Math.hypot(delta.x, delta.y, delta.z)
       if (distance > 4.5 || distance < 0.01) continue

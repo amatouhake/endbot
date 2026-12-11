@@ -266,7 +266,7 @@ export class BotLifecycle extends EventEmitter {
     return this.#status(profile)
   }
 
-  // `visible` starts an entity repeat as a sighted one, with its first sight list.
+  // `visible` starts an entity repeat, or an attack without a target, as a sighted one, with its first sight list.
   action (name, action, mode, intervalTicks, durationTicks, holdTicks, target = undefined, count = undefined,
     visible = undefined) {
     const selector = target === undefined ? undefined : target?.supplied === true ? suppliedTarget(target) : entitySelector(target)

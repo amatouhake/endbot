@@ -169,6 +169,14 @@ test('entity operations validate selectors and report the vehicle in status', as
   assert.throws(() => lifecycle.sight('Alice', { action: 'attack', job }), /Invalid sight list/)
   lifecycle.action('Alice', 'attack', 'stop')
   assert.equal(lifecycle.sight('Alice', { action: 'attack', job, visible: [] }).current, false)
+  // An attack without a target takes a list and reports of it; a jump takes none.
+  const plain = lifecycle.action('Alice', 'attack', 'continuous', undefined, undefined, undefined, undefined,
+    undefined, ['20']).inputs.actions.attack
+  assert.equal(plain.target, undefined)
+  assert.equal(lifecycle.sight('Alice', { action: 'attack', job: plain.job, visible: ['21'] }).current, true)
+  assert.throws(() => lifecycle.action('Alice', 'jump', 'continuous', undefined, undefined, undefined, undefined,
+    undefined, ['20']), /sight list/)
+  lifecycle.action('Alice', 'attack', 'stop')
   assert.equal(lifecycle.status('Alice').vehicle, null)
   sessions[0].vehicle = { type: 'minecraft:minecart', runtimeId: '30' }
   assert.equal(lifecycle.status('Alice').vehicle.type, 'minecraft:minecart')

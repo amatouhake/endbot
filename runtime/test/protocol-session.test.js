@@ -1114,6 +1114,61 @@ test('a sighted repeat strikes only what is reported in sight, as fast as an uns
   assert.ok(sighted >= 3 && Math.abs(sighted - plain) <= 1, `sighted ${sighted}, plain ${plain}`)
 })
 
+test('an attack without a target picks only what its sight list holds, players too', async t => {
+  // #306 B3: an entity behind a block is swung at like empty air.
+  const queued = []
+  const { session, client, inputs, add } = await entitySession(t, queued)
+  add(71n, 'minecraft:zombie', { x: 0, y: 62.38, z: 2 })
+  const swings = () => queued.filter(entry => entry.name === 'animate').length
+  const once = async visible => {
+    const before = { swings: swings(), hits: attackClicks(queued).length }
+    inputs.setAction('attack', 'once', undefined, undefined, undefined, undefined, undefined, undefined, visible)
+    session.applyInputs(inputs)
+    await until(() => swings() > before.swings)
+    assert.equal(swings(), before.swings + 1)
+    return attackClicks(queued).slice(before.hits)
+  }
+  assert.deepEqual(await once([]), [])
+  assert.deepEqual(await once(['99']), [])
+  assert.deepEqual(await once(['71']), ['71'])
+  assert.deepEqual(await once(undefined), ['71'])
+  // A player farther along the look is nearer the crosshair than the zombie at the Bot's feet.
+  client.emit('add_player', { runtime_id: 23n, unique_id: -23n, position: { x: 0, y: 62.38, z: 3 } })
+  assert.deepEqual(await once(undefined), ['23'])
+  assert.deepEqual(await once(['23', '71']), ['23'])
+  assert.deepEqual(await once(['71']), ['71'])
+  assert.deepEqual(await once([]), [])
+})
+
+test('a sighted attack without a target swings every tick, as an unsighted one does', async t => {
+  const queued = []
+  const { session, inputs, add } = await entitySession(t, queued)
+  add(71n, 'minecraft:zombie', { x: 0, y: 62.38, z: 2 })
+  const pace = async visible => {
+    const before = attackClicks(queued).length
+    inputs.setAction('attack', 'continuous', undefined, undefined, undefined, undefined, undefined, undefined, visible)
+    session.applyInputs(inputs)
+    const job = inputs.actionRevision('attack')
+    await until(() => attackClicks(queued).length > before)
+    const from = { tick: inputs.tick, hits: attackClicks(queued).length }
+    await until(() => {
+      if (visible) inputs.renewSight('attack', job, visible)
+      return inputs.tick >= from.tick + 40
+    })
+    return attackClicks(queued).length - from.hits
+  }
+  const sighted = await pace(['71'])
+  const plain = await pace(undefined)
+  assert.ok(sighted >= 38 && Math.abs(sighted - plain) <= 2, `sighted ${sighted}, plain ${plain}`)
+  // Its list emptied, it goes on swinging and hits nothing.
+  inputs.setAction('attack', 'continuous', undefined, undefined, undefined, undefined, undefined, undefined, [])
+  session.applyInputs(inputs)
+  const swings = () => queued.filter(entry => entry.name === 'animate').length
+  const before = { swings: swings(), hits: attackClicks(queued).length }
+  await until(() => swings() >= before.swings + 5)
+  assert.equal(attackClicks(queued).length, before.hits)
+})
+
 test('a sighted repeat keeps its pace when every click changes the held item', async t => {
   // With a weapon BDS reports the worn item after each hit, which ends the wait for it: the repeat then
   // clicks far more often than the 10-tick settle allows, and a sight list must not slow that either.

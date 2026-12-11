@@ -32,16 +32,21 @@ class Dimension:
         return self.blocks.get((x, y, z), Block("minecraft:air"))
 
 
-def world(blocks, actors=(), yaw=0.0, pitch=0.0, position=(0.5, 64.0, 0.5)):
+def world(blocks, actors=(), yaw=0.0, pitch=0.0, position=(0.5, 64.0, 0.5), players=()):
+    """``players`` are ``(runtime ID, x, y, z, dimension name or None for the Bot's)``; the Bot is a player too."""
     dimension = Dimension(blocks, actors)
     location = SimpleNamespace(x=position[0], y=position[1], z=position[2], yaw=yaw, pitch=pitch, dimension=dimension)
-    bot = SimpleNamespace(location=location)
+    bot = SimpleNamespace(location=location, runtime_id=1, type="minecraft:player")
+    online = [bot, *(SimpleNamespace(runtime_id=runtime_id, type="minecraft:player", location=SimpleNamespace(
+        x=x, y=y, z=z, dimension=dimension if name is None else SimpleNamespace(name=name)))
+        for runtime_id, x, y, z, name in players)]
     def create_block_data(name):
         if name == "minecraft:start":
             raise RuntimeError("unknown block")
         return SimpleNamespace(runtime_id=1)
 
-    return EndstoneWorld(SimpleNamespace(get_player=lambda _identity: bot, create_block_data=create_block_data))
+    return EndstoneWorld(SimpleNamespace(get_player=lambda _identity: bot, create_block_data=create_block_data,
+                                         online_players=online))
 
 
 def actor(runtime_id, actor_type, x, y, z):
@@ -89,13 +94,27 @@ class WorldQueryTests(unittest.TestCase):
         # A ceiling right above the entity does not hide it from a Bot on the same floor.
         self.assertEqual(self.sight({(0, 66, 3): "stone"}, [cow]), ["9"])
 
-    def test_entity_sight_skips_players_far_entities_and_entities_inside_a_block(self):
+    def test_entity_sight_skips_far_entities_and_entities_inside_a_block(self):
         near, far = actor(9, "minecraft:cow", 0.5, 64.0, 2.5), actor(8, "minecraft:cow", 0.5, 64.0, 5.5)
-        player = actor(7, "minecraft:player", 0.5, 64.0, 1.5)
         beyond = actor(6, "minecraft:cow", 0.5, 64.0, 8.5)  # over 7 blocks from the eyes
-        self.assertEqual(self.sight({}, [far, beyond, player, near]), ["9", "8"])
+        self.assertEqual(self.sight({}, [far, beyond, near]), ["9", "8"])
         buried = {(0, 64, 2): "stone", (0, 65, 2): "stone"}
         self.assertEqual(self.sight(buried, [near]), [])
+
+    def test_entity_sight_lists_other_players_by_the_same_line_and_never_the_bot_itself(self):
+        # An attack without a target can pick a player. The Bot (runtime ID 1) is a player in its own reach.
+        cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
+        open_air = [(7, 0.5, 64.0, 2.5, None)]
+        self.assertEqual(self.sight({}, [cow], players=open_air), ["7", "9"])
+        self.assertEqual(self.sight({(0, 64, 1): "stone", (0, 65, 1): "stone"}, [cow], players=open_air), [])
+        self.assertEqual(self.sight({(0, 64, 1): "oak_fence", (0, 65, 1): "oak_fence"}, [cow], players=open_air),
+                         ["7", "9"])
+        # One in another dimension at the same coordinates is not there.
+        self.assertEqual(self.sight({}, [cow], players=[(7, 0.5, 64.0, 2.5, "Nether")]), ["9"])
+        # A dimension that lists its players among its entities names each once.
+        listed = actor(7, "minecraft:player", 0.5, 64.0, 2.5)
+        self.assertEqual(self.sight({}, [cow, listed, actor(1, "minecraft:player", 0.5, 64.0, 0.5)],
+                                    players=open_air), ["7", "9"])
 
     def test_entity_sight_has_no_entry_for_a_bot_that_is_not_in_the_world(self):
         absent = EndstoneWorld(SimpleNamespace(get_player=lambda _identity: None))
@@ -110,10 +129,14 @@ class WorldQueryTests(unittest.TestCase):
                 return super().get_block_at(x, y, z)
 
         dimension = Counting({}, [actor(9, "minecraft:cow", 0.5, 64.0, 3.5)])
-        bots = {identity: SimpleNamespace(location=SimpleNamespace(x=0.5, y=64.0, z=0.5, dimension=dimension))
-                for identity in (BOT["identityId"], "00000000-0000-4000-8000-000000000002")}
-        both = EndstoneWorld(SimpleNamespace(get_player=lambda identity: bots[str(identity)]))
-        self.assertEqual(both.entity_sight(list(bots)), {identity: ["9"] for identity in bots})
+        bots = {identity: SimpleNamespace(location=SimpleNamespace(x=0.5, y=64.0, z=0.5, dimension=dimension),
+                                          runtime_id=runtime_id, type="minecraft:player")
+                for runtime_id, identity in enumerate((BOT["identityId"], "00000000-0000-4000-8000-000000000002"), 1)}
+        both = EndstoneWorld(SimpleNamespace(get_player=lambda identity: bots[str(identity)],
+                                             online_players=list(bots.values())))
+        # Each Bot sees the other, which stands where it does, and never itself.
+        self.assertEqual(both.entity_sight(list(bots)),
+                         dict(zip(bots, (["2", "9"], ["1", "9"]), strict=True)))
         self.assertEqual(len(reads), len(set(reads)))
 
     def test_block_info_resolves_relative_coordinates_and_states(self):
@@ -522,6 +545,25 @@ class SelectorCommandTests(unittest.TestCase):
         PlainCommandService(control).execute(["Alice", "attack", "@zombie"])
         self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie"}))
 
+    def test_an_attack_without_a_target_goes_with_what_the_bot_sees(self):
+        # #306 B3: it picks its entity in the runtime, so a single one takes the list too. No other action does.
+        control = self.Control()
+        service = PlainCommandService(control, self.World(None))
+        for arguments, mode in ((["attack"], {"mode": "once"}), (["attack", "continuous"], {"mode": "continuous"}),
+                                (["attack", "interval", "5"], {"mode": "interval", "intervalTicks": 5})):
+            with self.subTest(arguments=arguments):
+                self.assertTrue(service.execute(["Alice", *arguments]).accepted)
+                self.assertEqual(control.calls[-1], ("action", {"name": "Alice", "action": "attack", **mode,
+                                                                "visible": ["9", "12"]}))
+        for arguments in (["attack", "stop"], ["jump"], ["jump", "continuous"], ["use"], ["use", "continuous"]):
+            with self.subTest(arguments=arguments):
+                service.execute(["Alice", *arguments])
+                self.assertEqual(control.calls[-1][0], "action")
+                self.assertNotIn("visible", control.calls[-1][1])
+        # Without a world nothing can be checked, and the attack goes out as before.
+        PlainCommandService(control).execute(["Alice", "attack"])
+        self.assertEqual(control.calls[-1], ("action", {"name": "Alice", "action": "attack", "mode": "once"}))
+
     def test_an_entity_behind_a_block_is_refused_as_blocked(self):
         from endbot_core.control import RuntimeControlError
 
@@ -549,7 +591,8 @@ class SelectorCommandTests(unittest.TestCase):
                 return {}
 
         control = self.Control()
-        for arguments in (["attack", "@zombie"], ["interact", "@9"], ["attack", "@zombie", "continuous"]):
+        for arguments in (["attack", "@zombie"], ["interact", "@9"], ["attack", "@zombie", "continuous"],
+                          ["attack"], ["attack", "continuous"]):
             with self.subTest(arguments=arguments):
                 result = PlainCommandService(control, Empty(None)).execute(["Alice", *arguments])
                 self.assertFalse(result.accepted)

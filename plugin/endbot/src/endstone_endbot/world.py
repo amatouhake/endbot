@@ -408,23 +408,30 @@ class EndstoneWorld:
 
     def entity_sight(self, identity_ids: list[str]) -> dict[str, list[str]]:
         """For each of these Bots that is in the world, the runtime IDs of the entities it can strike now
-        (#306 B3), nearest first: not a player, within the entity reach plus STRIKE_MARGIN of its eyes, and with
-        an open line (``_strike_through``) from the eyes to one of STRIKE_HEIGHTS above its feet.
+        (#306 B3), nearest first: within the entity reach plus STRIKE_MARGIN of its eyes, and with an open line
+        (``_strike_through``) from the eyes to one of STRIKE_HEIGHTS above its feet.
 
-        The runtime chooses among them and applies the reach itself. A Bot that is not in the world has no entry.
-        One pass over each dimension's entities serves every Bot in it: this runs on each input poll.
+        Other players are among them: an attack without a target can pick one, and a chosen entity target never
+        is one, whatever the list holds. The runtime chooses and applies the reach itself. A Bot that is not in
+        the world has no entry. One pass over each dimension's entities serves every Bot in it: this runs on
+        each input poll.
         """
         bots = {}
         for identity in dict.fromkeys(identity_ids):
             bot = self.server.get_player(UUID(identity))
             if bot is not None:
-                bots.setdefault(str(bot.location.dimension.name), []).append((identity, bot.location))
+                bots.setdefault(str(bot.location.dimension.name), []).append(
+                    (identity, bot.location, str(bot.runtime_id)))
         sights = {}
         for members in bots.values():
             dimension = members[0][1].dimension
-            actors = [(str(actor.runtime_id), (float(actor.location.x), float(actor.location.y),
-                                              float(actor.location.z)))
-                      for actor in dimension.actors if actor.type != "minecraft:player"]
+            # Players come from the server's own list, whether or not the dimension's entities hold them too.
+            name = str(dimension.name)
+            actors = list({str(actor.runtime_id): (float(actor.location.x), float(actor.location.y),
+                                                   float(actor.location.z))
+                           for actor in (*(actor for actor in dimension.actors if actor.type != "minecraft:player"),
+                                         *(player for player in self.server.online_players
+                                           if str(player.location.dimension.name) == name))}.items())
             low, high = DIMENSION_HEIGHTS.get(str(dimension.name), (-64, 319))
             open_cells = {}
 
@@ -436,9 +443,9 @@ class EndstoneWorld:
                         str(dimension.get_block_at(*key).type))
                 return open_cells[key]
 
-            for identity, location in members:
+            for identity, location, own in members:
                 eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
-                near = sorted((distance, runtime_id, feet) for runtime_id, feet in actors if (
+                near = sorted((distance, runtime_id, feet) for runtime_id, feet in actors if runtime_id != own and (
                     distance := math.dist(eye, (feet[0], feet[1] + STRIKE_HEIGHTS[0], feet[2]))
                 ) <= REACH + STRIKE_MARGIN)
                 sights[identity] = [

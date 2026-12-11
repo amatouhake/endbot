@@ -103,12 +103,18 @@ def _mining_target(mining) -> dict | None:
     return {"x": position[0], "y": position[1], "z": position[2], "type": mining.get("blockName")}
 
 
-def sighted_repeat(parameters: dict) -> bool:
-    """A repeating attack or interaction on a chosen entity (#306 B3): its controller reports the Bot's line of
-    sight, with the start and on every input poll. A supplied target is clicked by the controller itself."""
+REPEATS = frozenset({"continuous", "interval"})
+
+
+def sighted_action(parameters: dict) -> bool:
+    """An action whose controller reports the Bot's line of sight (#306 B3), with the start and, while it
+    repeats, on every input poll: a repeating attack or interaction on a chosen entity, and every attack without
+    a target, a single one too, because it picks its entity in the runtime. A supplied target is clicked by the
+    controller itself."""
     target = parameters.get("target")
-    return (isinstance(target, dict) and not target.get("supplied")
-            and parameters.get("mode") in {"continuous", "interval"})
+    if target is None:
+        return parameters.get("action") == "attack" and parameters.get("mode") in {"once", *REPEATS}
+    return isinstance(target, dict) and not target.get("supplied") and parameters.get("mode") in REPEATS
 
 
 def blocked_target() -> LocalizedError:
@@ -1602,8 +1608,9 @@ class BotCommandService:
         notices = []
         with self._mining_lock:
             watches = tuple(self._input_watches.items())
-        # An entity repeat needs no click. With a world its controller reports the Bot's line of sight on every
-        # poll (#306 B3), in one world call for all of them; without one a look a second is enough to see it wait.
+        # An entity repeat, or a repeating attack without a target, needs no click. With a world its controller
+        # reports the Bot's line of sight on every poll (#306 B3), in one world call for all of them; without one
+        # a look a second is enough to see an entity repeat wait.
         self._input_polls += 1
         look = self._input_polls % ENTITY_WATCH_POLLS == 0
         sights = self._entity_sights([entry[1] for _, entry in watches if entry[5] is None])
@@ -2555,7 +2562,7 @@ class BotCommandService:
                     command.name, "move" if command.operation == "move" else command.parameters.get("action"),
                     lambda: self.control.request("status", name=command.name))
             sight = {}
-            if (command.operation == "action" and self.world is not None and sighted_repeat(command.parameters)
+            if (command.operation == "action" and self.world is not None and sighted_action(command.parameters)
                     and not getattr(control, "replay", False)):
                 # The first sight list goes with the start, so the first swing does not wait for a poll.
                 sight = {"visible": self._entity_sight(control.request("status", name=command.name)["identityId"])}
@@ -2578,9 +2585,11 @@ class BotCommandService:
         elif command.operation == "stop":
             for held in (*INPUT_JOBS, *INPUT_FLAGS):
                 self._own_input(result.get("identityId"), held, name, None, sender)
-        if (job is not None and command.operation == "action" and "target" in parameters
-                and parameters["mode"] in {"continuous", "interval"}):
-            label = _target_text(parameters["target"])
+        # A repeat on a target is followed by the input worker; so is, with a world, a repeating attack without
+        # one, which needs its sight for as long as it runs (#306 B3).
+        if (job is not None and command.operation == "action" and parameters["mode"] in REPEATS
+                and ("target" in parameters or (self.world is not None and sighted_action(parameters)))):
+            label = _target_text(parameters.get("target"))
             if loop is not None:
                 self._watch_input(name, loop[0], channel, job, as_job(sender), label, loop[1], loop[2])
             elif isinstance(result.get("identityId"), str):

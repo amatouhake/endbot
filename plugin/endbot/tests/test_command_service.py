@@ -722,7 +722,9 @@ class CommandServiceTests(unittest.TestCase):
             (["jump", "for", "20"], "jump continuous started for 20 ticks",
              ("action", {"action": "jump", "mode": "continuous", "durationTicks": 20})),
             (["attack", "interval", "20", "for", "100"], "attack started every 20 ticks for 100 ticks",
-             ("action", {"action": "attack", "mode": "interval", "intervalTicks": 20, "durationTicks": 100})),
+             # #306 B3: an attack without a target goes with what the Bot sees.
+             ("action", {"action": "attack", "mode": "interval", "intervalTicks": 20, "durationTicks": 100,
+                         "visible": ["9"]})),
             (["use", "for", "40"], "use started for 40 ticks, then releases",
              ("action", {"action": "use", "mode": "continuous", "durationTicks": 40})),
             (["use", "hold", "30"], "use once requested: hold 30 ticks, then release",

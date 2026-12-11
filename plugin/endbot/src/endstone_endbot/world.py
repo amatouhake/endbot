@@ -11,7 +11,7 @@ from endbot_core.principal import names_caller
 from endbot_core.script_books import book_pages, fill_book
 from endstone.level import Location
 
-from endstone_endbot.block_properties import NO_COLLISION, SEE_THROUGH, UNBREAKABLE
+from endstone_endbot.block_properties import NO_COLLISION, PARTIAL_SHAPE, SEE_THROUGH, UNBREAKABLE
 from endstone_endbot.block_source import block_states, phase_at
 from endstone_endbot.inventory_sync import inventory_snapshot, item_summary
 
@@ -110,6 +110,26 @@ def _aim_through(block_type: str) -> bool:
     liquids, grass, flowers, torches, rails and snow layers. Leaves, glass and partial shapes stop it.
     The crosshair is different: like a player's it stops at the first block that is not air or liquid."""
     return block_type in NON_MINING_TARGETS or block_type in NO_COLLISION or _passable(block_type)
+
+
+def _strike_through(block_type: str) -> bool:
+    """A hit or a click on an entity passes it (#306 B3): air, liquids, blocks without a collision box, and
+    partial shapes such as slabs, stairs, fences, walls, doors and panes, so a Bot outside a pen reaches the
+    animals in it. Blocks that fill their cell stop it: stone, and also glass, leaves and ice.
+
+    Only the generated table decides, not ``_passable``'s name parts: those would let flowering leaves through.
+    A block the table does not name therefore stops it."""
+    return block_type in NON_MINING_TARGETS or block_type in NO_COLLISION or block_type in PARTIAL_SHAPE
+
+
+# How far past the runtime's own entity reach an entity is still checked: the two sides do not see an entity at
+# exactly the same place, and the runtime applies the reach itself.
+STRIKE_MARGIN = 1.0
+# An entity is in sight when a line reaches either height above its feet: where the runtime aims, and the
+# upper body of a taller one that stands behind a low wall.
+STRIKE_HEIGHTS = (0.5, 1.0)
+# At most this many entities are reported for one Bot, nearest first.
+STRIKE_LIMIT = 256
 
 
 class TargetRefused(LocalizedError):
@@ -385,6 +405,71 @@ class EndstoneWorld:
                 "nameTag": str(actor.name_tag) or None,
             }
         return details
+
+    def entity_sight(self, identity_ids: list[str]) -> dict[str, list[str]]:
+        """For each of these Bots that is in the world, the runtime IDs of the entities it can strike now
+        (#306 B3), nearest first: not a player, within the entity reach plus STRIKE_MARGIN of its eyes, and with
+        an open line (``_strike_through``) from the eyes to one of STRIKE_HEIGHTS above its feet.
+
+        The runtime chooses among them and applies the reach itself. A Bot that is not in the world has no entry.
+        One pass over each dimension's entities serves every Bot in it: this runs on each input poll.
+        """
+        bots = {}
+        for identity in dict.fromkeys(identity_ids):
+            bot = self.server.get_player(UUID(identity))
+            if bot is not None:
+                bots.setdefault(str(bot.location.dimension.name), []).append((identity, bot.location))
+        sights = {}
+        for members in bots.values():
+            dimension = members[0][1].dimension
+            actors = [(str(actor.runtime_id), (float(actor.location.x), float(actor.location.y),
+                                              float(actor.location.z)))
+                      for actor in dimension.actors if actor.type != "minecraft:player"]
+            low, high = DIMENSION_HEIGHTS.get(str(dimension.name), (-64, 319))
+            open_cells = {}
+
+            def passes(cell, dimension=dimension, low=low, high=high, open_cells=open_cells) -> bool:
+                key = tuple(cell)
+                if key not in open_cells:
+                    # Nothing stands outside the world's height.
+                    open_cells[key] = not low <= key[1] <= high or _strike_through(
+                        str(dimension.get_block_at(*key).type))
+                return open_cells[key]
+
+            for identity, location in members:
+                eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
+                near = sorted((distance, runtime_id, feet) for runtime_id, feet in actors if (
+                    distance := math.dist(eye, (feet[0], feet[1] + STRIKE_HEIGHTS[0], feet[2]))
+                ) <= REACH + STRIKE_MARGIN)
+                sights[identity] = [
+                    runtime_id for _, runtime_id, (x, y, z) in near[:STRIKE_LIMIT]
+                    if any(self._open_line(eye, (x, y + height, z), passes) for height in STRIKE_HEIGHTS)]
+        return sights
+
+    @staticmethod
+    def _open_line(origin, point, passes) -> bool:
+        """True when ``passes`` holds for every cell the segment from ``origin`` to ``point`` crosses, the cells
+        of both ends included: an entity inside a block that fills its cell cannot be struck either."""
+        vector = [point[i] - origin[i] for i in range(3)]
+        distance = math.sqrt(sum(value * value for value in vector))
+        cell = [math.floor(value) for value in origin]
+        if distance < 0.001:
+            return passes(cell)
+        direction = [value / distance for value in vector]
+        steps = [1 if value > 0 else -1 for value in direction]
+        delta = [abs(1 / value) if value else math.inf for value in direction]
+        crossings = [
+            ((cell[i] + (1 if steps[i] > 0 else 0) - origin[i]) / direction[i]) if direction[i] else math.inf
+            for i in range(3)
+        ]
+        while passes(cell):
+            axis = min(range(3), key=lambda index: crossings[index])
+            # A point on a cell's face belongs to the cell the line came through.
+            if crossings[axis] >= distance - 1e-9:
+                return True
+            cell[axis] += steps[axis]
+            crossings[axis] += delta[axis]
+        return False
 
     def inventory(self, name: str, identity_id: str | None = None) -> dict:
         """Read a live local-auth Bot without contacting the runtime."""

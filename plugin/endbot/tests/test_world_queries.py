@@ -62,6 +62,60 @@ class WorldQueryTests(unittest.TestCase):
         self.assertEqual(world(log, [player]).target(BOT["identityId"])["kind"], "block")
         self.assertIsNone(world({}).target(BOT["identityId"])["kind"])
 
+    def sight(self, blocks, actors, **options):
+        return world({cell: Block(f"minecraft:{name}") for cell, name in blocks.items()}, actors,
+                     **options).entity_sight([BOT["identityId"]])[BOT["identityId"]]
+
+    def test_entity_sight_lists_what_no_filling_block_hides(self):
+        # #306 B3. The Bot's eyes are at (0.5, 65.62, 0.5); the cow stands three blocks ahead along +Z.
+        cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
+        self.assertEqual(self.sight({}, [cow]), ["9"])
+        # Flowering leaves and the chorus flower fill their cell, whatever their names share with plants.
+        for name in ("stone", "glass", "oak_leaves", "ice", "chest", "soul_sand", "azalea_leaves_flowered",
+                     "flowering_azalea", "chorus_flower", "endbot_unknown_block"):
+            with self.subTest(stops=name):
+                self.assertEqual(self.sight({(0, 64, 2): name, (0, 65, 2): name}, [cow]), [])
+        for name in ("oak_fence", "cobblestone_wall", "oak_slab", "oak_stairs", "glass_pane", "iron_bars",
+                     "iron_door", "trapdoor", "water", "lava", "short_grass", "torch", "snow_layer", "ladder",
+                     "poppy", "rail"):
+            with self.subTest(passes=name):
+                self.assertEqual(self.sight({(0, 64, 2): name, (0, 65, 2): name}, [cow]), ["9"])
+
+    def test_entity_sight_reaches_the_upper_body_over_a_low_wall(self):
+        cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
+        # The line to where the runtime aims (half a block up) ends in the wall; the one a block up clears it.
+        self.assertEqual(self.sight({(0, 64, 2): "stone"}, [cow]), ["9"])
+        self.assertEqual(self.sight({(0, 64, 2): "stone", (0, 65, 2): "stone"}, [cow]), [])
+        # A ceiling right above the entity does not hide it from a Bot on the same floor.
+        self.assertEqual(self.sight({(0, 66, 3): "stone"}, [cow]), ["9"])
+
+    def test_entity_sight_skips_players_far_entities_and_entities_inside_a_block(self):
+        near, far = actor(9, "minecraft:cow", 0.5, 64.0, 2.5), actor(8, "minecraft:cow", 0.5, 64.0, 5.5)
+        player = actor(7, "minecraft:player", 0.5, 64.0, 1.5)
+        beyond = actor(6, "minecraft:cow", 0.5, 64.0, 8.5)  # over 7 blocks from the eyes
+        self.assertEqual(self.sight({}, [far, beyond, player, near]), ["9", "8"])
+        buried = {(0, 64, 2): "stone", (0, 65, 2): "stone"}
+        self.assertEqual(self.sight(buried, [near]), [])
+
+    def test_entity_sight_has_no_entry_for_a_bot_that_is_not_in_the_world(self):
+        absent = EndstoneWorld(SimpleNamespace(get_player=lambda _identity: None))
+        self.assertEqual(absent.entity_sight([BOT["identityId"]]), {})
+
+    def test_entity_sight_reads_each_cell_once_for_every_bot_of_a_dimension(self):
+        reads = []
+
+        class Counting(Dimension):
+            def get_block_at(self, x, y, z):
+                reads.append((x, y, z))
+                return super().get_block_at(x, y, z)
+
+        dimension = Counting({}, [actor(9, "minecraft:cow", 0.5, 64.0, 3.5)])
+        bots = {identity: SimpleNamespace(location=SimpleNamespace(x=0.5, y=64.0, z=0.5, dimension=dimension))
+                for identity in (BOT["identityId"], "00000000-0000-4000-8000-000000000002")}
+        both = EndstoneWorld(SimpleNamespace(get_player=lambda identity: bots[str(identity)]))
+        self.assertEqual(both.entity_sight(list(bots)), {identity: ["9"] for identity in bots})
+        self.assertEqual(len(reads), len(set(reads)))
+
     def test_block_info_resolves_relative_coordinates_and_states(self):
         blocks = {(0, 63, 0): Block("minecraft:wheat", {"growth": 7})}
         info = world(blocks).block_info(BOT["identityId"], [("relative", 0), ("relative", -1), ("relative", 0)])
@@ -433,6 +487,9 @@ class SelectorCommandTests(unittest.TestCase):
         def target(self, identity):
             return self.seen
 
+        def entity_sight(self, identities):
+            return {identity: ["9", "12"] for identity in identities}
+
         def reachable_block(self, identity, block_type, reach):
             self.reach = (block_type, reach)
             return [1, 64, 2]
@@ -453,9 +510,51 @@ class SelectorCommandTests(unittest.TestCase):
         service = PlainCommandService(control, self.World(entity_view))
         self.assertEqual(service.execute(["Alice", "attack", "@zombie"]).messages,
                          ("Endbot: Alice: attack on zombie @9 requested",))
-        self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie"}))
+        # #306 B3: a chosen entity goes with what the Bot sees; the crosshair's own ray needs no second check.
+        self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie",
+                                                              "visible": ["9", "12"]}))
+        service.execute(["Alice", "interact", "@9"])
+        self.assertEqual(control.calls[-1], ("interactEntity", {"name": "Alice", "runtimeId": "9",
+                                                                "visible": ["9", "12"]}))
         service.execute(["Alice", "interact"])
         self.assertEqual(control.calls[-1], ("interactEntity", {"name": "Alice", "runtimeId": "9"}))
+        # Without a world nothing can be checked, and the action goes out as before.
+        PlainCommandService(control).execute(["Alice", "attack", "@zombie"])
+        self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie"}))
+
+    def test_an_entity_behind_a_block_is_refused_as_blocked(self):
+        from endbot_core.control import RuntimeControlError
+
+        class Hidden(self.Control):
+            def request(self, method, **params):
+                if method in {"interactEntity", "attackEntity"}:
+                    self.calls.append((method, params))
+                    raise RuntimeControlError("blocked", "Target is blocked by another block")
+                return super().request(method, **params)
+
+        for operation in ("attack", "interact"):
+            for lang, text in (("en", "Target is blocked by another block"),
+                               ("ja", "対象がほかのブロックにさえぎられています")):
+                with self.subTest(operation=operation, lang=lang):
+                    service = PlainCommandService(Hidden(), self.World(None))
+                    sender = None if lang == "en" else SimpleNamespace(language="ja")
+                    result = service.execute(["Alice", operation, "@zombie"], sender)
+                    self.assertFalse(result.accepted)
+                    self.assertEqual(result.code, "blocked")
+                    self.assertIn(text, strip_colors(result.messages[0]))
+
+    def test_a_bot_the_world_does_not_hold_cannot_start_an_entity_action(self):
+        class Empty(self.World):
+            def entity_sight(self, identities):
+                return {}
+
+        control = self.Control()
+        for arguments in (["attack", "@zombie"], ["interact", "@9"], ["attack", "@zombie", "continuous"]):
+            with self.subTest(arguments=arguments):
+                result = PlainCommandService(control, Empty(None)).execute(["Alice", *arguments])
+                self.assertFalse(result.accepted)
+                self.assertIn("Bot is not present in the world", strip_colors(result.messages[0]))
+        self.assertFalse([call for call in control.calls if call[0] in {"attackEntity", "interactEntity", "action"}])
         block_view = {"kind": "block", "entity": None, "distance": 2.0,
                       "block": {"x": 1, "y": 64, "z": 2, "face": "up", "type": "minecraft:chest"}}
         world_view = self.World(block_view)

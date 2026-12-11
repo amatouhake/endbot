@@ -620,6 +620,44 @@ class GroupServiceTests(unittest.TestCase):
         self.assertEqual(sorted(entry[1] for entry in started), sorted(members))
         self.assertEqual({entry[2:] for entry in started}, {("jump", int)})
 
+    def test_an_entity_repeat_for_a_group_starts_every_member_with_what_it_sees(self):
+        # #306 B3: one world call for the Group, and each member's list inside the one batch.
+        for bot in self.control.bots.values():
+            bot["inputs"] = {"actions": {"attack": {"job": 7}}}
+        self.world.visible = ["9", "12"]
+        result = self.service.execute(["#miners", "attack", "@zombie", "continuous"])
+        self.assertIn("accepted 2, failed 0", messages(result))
+        members = list(self.store.get("miners").members)
+        self.assertEqual(self.world.sights, [members])
+        batch = [parameters for operation, parameters in self.control.calls if operation == "groupInputBatch"]
+        self.assertEqual(len(batch), 1)
+        self.assertEqual([(request["method"], request["params"]["target"], request["params"]["visible"])
+                          for request in batch[0]["requests"]],
+                         [("action", {"type": "minecraft:zombie"}, ["9", "12"])] * 2)
+        # Rendering the members' replies asks the world and the runtime nothing more.
+        self.assertEqual(len(self.world.sights), 1)
+        # Both repeats are then followed by the poll, with one world call for the two.
+        self.world.sights.clear()
+        self.service.poll_inputs(lambda _: True)
+        self.assertEqual([sorted(identities) for identities in self.world.sights], [sorted(members)])
+
+    def test_a_member_the_world_does_not_hold_fails_alone_in_an_entity_repeat(self):
+        for bot in self.control.bots.values():
+            bot["inputs"] = {"actions": {"attack": {"job": 7}}}
+        self.world.absent = {self.control.bots["Bob"]["identityId"]}
+        result = self.service.execute(["#miners", "attack", "@zombie", "continuous"])
+        self.assertIn("accepted 1, failed 1", messages(result))
+        batch = [parameters for operation, parameters in self.control.calls if operation == "groupInputBatch"]
+        self.assertEqual([request["params"]["name"] for request in batch[0]["requests"]], ["Alice"])
+        self.assertIn("Bot is not present in the world", messages(self.manage("result", "#miners")))
+
+    def test_a_plain_group_input_asks_the_world_for_no_sight(self):
+        for bot in self.control.bots.values():
+            bot["inputs"] = {"actions": {"jump": {"job": 7}}}
+        self.service.execute(["#miners", "jump", "continuous"])
+        self.service.execute(["#miners", "attack", "continuous"])
+        self.assertEqual(self.world.sights, [])
+
     def test_a_revoke_ends_the_input_a_group_command_started_on_every_member(self):
         from endbot_core.commands import ENTITY_WATCH_POLLS
 

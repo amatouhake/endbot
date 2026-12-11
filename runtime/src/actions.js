@@ -9,6 +9,10 @@ const DIRECTIONS = new Set(['forward', 'backward', 'left', 'right'])
 // A supplied-target job ends unless its controller renews it this often, so
 // losing the controller cannot leave the Bot waiting for clicks forever.
 const SUPPLIED_LEASE_TICKS = 200
+// An entity repeat whose controller checks the line of sight is given the IDs
+// in sight (#306 B3). A list this old is no longer trusted, so the repeat
+// waits; without a new one for SUPPLIED_LEASE_TICKS it ends like a supplied job.
+const SIGHT_FRESH_TICKS = 20
 // A repeat that found no target for this long reports itself as waiting.
 const WAITING_TICKS = 40
 
@@ -51,8 +55,10 @@ export class InputState {
   // use press that was released. A plain held use is one press with nothing
   // to count, so use takes a count only with interval or hold.
   // `reason` is why a running job of this action ends when this call stops it.
+  // `visible` (runtime IDs) makes an entity target a sighted one: each trigger
+  // chooses among the IDs its controller last reported as in sight.
   setAction (action, mode = 'once', intervalTicks = undefined, durationTicks = undefined, holdTicks = undefined,
-    target = undefined, count = undefined, reason = 'stopped') {
+    target = undefined, count = undefined, reason = 'stopped', visible = undefined) {
     if (!ACTIONS.has(action)) throw new Error(`Unsupported action: ${action}`)
     if (action === 'interact' && mode !== 'stop' && target === undefined) {
       throw new Error('Repeated interact needs a target')
@@ -60,6 +66,9 @@ export class InputState {
     if (target !== undefined && !TARGETED_ACTIONS.has(action)) throw new Error('Only attack and interact take a target')
     if (target?.supplied && (action !== 'interact' || mode === 'once')) {
       throw new Error('A supplied target needs interact with continuous or interval')
+    }
+    if (visible !== undefined && (target === undefined || target.supplied || mode === 'stop')) {
+      throw new Error('Only an entity target takes a sight list')
     }
     if (count !== undefined && (mode === 'once' || mode === 'stop' ||
         (action === 'use' && mode !== 'interval' && holdTicks === undefined) ||
@@ -96,7 +105,25 @@ export class InputState {
       ...(holdTicks === undefined ? {} : { holdTicks }),
       ...(target === undefined ? {} : { target: { ...target } }),
       ...(target?.supplied ? { leaseTicks: 0 } : {}),
+      ...(visible === undefined ? {} : { sight: { visible: new Set(visible), age: 0 } }),
       ...(count === undefined ? {} : { remaining: count }) })
+  }
+
+  // The controller of a sighted entity repeat calls this on every poll with
+  // the IDs in sight now; false means that job is no longer the running one.
+  renewSight (action, revision, visible) {
+    const state = this.actions.get(action)
+    if (!state || state.revision !== revision) return false
+    if (state.sight) state.sight = { visible: new Set(visible), age: 0 }
+    return true
+  }
+
+  // The IDs a sighted repeat may choose among now: none once the list is
+  // stale. Undefined for a job nobody checks the sight of.
+  actionSight (action) {
+    const sight = this.actions.get(action)?.sight
+    if (!sight) return undefined
+    return sight.age < SIGHT_FRESH_TICKS ? sight.visible : new Set()
   }
 
   // The controller of a supplied-target job calls this on every poll; false
@@ -243,6 +270,10 @@ export class InputState {
         continue
       }
       if (state.target?.supplied && ++state.leaseTicks >= SUPPLIED_LEASE_TICKS) {
+        this.#endAction(action, 'controller timed out')
+        continue
+      }
+      if (state.sight && ++state.sight.age >= SUPPLIED_LEASE_TICKS) {
         this.#endAction(action, 'controller timed out')
         continue
       }

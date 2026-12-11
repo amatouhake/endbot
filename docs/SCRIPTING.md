@@ -368,7 +368,7 @@ assert(r.ok, r.reason)
 | `invalid_argument` | Fix the request |
 | `unavailable` | Try again later |
 | `conflict` | The Bot's state does not allow it now, for example offline or a name in use |
-| `not_a_target`, `out_of_reach`, `blocked`, `unbreakable` | The Bot cannot target the block; see [targeting blocks](#targeting-blocks) |
+| `not_a_target`, `out_of_reach`, `blocked`, `unbreakable` | The Bot cannot target the block; see [targeting blocks](#targeting-blocks). `blocked` is also the code of `attack("@...")` and `interact("@...")` when a block hides every matching entity in reach |
 
 Notes:
 

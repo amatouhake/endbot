@@ -224,6 +224,10 @@ test('a supplied interact job marks clicks due, counts the ones sent and needs i
   assert.equal(inputs.renewSupplied('interact', leased), false)
 
   const supplied = { supplied: true, label: 'chest' }
+  assert.throws(() => inputs.setAction('interact', 'continuous', undefined, undefined, undefined, supplied, undefined,
+    undefined, ['7']), /sight list/)
+  assert.throws(() => inputs.setAction('attack', 'continuous', undefined, undefined, undefined, undefined, undefined,
+    undefined, ['7']), /sight list/)
   assert.throws(() => inputs.setAction('interact', 'once', undefined, undefined, undefined, supplied), /supplied target/)
   assert.throws(() => inputs.setAction('attack', 'continuous', undefined, undefined, undefined, supplied), /supplied target/)
   assert.throws(() => inputs.setAction('interact', 'continuous'), /needs a target/)
@@ -268,4 +272,35 @@ test('count needs no target, counts use presses only with interval or hold, and 
   assert.equal(inputs.snapshot().actions.attack.waiting, true)
   inputs.countHit('attack', attack)
   assert.equal(inputs.snapshot().actions.attack.waiting, undefined)
+})
+
+test('a sighted entity repeat trusts its sight list for a second and ends without a controller', () => {
+  // #306 B3: the controller reports the IDs in the Bot's line of sight with the start and on every poll.
+  const inputs = new InputState()
+  const cow = { type: 'minecraft:cow' }
+  inputs.setAction('attack', 'continuous', undefined, undefined, undefined, cow)
+  const plain = inputs.actionRevision('attack')
+  // Nobody checks the sight of this one: no list, and a report for it changes nothing.
+  assert.equal(inputs.actionSight('attack'), undefined)
+  assert.equal(inputs.renewSight('attack', plain, ['7']), true)
+  assert.equal(inputs.actionSight('attack'), undefined)
+
+  inputs.setAction('attack', 'continuous', undefined, undefined, undefined, cow, undefined, undefined, ['7', '8'])
+  const job = inputs.actionRevision('attack')
+  assert.deepEqual([...inputs.actionSight('attack')], ['7', '8'])
+  // The list is the controller's business: status shows the target as before.
+  assert.deepEqual(inputs.snapshot().actions.attack.target, cow)
+  for (let tick = 0; tick < 19; tick++) inputs.step()
+  assert.deepEqual([...inputs.actionSight('attack')], ['7', '8'])
+  inputs.step()
+  assert.deepEqual([...inputs.actionSight('attack')], [])
+  assert.equal(inputs.renewSight('attack', job + 1, ['9']), false)
+  assert.equal(inputs.renewSight('attack', job, ['9']), true)
+  assert.deepEqual([...inputs.actionSight('attack')], ['9'])
+  for (let tick = 0; tick < 199; tick++) inputs.step()
+  assert.equal(inputs.actionRevision('attack'), job)
+  assert.deepEqual([...inputs.actionSight('attack')], [])
+  inputs.step()
+  assert.deepEqual(inputs.snapshot().ended.attack, { job, reason: 'controller timed out' })
+  assert.equal(inputs.renewSight('attack', job, ['9']), false)
 })

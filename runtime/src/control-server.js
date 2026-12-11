@@ -119,7 +119,7 @@ export class ControlServer {
       case 'move': return this.lifecycle.move(params.name, params.direction, params.durationTicks)
       case 'look': return this.lifecycle.look(params.name, params.yaw, params.pitch)
       case 'action': return this.lifecycle.action(params.name, params.action, params.mode, params.intervalTicks, params.durationTicks,
-        params.holdTicks, params.target, params.count)
+        params.holdTicks, params.target, params.count, params.visible)
       case 'flag': return this.lifecycle.flag(params.name, params.flag, params.value)
       case 'hotbar': return this.lifecycle.hotbar(params.name, params.slot)
       case 'swap': return this.lifecycle.swap(params.name, params.a, params.b)
@@ -127,10 +127,13 @@ export class ControlServer {
       case 'radius': return this.lifecycle.radius(params.name, params.value)
       case 'interact': return this.lifecycle.interact(params.name, params)
       case 'supply': return this.lifecycle.supply(params.name, { job: params.job, block: params.block, entity: params.entity })
+      case 'sight': return this.lifecycle.sight(params.name, { action: params.action, job: params.job, visible: params.visible })
       case 'entities': return this.lifecycle.entities(params.name, { runtimeId: params.runtimeId, type: params.type },
         params.limit)
-      case 'interactEntity': return this.lifecycle.interactEntity(params.name, { runtimeId: params.runtimeId, type: params.type })
-      case 'attackEntity': return this.lifecycle.attackEntity(params.name, { runtimeId: params.runtimeId, type: params.type })
+      case 'interactEntity': return this.lifecycle.interactEntity(params.name, { runtimeId: params.runtimeId, type: params.type },
+        params.visible)
+      case 'attackEntity': return this.lifecycle.attackEntity(params.name, { runtimeId: params.runtimeId, type: params.type },
+        params.visible)
       case 'dismount': return this.lifecycle.dismount(params.name, params.exit)
       case 'mine': return this.lifecycle.mine(params.name, params)
       case 'drop': return this.lifecycle.drop(params.name, { selector: params.selector, count: params.count, stack: params.stack })

@@ -20,6 +20,7 @@ from endbot_core.commands import (
     error_code,
     parse_command,
     reply,
+    sighted_repeat,
     strip_colors,
 )
 from endbot_core.control import RuntimeControlError, bot_profiles
@@ -233,6 +234,9 @@ class _MemberControl:
 
 class _BatchReplyControl:
     """Render a completed batch member through the ordinary command reply path."""
+
+    # The batch already ran, with whatever its requests carried (an entity repeat's sight list).
+    replay = True
 
     def __init__(self, method, response):
         self.method, self.response = method, response
@@ -569,6 +573,10 @@ class GroupCommandService(BotCommandService):
         lang = _language(sender)
         try:
             profiles = self._profiles(sender, batch=True)
+            # An entity repeat starts with what each member sees (#306 B3): one world call for the Group.
+            sights = (self.world.entity_sight([identity for _, identity in members])
+                      if command.operation == "action" and self.world is not None
+                      and sighted_repeat(command.parameters) else None)
             for index, identity in members:
                 self._check(sender)
                 bot = profiles.get(identity)
@@ -585,8 +593,13 @@ class GroupCommandService(BotCommandService):
                         pinned = _MemberControl(self.control, identity, lambda: self._check(sender))
                         yaw, pitch = self._look_angles(pinned, identity, member.name, command.parameters, sender)
                         member = replace(member, parameters={"yaw": yaw, "pitch": pitch})
+                    sight = {}
+                    if sights is not None:
+                        if not isinstance(sights, dict) or not isinstance(sights.get(identity), list):
+                            raise ValueError("Bot is not present in the world")
+                        sight = {"visible": [str(value) for value in sights[identity]]}
                     requests.append({"method": member.operation, "params": {
-                        **member.parameters, "name": member.name, "expectedIdentityId": identity,
+                        **member.parameters, **sight, "name": member.name, "expectedIdentityId": identity,
                     }})
                     prepared.append((index, identity, member))
                 except (RuntimeError, ValueError) as error:

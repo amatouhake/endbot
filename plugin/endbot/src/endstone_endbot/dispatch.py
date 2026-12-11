@@ -195,6 +195,10 @@ class ServerThreadWorld:
     def capacity(self, bot_ids):
         return self._bridge.call(lambda: self._world.capacity(bot_ids))
 
+    def entity_sight(self, identity_ids):
+        # One server-thread task for every Bot whose entity action needs its sight this poll.
+        return self._bridge.call(lambda: self._world.entity_sight(identity_ids))
+
     def world_time(self):
         return self._bridge.call(lambda: self._world.world_time())
 

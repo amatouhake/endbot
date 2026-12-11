@@ -66,18 +66,30 @@ def install_probe(plugin_class):
                 if request.get("cow") is not None:
                     distance = float(request["cow"])
                     if request.get("boxed"):
-                        # A sealed stone box around the cow's cell: no line of sight and no way out.
+                        # A sealed box around the cow's cell, of stone or of the named block: no way out, and
+                        # a line of sight only through a block that lets one through (a fence).
+                        shell = "stone" if request["boxed"] is True else str(request["boxed"])
                         cz = z + math.floor(0.5 + distance)
                         for dx in (-1, 0, 1):
                             for dy in (200, 201, 202):
                                 for dz in (-1, 0, 1):
                                     inside = dx == 0 and dz == 0 and dy < 202
                                     dimension.get_block_at(x + dx, dy, cz + dz).set_type(
-                                        "minecraft:air" if inside else "minecraft:stone")
+                                        "minecraft:air" if inside else f"minecraft:{shell}")
                     dimension.spawn_actor(Location(dimension, x + 0.5, 200, z + 0.5 + distance, 0, 0), "minecraft:cow")
                 self._aim_probe = {"id": request["id"], "toggles": 0, "open": None}
             loc = player.location
             x0, z0 = self._aim_origin
+            # A change to the running fixture: cells as [dx, y, dz, block] from the origin, applied once.
+            try:
+                patch = json.loads((base / "aim-patch.json").read_text())
+            except (OSError, ValueError):
+                patch = None
+            if (patch and patch.get("fixture") == self._aim_probe["id"]
+                    and self._aim_probe.get("patch") != patch["id"]):
+                for dx, y, dz, block in patch["cells"]:
+                    loc.dimension.get_block_at(x0 + dx, y, z0 + dz).set_type(f"minecraft:{block}")
+                self._aim_probe["patch"] = patch["id"]
             gate = loc.dimension.get_block_at(x0 + GATE[0], GATE[1], z0 + GATE[2])
             states = dict(getattr(gate.data, "block_states", None) or {})
             is_open = bool(states.get("open_bit")) if str(gate.type) == "minecraft:fence_gate" else None
@@ -188,6 +200,26 @@ def exercise_aim(output: Path, console, control, wait, report, log):
             time.sleep(0.1)
         return False
 
+    def patch(label, name, cells):
+        """Change blocks of the running fixture ``label``; returns once BDS has them."""
+        temporary = output / "aim-patch.tmp"
+        temporary.write_text(json.dumps({"fixture": label, "id": name, "cells": cells}))
+        temporary.replace(output / "aim-patch.json")
+        wait(f"{label}: {name} applied", lambda: state().get("patch") == name, 10)
+        return time.monotonic()
+
+    def hits(seconds):
+        """When the cow lost health during the next ``seconds``, as monotonic times."""
+        times, health = [], min((cow["health"] for cow in cows()), default=0)
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            now = min((cow["health"] for cow in cows()), default=0)
+            if now < health:
+                times.append(time.monotonic())
+            health = now
+            time.sleep(0.03)
+        return times
+
     def job(channel):
         return ((control("status")["inputs"].get("actions") or {}).get(channel) or {}).get("job")
 
@@ -250,7 +282,8 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     time.sleep(1.0)
     results["tp_facing"] = {"reply": teleported, "bds_rotation": state()["rotation"], "target": reply("target")}
 
-    # B3: a cow sealed in stone two blocks away. Does BDS let each kind of click through?
+    # B3: a cow sealed in stone two blocks away. BDS lets a click on an entity through; a chosen entity
+    # (`@cow`) is refused by Endbot's own line of sight (#306 B3), and the crosshair never saw it.
     wall = {}
     prepare("wall-entity-attack", cow=2.0, boxed=True)
     health = cows()[0]["health"]
@@ -266,6 +299,51 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     answer = reply("interact @cow")
     time.sleep(2)
     wall["interact_at_entity"] = {"reply": answer, "wheat_left": (state()["items"][0] or {}).get("count")}
+    # A repeat behind stone swings at nothing, says once that it waits, and keeps running.
+    prepare("wall-entity-repeat", cow=2.0, boxed=True)
+    health, offset = cows()[0]["health"], len(log())
+    started = reply("attack @cow continuous")
+    struck = damaged(health, 4)
+    if not struck:
+        # A repeat that hits through the wall (an Endbot without the check) never waits.
+        wait("a repeat behind stone says it waits", lambda: "is waiting" in log()[offset:], 15)
+    wall["attack_continuous"] = {"reply": started, "bds_damaged": struck, "still_running": job("attack") is not None,
+                                 "notice": next((row[-120:] for row in log()[offset:].splitlines()
+                                                 if "is waiting" in row), None)}
+    reply("attack stop")
+    # Glass fills its cell, so it stops the line like stone.
+    prepare("glass-entity-attack", cow=2.0, boxed="glass")
+    health = cows()[0]["health"]
+    wall["glass"] = {"reply": reply("attack @cow"), "bds_damaged": damaged(health)}
+    # A fence does not: a Bot outside a pen reaches the animal in it.
+    prepare("fence-entity-attack", cow=2.0, boxed="oak_fence")
+    health = cows()[0]["health"]
+    wall["fence"] = {"reply": reply("attack @cow"), "bds_damaged": damaged(health)}
+    prepare("fence-entity-interact", cow=2.0, boxed="oak_fence", items=[["minecraft:wheat", 5]])
+    answer = reply("interact @cow")
+    time.sleep(2)
+    wall["fence_interact"] = {"reply": answer, "wheat_left": (state()["items"][0] or {}).get("count")}
+    # A repeat through the fence; then stone replaces the fence between the two, and the fence comes back.
+    label = "fence-entity-repeat"
+    prepare(label, cow=2.0, boxed="oak_fence")
+    front = [[0, y, 1] for y in (200, 201, 202)]
+    started = reply("attack @cow continuous")
+    wait("the first hit through the fence", lambda: bool(hits(0.5)), 10)
+    opened = hits(2.0)
+    walled = patch(label, "stone", [[*cell, "stone"] for cell in front])
+    behind = hits(3.0)
+    reopened = patch(label, "fence", [[*cell, "oak_fence"] for cell in front])
+    again = hits(3.0)
+    wall["wall_mid_run"] = {
+        "reply": started,
+        "hits_in_2s_through_the_fence": len(opened),
+        # A hit already on its way when the wall went up may still land; none after the next poll.
+        "hits_after_the_wall": [round(moment - walled, 2) for moment in behind],
+        "first_hit_after_the_fence_is_back": round(again[0] - reopened, 2) if again else None,
+        "still_running": job("attack") is not None,
+        "cow_health": min((cow["health"] for cow in cows()), default=None),
+    }
+    reply("attack stop")
     results["through_a_wall"] = wall
 
     # Section A: a repeating interact on a block, by coordinates and by type. Each click toggles the gate.

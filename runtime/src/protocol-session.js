@@ -475,20 +475,23 @@ export class BedrockSession extends EventEmitter {
 
   // Turn toward the entity now; the right-click goes out on the next tick
   // with that rotation, like a player aiming before clicking.
-  interactEntity ({ runtimeId, type, job } = {}) {
-    return this.#aimAtEntity({ runtimeId, type }, 'interact', ENTITY_REACH, job)
+  // `visible` (a Set of runtime IDs) is what the controller found in the Bot's
+  // line of sight; with it an entity outside the set is refused as blocked.
+  interactEntity ({ runtimeId, type, job, visible } = {}) {
+    return this.#aimAtEntity({ runtimeId, type }, 'interact', ENTITY_REACH, job, visible)
   }
 
   // Left-click a chosen entity: turn toward it and attack on the next tick.
-  attackEntity ({ runtimeId, type } = {}) {
-    return this.#aimAtEntity({ runtimeId, type }, 'attack', ATTACK_REACH)
+  attackEntity ({ runtimeId, type, visible } = {}) {
+    return this.#aimAtEntity({ runtimeId, type }, 'attack', ATTACK_REACH, undefined, visible)
   }
 
   // A repeated targeted action: re-aim at the nearest match each trigger.
   // Interact prefers entities this run has not clicked yet, then the one
   // clicked longest ago, so `interact @cow count 3` feeds three cows.
   // Returns false only without a target; a targeted action never falls back
-  // to the crosshair (which may be a player).
+  // to the crosshair (which may be a player). A sighted repeat chooses among
+  // the IDs its controller last reported in sight, and waits when none is.
   #aimRepeated (action, inputs) {
     const target = inputs.actionTarget(action)
     if (!target) return false
@@ -499,7 +502,8 @@ export class BedrockSession extends EventEmitter {
     const reach = action === 'attack' ? ATTACK_REACH : ENTITY_REACH
     let chosen
     try {
-      chosen = this.#entityTarget(target, reach, action === 'interact' ? this.interacted.order : undefined)
+      chosen = this.#entityTarget(target, reach, action === 'interact' ? this.interacted.order : undefined,
+        inputs.actionSight(action))
     } catch {
       inputs.missed(action, revision)
       return true  // nothing in reach this time; keep trying while the action lasts
@@ -517,11 +521,11 @@ export class BedrockSession extends EventEmitter {
     this.pendingEntityInteraction = { runtimeId: String(target.runtimeId), actionType, revision, action }
   }
 
-  #aimAtEntity ({ runtimeId, type }, actionType, reach, job = undefined) {
+  #aimAtEntity ({ runtimeId, type }, actionType, reach, job = undefined, visible = undefined) {
     if (!this.position) throw new Error('Bot position is not initialized')
     if (!this.client || this.transportClosed || this.client.status !== 4) throw new Error('Bot is not online')
     if (this.pendingEntityInteraction) throw new Error('An entity interaction is already pending')
-    const target = this.#entityTarget({ runtimeId, type }, reach)
+    const target = this.#entityTarget({ runtimeId, type }, reach, undefined, visible)
     const distance = this.#eyeDistance(target)
     if (job !== undefined && !this.inputs?.takeDue('interact', job)) throw new Error('No interaction is due for that job')
     // The runtime position is already at eye height (Bedrock player positions are).
@@ -554,15 +558,20 @@ export class BedrockSession extends EventEmitter {
   }
 
   // `used` lists runtime ids already clicked, oldest first; fresh entities win.
-  #entityTarget ({ runtimeId, type }, reach = ENTITY_REACH, used = []) {
+  // `visible`, when given, holds the runtime IDs in the Bot's line of sight:
+  // an entity in reach that is not among them is behind a block (#306 B3).
+  #entityTarget ({ runtimeId, type }, reach = ENTITY_REACH, used = [], visible = undefined) {
+    const blocked = () => Object.assign(new Error('Target is blocked by another block'), { code: 'blocked' })
     if (runtimeId !== undefined) {
       const entity = this.entities.get(String(runtimeId))
       if (!entity || entity.type === 'minecraft:player') throw new Error('No entity with that ID is in view')
       if (this.#eyeDistance(entity) > reach) throw new Error('That entity is out of reach')
+      if (visible && !visible.has(String(entity.runtimeId))) throw blocked()
       return entity
     }
     const wanted = type === undefined ? undefined : (String(type).includes(':') ? String(type) : `minecraft:${type}`)
     let best
+    let hidden = false
     for (const entity of this.entities.values()) {
       if (entity.type === 'minecraft:player' || (wanted && entity.type !== wanted)) continue
       if (!wanted && NON_TARGETS.has(entity.type)) continue
@@ -570,9 +579,14 @@ export class BedrockSession extends EventEmitter {
       if (this.vehicle && String(entity.uniqueId) === this.vehicle.uniqueId) continue
       const distance = this.#eyeDistance(entity)
       if (distance > reach) continue
+      if (visible && !visible.has(String(entity.runtimeId))) {
+        hidden = true
+        continue
+      }
       const rank = used.indexOf(String(entity.runtimeId))  // -1: not clicked yet
       if (!best || rank < best.rank || (rank === best.rank && distance < best.distance)) best = { entity, distance, rank }
     }
+    if (!best && hidden) throw blocked()
     if (!best) throw new Error(wanted ? 'No matching entity within reach' : 'No entity within reach')
     return best.entity
   }

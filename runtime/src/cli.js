@@ -58,7 +58,7 @@ process.on('SIGTERM', () => exitAfterStop(0))
 const GIVE_UP_DEADLINE_MS = 10_000
 installProcessGuard({
   onGiveUp: () => {
-    // The Bots leave in order if that works in time; the exit is certain either way.
+    // The connections are closed if that works in time; the exit is certain either way.
     setTimeout(() => process.exit(1), GIVE_UP_DEADLINE_MS)
     exitAfterStop(1)
   }

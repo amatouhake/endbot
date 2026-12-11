@@ -621,7 +621,70 @@ test('operator resume resets an exhausted automatic reconnect budget', async () 
   await lifecycle.resume('Alice')
   await until(() => lifecycle.status('Alice').connectionState === 'online')
   assert.deepEqual(seen.find(([state]) => state === 'reconnecting'), ['reconnecting', 1])
+  // The attempt it took stays counted until the Bot has stayed online long enough (#306 Q-B3j).
+  assert.equal(lifecycle.status('Alice').reconnectAttempt, 1)
+})
+
+test('a Bot that falls out a moment after each login uses up its attempts', async () => {
+  // #306 Q-B3j: the attempts started again at each login, so such a Bot joined and left without end.
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  for (let stay = 1; stay <= 3; stay++) {
+    await until(() => sessions.length === stay && lifecycle.status('Alice').connectionState === 'online')
+    assert.equal(lifecycle.status('Alice').reconnectAttempt, stay - 1)
+    sessions[stay - 1].emit('close', new Error(`lost after login ${stay}`))
+  }
+  // The first login and the two retries the fixture allows.
+  assert.equal(lifecycle.status('Alice').connectionState, 'failed')
+  assert.equal(lifecycle.status('Alice').lastError, 'lost after login 3')
+  await wait(40)
+  assert.equal(sessions.length, 3)
+
+  // An operator's resume starts them again.
+  await lifecycle.resume('Alice')
+  await until(() => lifecycle.status('Alice').connectionState === 'online')
   assert.equal(lifecycle.status('Alice').reconnectAttempt, 0)
+  await lifecycle.close()
+})
+
+test('the attempts start again once a Bot has stayed online long enough', async () => {
+  const { lifecycle, sessions } = fixture({
+    reconnect: { initialDelayMs: 2, maximumDelayMs: 2, maximumAttempts: 2, sessionReplacementDelayMs: 0, stableAfterMs: 40 }
+  })
+  await lifecycle.spawn('Alice')
+  // More losses than there are attempts, each after a long enough stay: every one is the first again.
+  for (let stay = 1; stay <= 5; stay++) {
+    await until(() => sessions.length === stay && lifecycle.status('Alice').connectionState === 'online')
+    assert.equal(lifecycle.status('Alice').reconnectAttempt, stay === 1 ? 0 : 1)
+    await until(() => lifecycle.status('Alice').reconnectAttempt === 0)
+    const seen = []
+    const listen = status => seen.push([status.connectionState, status.reconnectAttempt])
+    lifecycle.on('state', listen)
+    sessions[stay - 1].emit('close', new Error('lost after a long stay'))
+    lifecycle.off('state', listen)
+    assert.deepEqual(seen[0], ['reconnecting', 1])
+  }
+  await lifecycle.close()
+})
+
+test('a failed attempt after a long stay is not taken for another long stay', async () => {
+  let connects = 0
+  class Flaky extends FakeSession {
+    async connect () { if (++connects > 1) throw new Error(`connect failure ${connects}`) }
+  }
+  const sessions = []
+  const { lifecycle } = fixture({
+    sessionFactory: profile => { const session = new Flaky(profile); sessions.push(session); return session },
+    reconnect: { initialDelayMs: 30, maximumDelayMs: 30, maximumAttempts: 2, sessionReplacementDelayMs: 0, stableAfterMs: 20 }
+  })
+  await lifecycle.spawn('Alice')
+  await until(() => lifecycle.status('Alice').connectionState === 'online')
+  await wait(30)
+  sessions[0].emit('close', new Error('lost after a long stay'))
+  // Each failed attempt comes later than the stay was long: the time of that stay must not count again.
+  await until(() => lifecycle.status('Alice').connectionState === 'failed')
+  assert.equal(sessions.length, 3)
+  assert.equal(lifecycle.status('Alice').reconnectAttempt, 3)
 })
 
 test('spawn and resume report the current connection state with alreadyOnline', async () => {

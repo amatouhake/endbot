@@ -379,30 +379,26 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     label = "plain-fence-repeat"
     prepare(label, cow=2.0, boxed="oak_fence")
     face(cows()[0]["position"], 0.7)
+    def cow_health():
+        return min((cow["health"] for cow in cows()), default=None)
+
+    # It hits from its first tick, while the reply is still awaited; a cow has ten hits in it.
     started = reply("attack continuous")
-    wait("the first hit of a plain repeat through the fence", lambda: bool(hits(0.5)), 10)
     opened = hits(2.0)
-    walled = patch(label, "stone", [[*cell, "stone"] for cell in front])
+    walled, at_the_wall = patch(label, "stone", [[*cell, "stone"] for cell in front]), cow_health()
     behind = hits(3.0)
-    reopened = patch(label, "fence", [[*cell, "oak_fence"] for cell in front])
+    reopened, at_the_fence = patch(label, "fence", [[*cell, "oak_fence"] for cell in front]), cow_health()
     again = hits(3.0)
     plain["wall_mid_run"] = {
         "reply": started,
         "hits_in_2s_through_the_fence": len(opened),
+        "cow_health_when_the_wall_went_up": at_the_wall,
         "hits_after_the_wall": [round(moment - walled, 2) for moment in behind],
+        "cow_health_when_the_fence_came_back": at_the_fence,
         "first_hit_after_the_fence_is_back": round(again[0] - reopened, 2) if again else None,
         "still_running": job("attack") is not None,
     }
     reply("attack stop")
-    # How long a single `attack` takes to answer, console to log, in the open.
-    prepare("plain-latency")
-    answers = []
-    for _ in range(5):
-        began = time.monotonic()
-        reply("attack")
-        answers.append(round(time.monotonic() - began, 3))
-        time.sleep(0.3)
-    plain["single_attack_answers_in_seconds"] = sorted(answers)
 
     # A player: a second Bot two blocks ahead, in the open and behind stone.
     def buddy():

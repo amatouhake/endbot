@@ -115,7 +115,9 @@ class RunnerProcess:
             )
             # The pipe broke because this side stopped the runner: that is what to say, not the pipe.
             if self._host_terminated and self._confinement_error is None:
-                raise LocalizedError("Script runner did not respond in time; the server may be busy, try again") from error
+                raise LocalizedError(
+                    "Script runner did not respond in time; the server may be busy, try again"
+                ) from error
             self._failure(str(error))
 
     def _wait_exit(self):

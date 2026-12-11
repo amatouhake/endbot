@@ -11,6 +11,7 @@ from endbot_core.ownership import (
     VISIBILITIES,
     Ownership,
     OwnershipStore,
+    OwnershipUnsaved,
     load_ownership,
     owner_key,
 )
@@ -299,17 +300,53 @@ class OwnershipStoreTests(unittest.TestCase):
                          {"version": 1, "bots": {}, "groups": {}})
         self.assertEqual(list(self.path.parent.glob(".ownership-*")), [])
 
-    def test_failed_write_keeps_the_memory_change_and_the_old_file(self):
+    def test_a_change_that_cannot_be_saved_is_not_made_and_can_be_tried_again(self):
+        store = OwnershipStore(self.path)
+        store.record("bots", BOT, principal())
+        before = store.get("bots", BOT)
+        changes = (
+            lambda: store.record("groups", GROUP, principal()),
+            lambda: store.set_visibility("bots", BOT, "private"),
+            lambda: store.set_owner("bots", BOT, f"xuid:{OTHER_XUID}", "Bob"),
+        )
+        for change in changes:
+            with (
+                patch("endbot_core.ownership.os.replace", side_effect=OSError("disk failure")),
+                self.assertLogs("endbot_core.ownership", level="ERROR") as logs,
+                self.assertRaises(OwnershipUnsaved) as caught,
+            ):
+                change()
+            self.assertNotIn("disk failure", str(caught.exception))
+            self.assertIn("disk failure", "\n".join(logs.output))
+            self.assertEqual(store.get("bots", BOT), before)
+            self.assertIsNone(store.get("groups", GROUP))
+        self.assertEqual(list(self.path.parent.glob(".ownership-*")), [])
+        for change in changes:
+            change()
+        for saved in (store, OwnershipStore(self.path)):
+            self.assertEqual(saved.get("groups", GROUP), Ownership(f"xuid:{XUID}", "Alice", "shared"))
+            self.assertEqual(saved.get("bots", BOT), Ownership(f"xuid:{OTHER_XUID}", "Bob", "private"))
+
+    def test_a_held_entry_is_in_memory_until_the_next_change_is_saved(self):
+        store = OwnershipStore(self.path, bots_default="private")
+        store.hold("bots", BOT, principal())
+        self.assertFalse(store.visible_to("bots", BOT, principal("Bob", xuid=OTHER_XUID, player_id=OTHER_PLAYER)))
+        self.assertFalse(self.path.exists())
+        store.record("groups", GROUP, principal())
+        self.assertEqual(OwnershipStore(self.path).get("bots", BOT),
+                         Ownership(f"xuid:{XUID}", "Alice", "private"))
+
+    def test_an_item_that_is_gone_is_forgotten_even_when_the_file_cannot_be_written(self):
         store = OwnershipStore(self.path)
         store.record("bots", BOT, principal())
         with (
             patch("endbot_core.ownership.os.replace", side_effect=OSError("disk failure")),
-            self.assertRaises(OSError),
+            self.assertLogs("endbot_core.ownership", level="ERROR"),
         ):
-            store.record("groups", GROUP, principal())
-        self.assertIsNotNone(store.get("groups", GROUP))
-        self.assertIsNone(OwnershipStore(self.path).get("groups", GROUP))
-        self.assertEqual(list(self.path.parent.glob(".ownership-*")), [])
+            store.forget("bots", BOT)
+        self.assertEqual(store.count("bots", f"xuid:{XUID}"), 0)
+        store.record("groups", GROUP, principal())
+        self.assertIsNone(OwnershipStore(self.path).get("bots", BOT))
 
     def test_invalid_identity_kind_and_defaults_are_refused(self):
         with self.assertRaises(ValueError):

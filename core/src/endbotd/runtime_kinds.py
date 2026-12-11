@@ -217,7 +217,7 @@ class RuntimeKinds:
                 if error.code == "not_found":
                     self._forget(identity)  # Forgotten or renamed: bot.offline tells of a removed Bot.
                 continue
-            except Exception:  # noqa: BLE001 - the next sample asks again; the jobs stay recorded
+            except Exception:  # noqa: BLE001, S112 - the next sample asks again; the jobs stay recorded
                 continue
             if not isinstance(status, dict) or status.get("identityId") != identity:
                 self._forget(identity)

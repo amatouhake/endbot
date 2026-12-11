@@ -6,13 +6,16 @@ everything created before ownership existed. The file is separate from the
 runtime profiles and ``groups.json`` so a version that does not know it simply
 ignores it: after a rollback, private Bots and Groups are shared again.
 
-Nothing here refuses an operation yet (that is 4b); the store only records owners
-and visibility. The console creates Bots and Groups that stay unowned.
+The store only records owners and visibility and answers who may see or own an item;
+its callers refuse operations (S4, S12). The console creates Bots and Groups that stay
+unowned. A change that cannot be saved is not made, except that ``forget``
+always drops its entry and ``hold`` keeps one in memory.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from dataclasses import dataclass, replace
@@ -20,6 +23,8 @@ from pathlib import Path
 from uuid import UUID
 
 from endbot_core.i18n import LocalizedError, Text, tr
+
+LOGGER = logging.getLogger(__name__)
 
 FILE_NAME = "ownership.json"
 VISIBILITIES = ("shared", "private")
@@ -104,6 +109,16 @@ class OwnershipRefused(LocalizedError):
     code = "unauthorized"
 
 
+class OwnershipUnsaved(LocalizedError):
+    """``ownership.json`` could not be written, so the change was not made."""
+
+    code = "unavailable"
+
+    def __init__(self) -> None:
+        # The full error names an absolute server path, so it goes to the log only.
+        super().__init__("Ownership could not be saved; see the server log")
+
+
 @dataclass(frozen=True)
 class Ownership:
     owner: str
@@ -181,19 +196,30 @@ class OwnershipStore:
 
     def record(self, kind: str, identity: str, principal) -> None:
         """Record ``principal`` as the owner unless it is the console or an entry already exists."""
-        kind = _kind(kind)
+        kind, identity = _kind(kind), _identity(identity)
+        entry = self._new_entry(kind, identity, principal)
+        if entry is not None:
+            self._change(kind, identity, entry)
+
+    def hold(self, kind: str, identity: str, principal) -> None:
+        """As ``record``, in memory only: for a new item whose ``record`` failed, until it has been removed again.
+
+        If it cannot be removed, it stays its creator's and not everyone's, and the next change that is saved
+        writes the entry too.
+        """
+        kind, identity = _kind(kind), _identity(identity)
+        entry = self._new_entry(kind, identity, principal)
+        if entry is not None:
+            self._entries = self._changed(kind, identity, entry)
+
+    def _new_entry(self, kind: str, identity: str, principal) -> Ownership | None:
         owner = owner_key(principal)
-        if owner is None:
-            return
-        identity = _identity(identity)
-        if identity in self._entries[kind]:
-            return
+        if owner is None or identity in self._entries[kind]:
+            return None
         name = getattr(principal, "name", None)
         if not isinstance(name, str) or len(name) > MAX_OWNER_NAME_LENGTH:
             name = None
-        self._entries[kind][identity] = Ownership(owner, name, self._defaults[kind])
-        if self.path is not None:
-            self._save()
+        return Ownership(owner, name, self._defaults[kind])
 
     def set_visibility(self, kind: str, identity: str, visibility: str) -> None:
         kind = _kind(kind)
@@ -203,9 +229,7 @@ class OwnershipStore:
         entry = self._entries[kind].get(identity)
         if entry is None:
             raise ValueError("Ownership entry does not exist")
-        self._entries[kind][identity] = replace(entry, visibility=visibility)
-        if self.path is not None:
-            self._save()
+        self._change(kind, identity, replace(entry, visibility=visibility))
 
     def set_owner(self, kind: str, identity: str, owner: str, owner_name: str | None) -> None:
         """Assign an owner (the console's 4c reassignment); validates the stored values."""
@@ -217,14 +241,23 @@ class OwnershipStore:
         identity = _identity(identity)
         entry = self._entries[kind].get(identity)
         visibility = entry.visibility if entry is not None else self._defaults[kind]
-        self._entries[kind][identity] = Ownership(owner, owner_name, visibility)
-        if self.path is not None:
-            self._save()
+        self._change(kind, identity, Ownership(owner, owner_name, visibility))
 
     def forget(self, kind: str, identity: str) -> None:
-        kind = _kind(kind)
-        if self._entries[kind].pop(_identity(identity), None) is not None and self.path is not None:
-            self._save()
+        """Drop the entry of a Bot or Group that has just been removed.
+
+        A failed write is only logged: the item is gone, so its entry must not count against its owner's limit.
+        The next change that is saved leaves it out of the file too.
+        """
+        kind, identity = _kind(kind), _identity(identity)
+        if identity not in self._entries[kind]:
+            return
+        try:
+            self._change(kind, identity, None)
+        except (OSError, ValueError) as error:
+            if not isinstance(error, OwnershipUnsaved):
+                LOGGER.error("Endbot ownership.json could not be written: %s", error)
+            self._entries = self._changed(kind, identity, None)
 
     def visible_to(self, kind: str, identity: str, principal) -> bool:
         """Whether ``principal`` may see the item (4b uses it; S4, S12)."""
@@ -256,14 +289,31 @@ class OwnershipStore:
         return {"owner": entry.owner_name or "?", "visibility": entry.visibility,
                 "own": entry.owner == owner_key(principal)}
 
-    def _save(self) -> None:
+    def _changed(self, kind: str, identity: str, entry: Ownership | None) -> dict[str, dict[str, Ownership]]:
+        """The entries with this one set, or removed for None; the current ones are left alone."""
+        table = {key: value for key, value in self._entries[kind].items() if key != identity}
+        if entry is not None:
+            table[identity] = entry
+        return {**self._entries, kind: table}
+
+    def _change(self, kind: str, identity: str, entry: Ownership | None) -> None:
+        entries = self._changed(kind, identity, entry)
+        if self.path is not None:
+            try:
+                self._save(entries)
+            except OSError as error:
+                LOGGER.error("Endbot ownership.json could not be written: %s", error)
+                raise OwnershipUnsaved from error
+        self._entries = entries
+
+    def _save(self, entries: dict[str, dict[str, Ownership]]) -> None:
         if self.path.is_symlink():
             raise ValueError("Ownership must not be a symlink")
         document = {"version": 1}
         for kind in KINDS:
             document[kind] = {
                 identity: {"owner": entry.owner, "ownerName": entry.owner_name, "visibility": entry.visibility}
-                for identity, entry in sorted(self._entries[kind].items())
+                for identity, entry in sorted(entries[kind].items())
             }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".ownership-", suffix=".tmp", dir=self.path.parent)

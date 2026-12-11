@@ -130,7 +130,8 @@ class WebService:
         action = argv[0].lower() if argv else "status"
         xuid = record.get("xuid") or ""
         if action == "help" and len(argv) == 1:
-            return [tr(language, "Web help: link (a code for the web page) | status | unlink (delete your web account) | help")]
+            return [tr(language,
+                       "Web help: link (a code for the web page) | status | unlink (delete your web account) | help")]
         if len(argv) > 1 or action not in {"link", "unlink", "status"} or not _is_xuid(xuid):
             return [tr(language, "Use /botweb link, /botweb unlink or /botweb status")]
         if self.store is None:
@@ -208,8 +209,8 @@ class WebService:
             return {"ok": False, "messages": self._failed_write(error)}
         self.on_sessions_removed(removed)
         self._log("info", f"Web sign-ins through the trusted site ended: {len(removed)} sessions, {passkeys} passkeys")
-        return {"ok": True, "messages": [f"Ended {len(removed)} web sessions and removed {passkeys} passkeys "
-                                         "that came through the trusted site"]}
+        return {"ok": True, "messages": [(f"Ended {len(removed)} web sessions and removed {passkeys} passkeys "
+                                          "that came through the trusted site")]}
 
     def _find_account(self, target: str) -> dict | None:
         if target.startswith("xuid:"):

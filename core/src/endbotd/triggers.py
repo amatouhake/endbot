@@ -30,7 +30,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from endbot_core.control import bot_profiles
-from endbot_core.events import Event, reason as reason_data
+from endbot_core.events import Event
+from endbot_core.events import reason as reason_data
 from endbot_core.i18n import LocalizedError
 from endbot_core.ownership import owner_key
 from endbot_core.principal import Principal

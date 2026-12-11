@@ -555,11 +555,12 @@ export class BotLifecycle extends EventEmitter {
         try { await session.disconnect('superseded session') } catch {}
         return
       }
+      // Before the attempt counts as a success: a login that fails here every time must use up the attempts.
+      session.applyInputs(state.inputs)
       state.state = 'online'
       state.reconnectAttempt = 0
       state.waitingForBdsSince = undefined
       state.lastError = null
-      session.applyInputs(state.inputs)
       this.emit('state', this.#status(currentProfile))
     } catch (error) {
       // A connect that fails has closed its transport. An error after the login has not: the session is closed

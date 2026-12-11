@@ -363,6 +363,22 @@ test('an error after the login closes that session before the Bot connects again
   await lifecycle.close()
 })
 
+test('an error after every login uses up the attempts and closes each session', async () => {
+  class Failing extends FakeSession {
+    applyInputs () { throw new Error('inputs could not be attached') }
+  }
+  const sessions = []
+  const { lifecycle } = fixture({
+    sessionFactory: profile => { const session = new Failing(profile); sessions.push(session); return session }
+  })
+  await lifecycle.spawn('Alice')
+  await until(() => lifecycle.status('Alice').connectionState === 'failed')
+  // The first attempt and the two retries the fixture allows.
+  assert.equal(sessions.length, 3)
+  assert.deepEqual(sessions.map(session => session.disconnects), Array(3).fill(['Endbot session error']))
+  assert.equal(lifecycle.status('Alice').lastError, 'inputs could not be attached')
+})
+
 test('an error after the login whose session does not close leaves the Bot failed, not doubled', async () => {
   class Stuck extends FakeSession {
     async disconnect () { throw new Error('the transport did not close') }

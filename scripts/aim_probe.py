@@ -64,7 +64,7 @@ def install_probe(plugin_class):
                     buddy = self.server.get_player(BUDDY)
                     if buddy is None:
                         return
-                    buddy.teleport(Location(dimension, x + 0.5, 200, z + 0.5 + float(request["buddy"]), 180, 0))
+                    buddy.teleport(Location(dimension, x + 0.5, 200, z + 0.5 + float(request["buddy"]), 0, 180))
                 if request.get("column"):
                     for index, block in enumerate(COLUMN):
                         dimension.get_block_at(x, 200 + index, z + 4).set_type(f"minecraft:{block}")

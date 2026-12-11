@@ -62,6 +62,57 @@ class WorldQueryTests(unittest.TestCase):
         self.assertEqual(world(log, [player]).target(BOT["identityId"])["kind"], "block")
         self.assertIsNone(world({}).target(BOT["identityId"])["kind"])
 
+    def sight(self, blocks, actors, **options):
+        return world({cell: Block(f"minecraft:{name}") for cell, name in blocks.items()}, actors,
+                     **options).entity_sight([BOT["identityId"]])[BOT["identityId"]]
+
+    def test_entity_sight_lists_what_no_filling_block_hides(self):
+        # #306 B3. The Bot's eyes are at (0.5, 65.62, 0.5); the cow stands three blocks ahead along +Z.
+        cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
+        self.assertEqual(self.sight({}, [cow]), ["9"])
+        for name in ("stone", "glass", "oak_leaves", "ice", "chest", "soul_sand", "endbot_unknown_block"):
+            with self.subTest(stops=name):
+                self.assertEqual(self.sight({(0, 64, 2): name, (0, 65, 2): name}, [cow]), [])
+        for name in ("oak_fence", "cobblestone_wall", "oak_slab", "oak_stairs", "glass_pane", "iron_bars",
+                     "iron_door", "trapdoor", "water", "short_grass", "torch"):
+            with self.subTest(passes=name):
+                self.assertEqual(self.sight({(0, 64, 2): name, (0, 65, 2): name}, [cow]), ["9"])
+
+    def test_entity_sight_reaches_the_upper_body_over_a_low_wall(self):
+        cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
+        # The line to where the runtime aims (half a block up) ends in the wall; the one a block up clears it.
+        self.assertEqual(self.sight({(0, 64, 2): "stone"}, [cow]), ["9"])
+        self.assertEqual(self.sight({(0, 64, 2): "stone", (0, 65, 2): "stone"}, [cow]), [])
+        # A ceiling right above the entity does not hide it from a Bot on the same floor.
+        self.assertEqual(self.sight({(0, 66, 3): "stone"}, [cow]), ["9"])
+
+    def test_entity_sight_skips_players_far_entities_and_entities_inside_a_block(self):
+        near, far = actor(9, "minecraft:cow", 0.5, 64.0, 2.5), actor(8, "minecraft:cow", 0.5, 64.0, 5.5)
+        player = actor(7, "minecraft:player", 0.5, 64.0, 1.5)
+        beyond = actor(6, "minecraft:cow", 0.5, 64.0, 8.5)  # over 7 blocks from the eyes
+        self.assertEqual(self.sight({}, [far, beyond, player, near]), ["9", "8"])
+        buried = {(0, 64, 2): "stone", (0, 65, 2): "stone"}
+        self.assertEqual(self.sight(buried, [near]), [])
+
+    def test_entity_sight_has_no_entry_for_a_bot_that_is_not_in_the_world(self):
+        absent = EndstoneWorld(SimpleNamespace(get_player=lambda _identity: None))
+        self.assertEqual(absent.entity_sight([BOT["identityId"]]), {})
+
+    def test_entity_sight_reads_each_cell_once_for_every_bot_of_a_dimension(self):
+        reads = []
+
+        class Counting(Dimension):
+            def get_block_at(self, x, y, z):
+                reads.append((x, y, z))
+                return super().get_block_at(x, y, z)
+
+        dimension = Counting({}, [actor(9, "minecraft:cow", 0.5, 64.0, 3.5)])
+        bots = {identity: SimpleNamespace(location=SimpleNamespace(x=0.5, y=64.0, z=0.5, dimension=dimension))
+                for identity in (BOT["identityId"], "00000000-0000-4000-8000-000000000002")}
+        both = EndstoneWorld(SimpleNamespace(get_player=lambda identity: bots[str(identity)]))
+        self.assertEqual(both.entity_sight(list(bots)), {identity: ["9"] for identity in bots})
+        self.assertEqual(len(reads), len(set(reads)))
+
     def test_block_info_resolves_relative_coordinates_and_states(self):
         blocks = {(0, 63, 0): Block("minecraft:wheat", {"growth": 7})}
         info = world(blocks).block_info(BOT["identityId"], [("relative", 0), ("relative", -1), ("relative", 0)])

@@ -216,11 +216,17 @@ def exercise_aim(output: Path, console, control, wait, report, log):
         return False
 
     def patch(label, name, cells):
-        """Change blocks of the running fixture ``label``; returns once BDS has them."""
+        """Change blocks of the running fixture ``label``; returns when BDS has them, to a tick or two.
+
+        The harness's own wait looks once a second, which would hide the first second after the change."""
         temporary = output / "aim-patch.tmp"
         temporary.write_text(json.dumps({"fixture": label, "id": name, "cells": cells}))
         temporary.replace(output / "aim-patch.json")
-        wait(f"{label}: {name} applied", lambda: state().get("patch") == name, 10)
+        deadline = time.monotonic() + 10
+        while state().get("patch") != name:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"{label}: {name} was not applied")
+            time.sleep(0.03)
         return time.monotonic()
 
     def hits(seconds):

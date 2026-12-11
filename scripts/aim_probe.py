@@ -363,6 +363,7 @@ def exercise_aim(output: Path, console, control, wait, report, log):
 
     # Q-B3d: `attack` without a target picks its entity in the Bot, among what the plugin reports in sight.
     plain = {}
+    results["without_a_target"] = plain
 
     def face(position, height):
         yaw, pitch = angles([position[0], position[1] + height, position[2]])
@@ -433,14 +434,24 @@ def exercise_aim(output: Path, console, control, wait, report, log):
                 patch(label, name, cells)
             wait(f"{label}: the second Bot stands ahead", lambda: abs(
                 buddy()["position"][2] - (state()["origin"][1] + 2.5)) < 0.3, 10)
-            time.sleep(1.5)  # the first Bot has the other's new position, and the last hit's regeneration is over
-            face(buddy()["position"], 1.0)
-            answer = reply("attack")
-            player[name] = {"reply": answer, "bds_damaged": buddy_hit(), "health": buddy()["health"]}
+            time.sleep(1.5)  # the first Bot has the other's new position
+            player[name] = {}
+            # Two looks. The runtime holds another player's position at its eyes and aims a block above that, so
+            # at two blocks only a look over the head is within the attack's 20 degrees (found by this probe).
+            for look, height in (("at_the_chest", 1.0), ("over_the_head", 2.62)):
+                face(buddy()["position"], height)
+                answer = reply("attack")
+                struck = buddy_hit()
+                # Whether the Bot picked anything, whatever BDS did with it: a counted attack ends at its first
+                # swing that reached an entity.
+                reply("attack count 1")
+                time.sleep(2)
+                player[name][look] = {"reply": answer, "bds_damaged": struck,
+                                      "picked": (ended("attack") or {}).get("reason") == "count reached"}
+                reply("attack stop")
         plain["player"] = player
     finally:
         console(f"bot {BUDDY} despawn")
-    results["without_a_target"] = plain
 
     # Section A: a repeating interact on a block, by coordinates and by type. Each click toggles the gate.
     repeat = {}

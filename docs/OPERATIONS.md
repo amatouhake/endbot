@@ -158,7 +158,7 @@ so the web stays up, and the supervisor logs BDS's exit code. Two console lines 
 
 | File | Contents |
 | --- | --- |
-| `state/run/logs/<start>/runtime.log` | Runtime output |
+| `state/run/logs/<start>/runtime.log` | Runtime output. An `endbot_session_error` line names a Bot whose connection ended on a packet it could not handle, with the cause; the Bot reconnects by itself and the others are not affected |
 | `state/run/logs/<start>/endbotd.log` | endbotd output: audit lines, script run logs, run ends, controller bindings |
 | `state/run/logs/<start>/server.log` | Endstone/BDS output |
 | `state/run/last-exit.json` | The latest exit codes |

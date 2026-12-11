@@ -94,6 +94,11 @@ sequence. Intentional replacement waits for the prior Bedrock transport to close
 if closure cannot be confirmed, the operation fails instead of risking two sessions. Status exposes connecting,
 online, reconnecting, offline, and failed states plus the last error.
 
+An error thrown while a session handles a packet from BDS is such a loss, for that Bot alone. The session closes with
+the cause as its last error (`Could not handle the <packet> packet: ...`), the runtime writes one
+`endbot_session_error` line with the stack to its output, and the Bot reconnects by the same sequence. The runtime
+process and the other Bots go on.
+
 Lifecycle mutations are serialized per immutable UUID. Every possible session start carries a generation and rechecks
 profile existence, desired state, and generation after asynchronous closure/delay/connect boundaries. A newer despawn
 or forget therefore invalidates stale starts. A failed close retains the session reference in `failed` state so forget

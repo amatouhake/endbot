@@ -35,6 +35,8 @@ export class ControlServer {
       this.server.once('error', reject)
       this.server.listen(this.port, this.host, () => {
         this.server.off('error', reject)
+        // An error of the listening socket (a connection that could not be accepted) is no reason to stop.
+        this.server.on('error', () => {})
         const address = this.server.address()
         this.port = typeof address === 'object' ? address.port : this.port
         resolve(address)
@@ -51,6 +53,9 @@ export class ControlServer {
   #connection (socket) {
     this.sockets.add(socket)
     socket.once('close', () => this.sockets.delete(socket))
+    // A client that resets its connection ends that connection only. With no listener the error is thrown, and
+    // the runtime process ended with every Bot (#306 Q-B3k); Node closes the socket after it.
+    socket.on('error', () => {})
     socket.setTimeout(this.requestTimeoutMs, () => socket.destroy())
     let body = ''
     socket.setEncoding('utf8')

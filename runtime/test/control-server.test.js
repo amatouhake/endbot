@@ -33,6 +33,42 @@ test('loopback control protocol authenticates and dispatches without exposing to
   assert.deepEqual(calls, ['Alice'])
 })
 
+test('a client that resets its connection ends that connection, not the process', async () => {
+  // #306 Q-B3k: the reset was an error event with no listener, thrown as an uncaught exception.
+  let release
+  const lifecycle = { status: () => new Promise(resolve => { release = resolve }), spawn: name => ({ name }) }
+  const token = 'a'.repeat(43)
+  const server = new ControlServer({ host: '127.0.0.1', port: 0, token, lifecycle })
+  await server.listen()
+  test.after(() => server.close())
+  const reset = async (text, sent) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port: server.port })
+    socket.on('error', () => {})
+    await new Promise(resolve => socket.on('connect', resolve))
+    socket.write(text)
+    await sent()
+    const connections = server.sockets.size
+    socket.resetAndDestroy()
+    const deadline = Date.now() + 5000
+    while (server.sockets.size >= connections && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.ok(server.sockets.size < connections, 'the server did not see the connection end')
+  }
+  const until = async condition => {
+    const deadline = Date.now() + 5000
+    while (!condition() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.ok(condition())
+  }
+  // While its request is being answered: the answer then has nowhere to go.
+  const line = JSON.stringify({ version: 1, id: '1', token, method: 'status', params: { name: 'Alice' } })
+  await reset(`${line}\n`, () => until(() => release !== undefined))
+  release({ name: 'Alice' })
+  // Before a whole request has arrived, with no token sent.
+  await reset(line.slice(0, 20), () => until(() => server.sockets.size === 1))
+
+  const next = await request(server.port, { version: 1, id: '2', token, method: 'spawn', params: { name: 'Alice' } })
+  assert.deepEqual(next.result, { name: 'Alice' })
+})
+
 test('control server refuses non-loopback binds', () => {
   assert.throws(() => new ControlServer({ host: '0.0.0.0', token: 'a'.repeat(43), lifecycle: {} }), /loopback/)
 })

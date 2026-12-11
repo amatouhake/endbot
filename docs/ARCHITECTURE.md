@@ -99,8 +99,16 @@ the cause as its last error (`Could not handle the <packet> packet: ...`), the r
 `endbot_session_error` line with the stack to its output, and the Bot reconnects by the same sequence. The runtime
 process and the other Bots go on. A login that fails while the Bot's inputs are attached is closed before the next
 attempt and counts against the attempts. So does a fault that returns a moment after each login, by the rule of the
-stay below: that Bot ends `failed`. Errors outside a session's packet handlers (a rejected promise, a timer other than
-the session tick) are not covered and still end the runtime process.
+stay below: that Bot ends `failed`.
+
+An error that nothing caught anywhere else in the runtime (an exception in a timer, a rejected promise that nothing
+handled) does not end the process either, once the runtime has reported ready. It is written as one
+`endbot_runtime_error` line with its stack, and the runtime goes on. It cannot be tied to a Bot, so no Bot is
+disconnected for it; the state it leaves is not known to be sound, which is why the guard has a limit. At the fifth
+such error within a minute the runtime writes `endbot_runtime_giving_up`, closes its connections (for 10 seconds at
+most) and exits non-zero, and the supervisor starts it again. BDS may keep the old connections until the Bots log in
+again, as after a crash. Before the ready line such an error ends the process at once, as a runtime that cannot start
+must.
 
 Lifecycle mutations are serialized per immutable UUID. Every possible session start carries a generation and rechecks
 profile existence, desired state, and generation after asynchronous closure/delay/connect boundaries. A newer despawn

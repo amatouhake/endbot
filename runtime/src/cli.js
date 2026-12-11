@@ -8,6 +8,7 @@ import { loadConfig } from './config.js'
 import { ControlServer } from './control-server.js'
 import { BotLifecycle } from './lifecycle.js'
 import { loadOrCreateControlToken, prepareOwnerKeyPair } from './local-identity.js'
+import { installProcessGuard } from './process-guard.js'
 import { ProfileStore } from './profile-store.js'
 import { createSessionFactory } from './protocol-session.js'
 
@@ -30,7 +31,7 @@ const control = new ControlServer({
   requestTimeoutMs: config.controlRequestTimeoutMs,
   // `shutdown` control method (docs/OPERATIONS.md, "Stop"): respond first,
   // then reuse the signal-driven stop path and exit 0.
-  onShutdown: () => { void stop().then(() => process.exit(0)) }
+  onShutdown: () => exitAfterStop(0)
 })
 
 await control.listen()
@@ -44,5 +45,21 @@ async function stop () {
   await control.close()
   await lifecycle.close()
 }
-process.on('SIGINT', () => { void stop().then(() => process.exit(0)) })
-process.on('SIGTERM', () => { void stop().then(() => process.exit(0)) })
+// Both outcomes end the process. Under the guard below, a stop that failed would be written down as one more
+// error and the process would stay.
+function exitAfterStop (code) {
+  void stop().then(() => process.exit(code), () => process.exit(1))
+}
+process.on('SIGINT', () => exitAfterStop(0))
+process.on('SIGTERM', () => exitAfterStop(0))
+
+// From the ready line on, an error that nothing caught is written down and the runtime goes on (#306 Q-B3k).
+// Before it, such an error still ends the process at once: a runtime that cannot start must not stay.
+const GIVE_UP_DEADLINE_MS = 10_000
+installProcessGuard({
+  onGiveUp: () => {
+    // The connections are closed if that works in time; the exit is certain either way.
+    setTimeout(() => process.exit(1), GIVE_UP_DEADLINE_MS)
+    exitAfterStop(1)
+  }
+})

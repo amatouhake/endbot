@@ -39,6 +39,7 @@ class FakeSession extends EventEmitter {
     return [{ runtimeId: '20', type: 'minecraft:cow', distance: 2 }]
   }
   interactEntity (target) { this.entityTarget = target; return { runtimeId: '20', type: 'minecraft:cow', distance: 2 } }
+  attackEntity (target) { this.entityTarget = target; return { runtimeId: '20', type: 'minecraft:cow', distance: 2 } }
   vehicleStatus () { return this.vehicle ?? null }
   dismount (exit) { this.exit = exit; return { runtimeId: '30', type: 'minecraft:minecart' } }
 }
@@ -144,6 +145,30 @@ test('entity operations validate selectors and report the vehicle in status', as
     { runtimeId: '20', type: 'cow' }]) {
     assert.throws(() => lifecycle.interactEntity('Alice', selector))
   }
+  // #306 B3: a sight list goes to the session as a set, and only a list of runtime IDs is one.
+  lifecycle.interactEntity('Alice', { type: 'cow' }, ['20', '21'])
+  assert.deepEqual(sessions[0].entityTarget, { runtimeId: undefined, type: 'cow', visible: new Set(['20', '21']) })
+  lifecycle.attackEntity('Alice', { runtimeId: '20' }, [])
+  assert.deepEqual(sessions[0].entityTarget, { runtimeId: '20', type: undefined, visible: new Set() })
+  lifecycle.attackEntity('Alice', { runtimeId: '20' })
+  assert.deepEqual(sessions[0].entityTarget, { runtimeId: '20', type: undefined })
+  for (const visible of ['20', [20], ['-1'], ['a'], Array(1025).fill('1'), null]) {
+    assert.throws(() => lifecycle.attackEntity('Alice', { type: 'cow' }, visible), /Invalid sight list/)
+    assert.throws(() => lifecycle.action('Alice', 'attack', 'continuous', undefined, undefined, undefined,
+      { type: 'cow' }, undefined, visible), /Invalid sight list/)
+  }
+  const started = lifecycle.action('Alice', 'attack', 'continuous', undefined, undefined, undefined, { type: 'cow' },
+    undefined, ['20'])
+  const job = started.inputs.actions.attack.job
+  // Status does not show the list.
+  assert.deepEqual(started.inputs.actions.attack.target, { type: 'cow' })
+  assert.equal(lifecycle.sight('Alice', { action: 'attack', job, visible: [] }).current, true)
+  assert.equal(lifecycle.sight('Alice', { action: 'attack', job: job + 1, visible: [] }).current, false)
+  assert.throws(() => lifecycle.sight('Alice', { action: 'jump', job, visible: [] }), /Invalid action/)
+  assert.throws(() => lifecycle.sight('Alice', { action: 'attack', job: '1', visible: [] }), /Invalid job/)
+  assert.throws(() => lifecycle.sight('Alice', { action: 'attack', job }), /Invalid sight list/)
+  lifecycle.action('Alice', 'attack', 'stop')
+  assert.equal(lifecycle.sight('Alice', { action: 'attack', job, visible: [] }).current, false)
   assert.equal(lifecycle.status('Alice').vehicle, null)
   sessions[0].vehicle = { type: 'minecraft:minecart', runtimeId: '30' }
   assert.equal(lifecycle.status('Alice').vehicle.type, 'minecraft:minecart')

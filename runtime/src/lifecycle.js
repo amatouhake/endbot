@@ -22,6 +22,17 @@ function entitySelector ({ runtimeId, type } = {}) {
   return { runtimeId, type }
 }
 
+// The runtime IDs a controller found in a Bot's line of sight (#306 B3).
+const SIGHT_LIST_MAX = 1024
+function sightList (visible) {
+  if (visible === undefined) return undefined
+  if (!Array.isArray(visible) || visible.length > SIGHT_LIST_MAX ||
+      visible.some(id => !(typeof id === 'string' && /^\d{1,19}$/.test(id)))) {
+    throw new Error('Invalid sight list')
+  }
+  return visible
+}
+
 // A target the controller resolves per click; the label is only what status shows.
 function suppliedTarget ({ label } = {}) {
   if (typeof label !== 'string' || label.length < 1 || label.length > 96 || /[\x00-\x1f]/.test(label)) {
@@ -255,11 +266,15 @@ export class BotLifecycle extends EventEmitter {
     return this.#status(profile)
   }
 
-  action (name, action, mode, intervalTicks, durationTicks, holdTicks, target = undefined, count = undefined) {
+  // `visible` starts an entity repeat as a sighted one, with its first sight list.
+  action (name, action, mode, intervalTicks, durationTicks, holdTicks, target = undefined, count = undefined,
+    visible = undefined) {
     const selector = target === undefined ? undefined : target?.supplied === true ? suppliedTarget(target) : entitySelector(target)
+    const sight = sightList(visible)
     const { profile, state } = this.#requireOnline(name)
     state.inputs.setAction(action, mode, intervalTicks, durationTicks, holdTicks,
-      selector && Object.fromEntries(Object.entries(selector).filter(([, value]) => value !== undefined)), count)
+      selector && Object.fromEntries(Object.entries(selector).filter(([, value]) => value !== undefined)), count,
+      undefined, sight)
     state.session.applyInputs(state.inputs)
     return this.#status(profile)
   }
@@ -312,6 +327,19 @@ export class BotLifecycle extends EventEmitter {
     return { ...this.#status(profile), current }
   }
 
+  // The controller of a sighted entity repeat reports here, on every poll, the
+  // entities in the Bot's line of sight now. `current` is false once that job
+  // has ended.
+  sight (name, { action, job, visible } = {}) {
+    if (action !== 'attack' && action !== 'interact') throw new Error('Invalid action')
+    if (!Number.isSafeInteger(job)) throw new Error('Invalid job')
+    const list = sightList(visible)
+    if (list === undefined) throw new Error('Invalid sight list')
+    const { profile, state } = this.#requireOnline(name)
+    const current = state.inputs.renewSight(action, job, list)
+    return { ...this.#status(profile), current }
+  }
+
   // `limit` is how many to list, nearest first; without it the session's own default applies.
   entities (name, selector = {}, limit) {
     const filter = entitySelector(selector)
@@ -323,16 +351,21 @@ export class BotLifecycle extends EventEmitter {
     return { ...this.#status(profile), entities }
   }
 
-  interactEntity (name, selector = {}) {
+  // `visible` is the controller's sight list: with it an entity behind a block is refused as `blocked`.
+  interactEntity (name, selector = {}, visible = undefined) {
     const { runtimeId, type } = entitySelector(selector)
+    const sight = sightList(visible)
     const { profile, state } = this.#requireOnline(name)
-    return { ...this.#status(profile), entity: state.session.interactEntity({ runtimeId, type }) }
+    return { ...this.#status(profile),
+      entity: state.session.interactEntity({ runtimeId, type, ...(sight && { visible: new Set(sight) }) }) }
   }
 
-  attackEntity (name, selector = {}) {
+  attackEntity (name, selector = {}, visible = undefined) {
     const { runtimeId, type } = entitySelector(selector)
+    const sight = sightList(visible)
     const { profile, state } = this.#requireOnline(name)
-    return { ...this.#status(profile), entity: state.session.attackEntity({ runtimeId, type }) }
+    return { ...this.#status(profile),
+      entity: state.session.attackEntity({ runtimeId, type, ...(sight && { visible: new Set(sight) }) }) }
   }
 
   dismount (name, exit = undefined) {

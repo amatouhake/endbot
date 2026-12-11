@@ -297,6 +297,31 @@ test('light profiles and large group batches fit the control protocol', async t 
   assert.equal(batch.result.results[5].result.identityId, profiles[5].identityId)
 })
 
+test('sight lists travel with an entity action, a one-shot and the sight request', async () => {
+  const token = 'a'.repeat(43)
+  const calls = []
+  const lifecycle = {
+    sight: (name, report) => { calls.push(['sight', name, report]); return { name, current: true } },
+    action: (...args) => { calls.push(['action', ...args]); return { name: args[0] } },
+    attackEntity: (...args) => { calls.push(['attackEntity', ...args]); return { name: args[0] } },
+    interactEntity: (...args) => { calls.push(['interactEntity', ...args]); return { name: args[0] } }
+  }
+  const server = new ControlServer({ host: '127.0.0.1', port: 0, token, lifecycle })
+  await server.listen()
+  test.after(() => server.close())
+  const call = (method, params) => request(server.port, { version: 1, id: method, token, method, params })
+  assert.equal((await call('sight', { name: 'Alice', action: 'attack', job: 7, visible: ['20'] })).result.current, true)
+  await call('action', { name: 'Alice', action: 'attack', mode: 'continuous', target: { type: 'cow' }, visible: ['20'] })
+  await call('attackEntity', { name: 'Alice', type: 'cow', visible: [] })
+  await call('interactEntity', { name: 'Alice', runtimeId: '20' })
+  assert.deepEqual(calls, [
+    ['sight', 'Alice', { action: 'attack', job: 7, visible: ['20'] }],
+    ['action', 'Alice', 'attack', 'continuous', undefined, undefined, undefined, { type: 'cow' }, undefined, ['20']],
+    ['attackEntity', 'Alice', { runtimeId: undefined, type: 'cow' }, []],
+    ['interactEntity', 'Alice', { runtimeId: '20', type: undefined }, undefined]
+  ])
+})
+
 test('supply passes a job and its one click to the lifecycle', async () => {
   const token = 'a'.repeat(43)
   const calls = []

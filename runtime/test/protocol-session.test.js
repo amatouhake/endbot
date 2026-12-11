@@ -1045,6 +1045,74 @@ test('attack @selector turns to the entity and left-clicks it within melee reach
   assert.equal(transaction.packet.transaction.transaction_data.entity_runtime_id, 70n)
 })
 
+const attackClicks = queued => queued.filter(entry => entry.name === 'inventory_transaction' &&
+  entry.packet.transaction.transaction_data?.action_type === 'attack')
+  .map(entry => String(entry.packet.transaction.transaction_data.entity_runtime_id))
+
+test('an entity in reach that the sight list leaves out is refused as blocked', async t => {
+  // #306 B3: the controller reports what the Bot sees; the runtime still applies the reach.
+  const queued = []
+  const { session, add } = await entitySession(t, queued)
+  add(70n, 'minecraft:zombie', { x: 0, y: 64, z: 2 })
+  add(71n, 'minecraft:zombie', { x: 0, y: 64, z: 3 })
+  add(72n, 'minecraft:zombie', { x: 0, y: 64, z: 5.5 })
+  const blocked = error => error.code === 'blocked' && /Target is blocked by another block/.test(error.message)
+  assert.throws(() => session.attackEntity({ runtimeId: '70', visible: new Set(['71']) }), blocked)
+  assert.throws(() => session.attackEntity({ type: 'zombie', visible: new Set() }), blocked)
+  assert.throws(() => session.interactEntity({ type: 'zombie', visible: new Set(['99']) }), blocked)
+  // Reach and a missing match keep their own answers.
+  assert.throws(() => session.attackEntity({ runtimeId: '72', visible: new Set(['72']) }), /out of reach/)
+  assert.throws(() => session.attackEntity({ type: 'cow', visible: new Set(['70']) }), /No matching entity within reach/)
+  // The nearest one in sight is chosen, past a nearer hidden one.
+  assert.equal(session.attackEntity({ type: 'zombie', visible: new Set(['71']) }).runtimeId, '71')
+  await until(() => attackClicks(queued).length === 1)
+  assert.deepEqual(attackClicks(queued), ['71'])
+})
+
+test('a sighted repeat strikes only what is reported in sight, as fast as an unsighted one', async t => {
+  const queued = []
+  const { session, inputs, add } = await entitySession(t, queued)
+  add(70n, 'minecraft:zombie', { x: 0, y: 64, z: 2 })
+  add(71n, 'minecraft:zombie', { x: 0, y: 64, z: 3 })
+  const start = visible => {
+    inputs.setAction('attack', 'continuous', undefined, undefined, undefined, { type: 'minecraft:zombie' },
+      undefined, undefined, visible)
+    session.applyInputs(inputs)
+    return inputs.actionRevision('attack')
+  }
+  // Swings per tick over 30 ticks; the controller renews the list as its poll would.
+  const pace = async job => {
+    const from = { tick: inputs.tick, clicks: attackClicks(queued).length }
+    await until(() => {
+      if (job !== undefined) inputs.renewSight('attack', job, ['71'])
+      return inputs.tick >= from.tick + 30
+    })
+    return (attackClicks(queued).length - from.clicks) / (inputs.tick - from.tick)
+  }
+  const job = start(['71'])
+  await until(() => attackClicks(queued).length >= 3)
+  const sighted = await pace(job)
+  assert.ok(attackClicks(queued).every(id => id === '71'))
+
+  // Nothing in sight: the repeat keeps running and swings at nothing.
+  inputs.renewSight('attack', job, [])
+  const tick = inputs.tick
+  await until(() => inputs.tick >= tick + 3)
+  const held = attackClicks(queued).length
+  await until(() => inputs.tick >= tick + 13)
+  assert.equal(attackClicks(queued).length, held)
+  assert.equal(inputs.actionRevision('attack'), job)
+  inputs.renewSight('attack', job, ['70'])
+  await until(() => attackClicks(queued).at(-1) === '70')
+  assert.equal(attackClicks(queued).at(-1), '70')
+
+  // The same repeat without a sight list: the pace is the same.
+  start(undefined)
+  await until(() => attackClicks(queued).at(-1) === '70' && inputs.tick > tick + 20)
+  const plain = await pace()
+  assert.ok(sighted > 0 && Math.abs(sighted - plain) < 0.15, `sighted ${sighted}, plain ${plain}`)
+})
+
 test('a counted targeted interact alternates between matches and stops after the count', async t => {
   const queued = []
   const { session, inputs, add } = await entitySession(t, queued)

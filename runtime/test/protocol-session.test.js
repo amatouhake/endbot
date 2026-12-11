@@ -1114,6 +1114,37 @@ test('a sighted repeat strikes only what is reported in sight, as fast as an uns
   assert.ok(sighted >= 3 && Math.abs(sighted - plain) <= 1, `sighted ${sighted}, plain ${plain}`)
 })
 
+test('a sighted repeat keeps its pace when every click changes the held item', async t => {
+  // With a weapon BDS reports the worn item after each hit, which ends the wait for it: the repeat then
+  // clicks far more often than the 10-tick settle allows, and a sight list must not slow that either.
+  const queued = []
+  const { session, inputs, client, add } = await entitySession(t, queued)
+  add(70n, 'minecraft:zombie', { x: 0, y: 64, z: 2 })
+  let seen = 0
+  let wear = 0
+  const pace = async visible => {
+    inputs.setAction('attack', 'continuous', undefined, undefined, undefined, { type: 'minecraft:zombie' },
+      undefined, undefined, visible)
+    session.applyInputs(inputs)
+    const job = inputs.actionRevision('attack')
+    await until(() => attackClicks(queued).length > seen)
+    const from = { tick: inputs.tick, clicks: attackClicks(queued).length }
+    await until(() => {
+      if (attackClicks(queued).length > seen) {
+        seen = attackClicks(queued).length
+        client.emit('inventory_slot', { window_id: 'inventory', slot: 0,
+          item: { network_id: 7, count: 1, metadata: ++wear } })
+      }
+      if (visible) inputs.renewSight('attack', job, visible)
+      return inputs.tick >= from.tick + 40
+    })
+    return attackClicks(queued).length - from.clicks
+  }
+  const sighted = await pace(['70'])
+  const plain = await pace(undefined)
+  assert.ok(sighted >= 8 && Math.abs(sighted - plain) <= 2, `sighted ${sighted}, plain ${plain}`)
+})
+
 test('a counted targeted interact alternates between matches and stops after the count', async t => {
   const queued = []
   const { session, inputs, add } = await entitySession(t, queued)

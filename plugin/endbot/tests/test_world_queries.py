@@ -70,11 +70,14 @@ class WorldQueryTests(unittest.TestCase):
         # #306 B3. The Bot's eyes are at (0.5, 65.62, 0.5); the cow stands three blocks ahead along +Z.
         cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
         self.assertEqual(self.sight({}, [cow]), ["9"])
-        for name in ("stone", "glass", "oak_leaves", "ice", "chest", "soul_sand", "endbot_unknown_block"):
+        # Flowering leaves and the chorus flower fill their cell, whatever their names share with plants.
+        for name in ("stone", "glass", "oak_leaves", "ice", "chest", "soul_sand", "azalea_leaves_flowered",
+                     "flowering_azalea", "chorus_flower", "endbot_unknown_block"):
             with self.subTest(stops=name):
                 self.assertEqual(self.sight({(0, 64, 2): name, (0, 65, 2): name}, [cow]), [])
         for name in ("oak_fence", "cobblestone_wall", "oak_slab", "oak_stairs", "glass_pane", "iron_bars",
-                     "iron_door", "trapdoor", "water", "short_grass", "torch"):
+                     "iron_door", "trapdoor", "water", "lava", "short_grass", "torch", "snow_layer", "ladder",
+                     "poppy", "rail"):
             with self.subTest(passes=name):
                 self.assertEqual(self.sight({(0, 64, 2): name, (0, 65, 2): name}, [cow]), ["9"])
 

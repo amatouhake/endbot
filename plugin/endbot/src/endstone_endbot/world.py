@@ -113,10 +113,13 @@ def _aim_through(block_type: str) -> bool:
 
 
 def _strike_through(block_type: str) -> bool:
-    """A hit or a click on an entity passes it (#306 B3): whatever a named block's line passes, and partial
-    shapes such as slabs, stairs, fences, walls, doors and panes, so a Bot outside a pen reaches the animals in
-    it. Blocks that fill their cell stop it: stone, and also glass, leaves and ice. So does an unknown block."""
-    return _aim_through(block_type) or block_type in PARTIAL_SHAPE
+    """A hit or a click on an entity passes it (#306 B3): air, liquids, blocks without a collision box, and
+    partial shapes such as slabs, stairs, fences, walls, doors and panes, so a Bot outside a pen reaches the
+    animals in it. Blocks that fill their cell stop it: stone, and also glass, leaves and ice.
+
+    Only the generated table decides, not ``_passable``'s name parts: those would let flowering leaves through.
+    A block the table does not name therefore stops it."""
+    return block_type in NON_MINING_TARGETS or block_type in NO_COLLISION or block_type in PARTIAL_SHAPE
 
 
 # How far past the runtime's own entity reach an entity is still checked: the two sides do not see an entity at

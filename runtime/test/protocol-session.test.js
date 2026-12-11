@@ -1080,17 +1080,18 @@ test('a sighted repeat strikes only what is reported in sight, as fast as an uns
     session.applyInputs(inputs)
     return inputs.actionRevision('attack')
   }
-  // Swings per tick over 30 ticks; the controller renews the list as its poll would.
+  // Swings in 40 ticks; the controller renews the list as its poll would. With nothing in the hand to
+  // change, a repeated click settles for CLICK_SETTLE_TICKS, so this is about four swings either way.
   const pace = async job => {
     const from = { tick: inputs.tick, clicks: attackClicks(queued).length }
     await until(() => {
       if (job !== undefined) inputs.renewSight('attack', job, ['71'])
-      return inputs.tick >= from.tick + 30
+      return inputs.tick >= from.tick + 40
     })
-    return (attackClicks(queued).length - from.clicks) / (inputs.tick - from.tick)
+    return attackClicks(queued).length - from.clicks
   }
   const job = start(['71'])
-  await until(() => attackClicks(queued).length >= 3)
+  await until(() => attackClicks(queued).length >= 1)
   const sighted = await pace(job)
   assert.ok(attackClicks(queued).every(id => id === '71'))
 
@@ -1110,7 +1111,7 @@ test('a sighted repeat strikes only what is reported in sight, as fast as an uns
   start(undefined)
   await until(() => attackClicks(queued).at(-1) === '70' && inputs.tick > tick + 20)
   const plain = await pace()
-  assert.ok(sighted > 0 && Math.abs(sighted - plain) < 0.15, `sighted ${sighted}, plain ${plain}`)
+  assert.ok(sighted >= 3 && Math.abs(sighted - plain) <= 1, `sighted ${sighted}, plain ${plain}`)
 })
 
 test('a counted targeted interact alternates between matches and stops after the count', async t => {

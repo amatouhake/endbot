@@ -153,6 +153,9 @@ class Runtime:
         if operation == "stop":
             self.actions.clear()
             self.inputs.clear()
+        if operation == "sight":
+            state = self.actions.get(params["action"])
+            return {**self.status(), "current": bool(state) and state["job"] == params["job"]}
         if operation == "supply":
             state = self.actions.get("interact")
             current = bool(state) and state["job"] == params["job"]
@@ -166,11 +169,22 @@ class Runtime:
     def supplied(self):
         return [params for operation, params in self.calls if operation == "supply"]
 
+    def sighted(self):
+        return [params for operation, params in self.calls if operation == "sight"]
+
 
 class World:
     def __init__(self):
         self.requests = []
         self.result = {"block": {"blockPosition": [1, 64, 2], "blockRuntimeId": 42, "face": 1}}
+        # What entity_sight answers for every Bot asked about, and each call's identities.
+        self.visible, self.sights, self.blind = ["9"], [], False
+
+    def entity_sight(self, identities):
+        self.sights.append(list(identities))
+        if self.blind:
+            raise RuntimeError("the world link is down")
+        return {identity: list(self.visible) for identity in identities}
 
     def block_info(self, identity, coordinates):
         return {"x": 4, "y": 63, "z": -2, "type": "minecraft:lever", "states": {}}
@@ -287,7 +301,68 @@ class InteractJobTests(unittest.TestCase):
         self.poll()
         self.assertEqual(len(self.world.requests), 1)
 
+    def test_an_entity_repeat_starts_with_what_the_bot_sees_and_is_told_again_on_every_poll(self):
+        # #306 B3: the first sight list goes with the start, so the first swing waits for no poll.
+        self.world.visible = ["9", "12"]
+        result = self.service.execute(["Alice", "attack", "@zombie", "continuous"], self.source)
+        self.assertIn("attack @zombie continuous started", result.messages[0])
+        started = [params for operation, params in self.runtime.calls if operation == "action"][-1]
+        self.assertEqual((started["target"], started["visible"]), ({"type": "minecraft:zombie"}, ["9", "12"]))
+        job = self.runtime.actions["attack"]["job"]
+        # Every poll, not one in ENTITY_WATCH_POLLS, and with what the world sees then.
+        self.world.visible = []
+        self.assertEqual(self.poll(), [])
+        self.world.visible = ["12"]
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(self.runtime.sighted(), [
+            {"name": "Alice", "action": "attack", "job": job, "visible": []},
+            {"name": "Alice", "action": "attack", "job": job, "visible": ["12"]}])
+        self.assertEqual(self.world.sights, [[IDENTITY]] * 3)
+        self.assertEqual(self.runtime.supplied(), [])  # the runtime aims by itself, as before
+
+    def test_a_sighted_entity_repeat_says_once_that_it_waits_and_stays_followed(self):
+        self.service.execute(["Alice", "interact", "@cow", "interval", "20"], self.source)
+        self.assertEqual(self.poll(), [])
+        self.runtime.actions["interact"]["waiting"] = True
+        self.assertEqual(self.poll(), [(self.source, "info",
+                                        "Endbot: Alice: interact @cow is waiting: nothing to act on in reach")])
+        before = len(self.runtime.sighted())
+        self.assertEqual([notice for _ in range(3) for notice in self.poll()], [])
+        # The job needs its sight for as long as it runs: the reports go on.
+        self.assertEqual(len(self.runtime.sighted()), before + 3)
+        # A job that ended in the runtime is forgotten, without a notice.
+        self.runtime.actions.clear()
+        self.assertEqual(self.poll(), [])
+        asked = len(self.runtime.calls)
+        self.assertEqual(self.poll(), [])
+        self.assertEqual(len(self.runtime.calls), asked)
+
+    def test_a_world_that_cannot_answer_leaves_the_repeat_to_its_lease(self):
+        self.service.execute(["Alice", "attack", "@9", "continuous"], self.source)
+        self.world.blind = True
+        # No sight to report: nothing is sent, so the runtime's list goes stale and the repeat waits. The look
+        # once a second still follows the job.
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.runtime.sighted(), [])
+        self.assertEqual([operation for operation, _ in self.runtime.calls].count("status"), 2)
+        self.runtime.actions.clear()  # the runtime ended it: controller timed out
+        self.assertEqual(self.look(), [])
+        asked = len(self.runtime.calls)
+        self.assertEqual(self.look(), [])
+        self.assertEqual(len(self.runtime.calls), asked)
+
+    def test_one_world_call_serves_every_entity_repeat_of_a_poll(self):
+        self.service.execute(["Alice", "attack", "@zombie", "continuous"], self.source)
+        self.service.execute(["Alice", "interact", "@cow", "interval", "20"], self.source)
+        self.service.execute(["Alice", "interact", "chest", "interval", "20"], self.source)  # replaces the cow job
+        self.world.sights.clear()
+        self.poll()
+        self.assertEqual(self.world.sights, [[IDENTITY]])
+        self.assertEqual([params["action"] for params in self.runtime.sighted()], ["attack"])
+
     def test_an_entity_repeat_that_finds_nothing_says_so_once(self):
+        # Without a world nothing reports a sight, and the runtime keeps the job by itself.
+        self.service = PlainCommandService(self.runtime, None)
         self.service.execute(["Alice", "attack", "@9", "continuous"], self.source)
 
         def look(authorize=lambda _: True):

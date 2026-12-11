@@ -68,6 +68,9 @@ class World:
     def teleport(self, identity, parameters, sender):
         return "Overworld 1.00 64.00 2.00"
 
+    def entity_sight(self, identities):
+        return {identity: [] for identity in identities}
+
 
 class JobFinishedTests(unittest.TestCase):
     def setUp(self):

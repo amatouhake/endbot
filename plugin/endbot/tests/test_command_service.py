@@ -78,6 +78,12 @@ class FakeWorld:
         self.look_senders = []
         # The BDS rotation observe() reports, or None for a Bot BDS does not have (BOT-029 waits for it).
         self.rotation = None
+        # entity_sight: each call's identities, what every Bot sees, and the Bots the world does not hold.
+        self.sights, self.visible, self.absent = [], ["9"], set()
+
+    def entity_sight(self, identities):
+        self.sights.append(list(identities))
+        return {identity: list(self.visible) for identity in identities if identity not in self.absent}
 
     def default_spawn(self, sender):
         if getattr(sender, "is_console", False):

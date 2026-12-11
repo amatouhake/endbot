@@ -103,6 +103,21 @@ def _mining_target(mining) -> dict | None:
     return {"x": position[0], "y": position[1], "z": position[2], "type": mining.get("blockName")}
 
 
+def sighted_repeat(parameters: dict) -> bool:
+    """A repeating attack or interaction on a chosen entity (#306 B3): its controller reports the Bot's line of
+    sight, with the start and on every input poll. A supplied target is clicked by the controller itself."""
+    target = parameters.get("target")
+    return (isinstance(target, dict) and not target.get("supplied")
+            and parameters.get("mode") in {"continuous", "interval"})
+
+
+def blocked_target() -> LocalizedError:
+    """The refusal of an entity in reach that a block hides, with the outcome code blocks use (BOT-028)."""
+    error = LocalizedError("Target is blocked by another block")
+    error.code = "blocked"
+    return error
+
+
 def error_code(error: BaseException) -> str:
     """The outcome code for an error that ended an operation."""
     if isinstance(error, OwnershipRefused):
@@ -1587,13 +1602,16 @@ class BotCommandService:
         notices = []
         with self._mining_lock:
             watches = tuple(self._input_watches.items())
-        # An entity repeat needs no click and no lease: one look a second is enough to see it wait.
+        # An entity repeat needs no click. With a world its controller reports the Bot's line of sight on every
+        # poll (#306 B3), in one world call for all of them; without one a look a second is enough to see it wait.
         self._input_polls += 1
         look = self._input_polls % ENTITY_WATCH_POLLS == 0
+        sights = self._entity_sights([entry[1] for _, entry in watches if entry[5] is None])
         requests, pending = [], []
         for key, entry in watches:
             name, identity, channel, job, source, target, area, _ = entry
-            if target is None and not look:
+            visible = sights.get(identity) if target is None else None
+            if target is None and visible is None and not look:
                 continue
             try:
                 if target is not None and not authorize(source):
@@ -1606,7 +1624,11 @@ class BotCommandService:
                     if self._end_input_watch(key, entry, "the Bot became private"):
                         notices.append(self._input_notice(entry, "the Bot became private"))
                     continue
-                if target is None:
+                if visible is not None:
+                    # Renews the job's sight in the runtime; a job without one answers the same way.
+                    status = self.control.request("sight", name=name, action=channel, job=job, visible=visible)
+                    current = status.get("current") is True
+                elif target is None:
                     status = self.control.request("status", name=name)
                     current = self.input_job(status, channel) == job
                 else:
@@ -1618,7 +1640,12 @@ class BotCommandService:
                     self._take_input_watch(key, entry)
                     continue
                 state = ((status.get("inputs") or {}).get("actions") or {}).get(channel) or {}
-                if target is None:
+                if target is None and self.world is not None:
+                    # Said once; the watch stays, because the job needs its sight for as long as it runs.
+                    if state.get("waiting") and self._input_waiting.get(key, (None,))[0] is not entry:
+                        self._input_waiting[key] = (entry, WAITING_NOTICE_POLLS, True)
+                        notices.append(self._input_waiting_notice(entry))
+                elif target is None:
                     # Said once, then the runtime keeps the job by itself.
                     if state.get("waiting") and self._take_input_watch(key, entry):
                         notices.append(self._input_waiting_notice(entry))
@@ -1750,6 +1777,31 @@ class BotCommandService:
             except (RuntimeError, ValueError):
                 pass
         return notices
+
+    def _entity_sights(self, identities) -> dict:
+        """What each of these Bots can strike now, as ``{identity: [runtime ID, ...]}`` (#306 B3).
+
+        Empty without a world, and when the world cannot answer: the runtime stops trusting a sight list after
+        a second, so a repeat then waits, and ends when no report reaches it for its lease.
+        """
+        identities = list(dict.fromkeys(identities))
+        if self.world is None or not identities:
+            return {}
+        try:
+            sights = self.world.entity_sight(identities)
+        except Exception:  # noqa: BLE001 - the next poll asks again; the runtime's own lease covers a long gap
+            return {}
+        if not isinstance(sights, dict):
+            return {}
+        return {identity: [str(value) for value in visible] for identity, visible in sights.items()
+                if isinstance(visible, list)}
+
+    def _entity_sight(self, identity: str) -> list[str]:
+        """The runtime IDs this Bot can strike now, for an entity action that starts (#306 B3)."""
+        sights = self.world.entity_sight([identity])
+        if not isinstance(sights, dict) or not isinstance(sights.get(identity), list):
+            raise ValueError("Bot is not present in the world")
+        return [str(value) for value in sights[identity]]
 
     def _watch_input(self, name, identity, channel, job, source, label, target=None, area=None) -> None:
         with self._mining_lock:
@@ -2307,7 +2359,7 @@ class BotCommandService:
                 fields.append(tr(lang, "named {name}", name=entity["nameTag"]))
             return CommandResult(True, (reply(f"{DIM} | {RESET}".join(fields), result["name"]),),
                                  data={"name": result["name"], "entity": entity})
-        loop = None
+        loop, in_crosshair = None, False
         if command.operation == "interact" and command.parameters.get("mode") in {"continuous", "interval"}:
             # A repeating block interaction runs as an interact job in the runtime; poll_inputs clicks for it.
             command, loop = self._interact_loop(command, control)
@@ -2317,6 +2369,8 @@ class BotCommandService:
             status = control.request("status", name=command.name)
             seen = self.world.target(status["identityId"])
             if seen["kind"] == "entity":
+                # The crosshair's own ray found it, so it is not checked again below.
+                in_crosshair = True
                 command = BotCommand("interact", command.name, {"entity": "id",
                                                                 "runtimeId": seen["entity"]["runtimeId"]})
             elif seen["kind"] == "block":
@@ -2328,7 +2382,17 @@ class BotCommandService:
         if command.operation in {"interact", "attack"} and "entity" in command.parameters:
             selector = {key: command.parameters[key] for key in ("runtimeId", "type") if key in command.parameters}
             method = "attackEntity" if command.operation == "attack" else "interactEntity"
-            result = control.request(method, name=command.name, **selector)
+            sight = {}
+            if self.world is not None and not in_crosshair:
+                # A chosen entity needs a line that no filling block stops (#306 B3); the runtime applies the
+                # reach and picks the nearest one in sight.
+                sight = {"visible": self._entity_sight(control.request("status", name=command.name)["identityId"])}
+            try:
+                result = control.request(method, name=command.name, **selector, **sight)
+            except RuntimeControlError as error:
+                if error.code == "blocked":
+                    raise blocked_target() from error
+                raise
             entity = result["entity"]
             template = ("attack on {entity} @{id} requested" if command.operation == "attack"
                         else "interaction with {entity} @{id} requested")
@@ -2490,7 +2554,12 @@ class BotCommandService:
                 self.jobs.superseding(
                     command.name, "move" if command.operation == "move" else command.parameters.get("action"),
                     lambda: self.control.request("status", name=command.name))
-            result = control.request(command.operation, name=command.name, **command.parameters)
+            sight = {}
+            if (command.operation == "action" and self.world is not None and sighted_repeat(command.parameters)
+                    and not getattr(control, "replay", False)):
+                # The first sight list goes with the start, so the first swing does not wait for a poll.
+                sight = {"visible": self._entity_sight(control.request("status", name=command.name)["identityId"])}
+            result = control.request(command.operation, name=command.name, **command.parameters, **sight)
         name = result.get("name", command.name)
         state = Text(result.get("connectionState", command.operation))
         parameters = command.parameters

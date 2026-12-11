@@ -484,6 +484,9 @@ class SelectorCommandTests(unittest.TestCase):
         def target(self, identity):
             return self.seen
 
+        def entity_sight(self, identities):
+            return {identity: ["9", "12"] for identity in identities}
+
         def reachable_block(self, identity, block_type, reach):
             self.reach = (block_type, reach)
             return [1, 64, 2]
@@ -504,9 +507,51 @@ class SelectorCommandTests(unittest.TestCase):
         service = PlainCommandService(control, self.World(entity_view))
         self.assertEqual(service.execute(["Alice", "attack", "@zombie"]).messages,
                          ("Endbot: Alice: attack on zombie @9 requested",))
-        self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie"}))
+        # #306 B3: a chosen entity goes with what the Bot sees; the crosshair's own ray needs no second check.
+        self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie",
+                                                              "visible": ["9", "12"]}))
+        service.execute(["Alice", "interact", "@9"])
+        self.assertEqual(control.calls[-1], ("interactEntity", {"name": "Alice", "runtimeId": "9",
+                                                                "visible": ["9", "12"]}))
         service.execute(["Alice", "interact"])
         self.assertEqual(control.calls[-1], ("interactEntity", {"name": "Alice", "runtimeId": "9"}))
+        # Without a world nothing can be checked, and the action goes out as before.
+        PlainCommandService(control).execute(["Alice", "attack", "@zombie"])
+        self.assertEqual(control.calls[-1], ("attackEntity", {"name": "Alice", "type": "minecraft:zombie"}))
+
+    def test_an_entity_behind_a_block_is_refused_as_blocked(self):
+        from endbot_core.control import RuntimeControlError
+
+        class Hidden(self.Control):
+            def request(self, method, **params):
+                if method in {"interactEntity", "attackEntity"}:
+                    self.calls.append((method, params))
+                    raise RuntimeControlError("blocked", "Target is blocked by another block")
+                return super().request(method, **params)
+
+        for operation in ("attack", "interact"):
+            for lang, text in (("en", "Target is blocked by another block"),
+                               ("ja", "対象がほかのブロックにさえぎられています")):
+                with self.subTest(operation=operation, lang=lang):
+                    service = PlainCommandService(Hidden(), self.World(None))
+                    sender = None if lang == "en" else SimpleNamespace(language="ja")
+                    result = service.execute(["Alice", operation, "@zombie"], sender)
+                    self.assertFalse(result.accepted)
+                    self.assertEqual(result.code, "blocked")
+                    self.assertIn(text, strip_colors(result.messages[0]))
+
+    def test_a_bot_the_world_does_not_hold_cannot_start_an_entity_action(self):
+        class Empty(self.World):
+            def entity_sight(self, identities):
+                return {}
+
+        control = self.Control()
+        for arguments in (["attack", "@zombie"], ["interact", "@9"], ["attack", "@zombie", "continuous"]):
+            with self.subTest(arguments=arguments):
+                result = PlainCommandService(control, Empty(None)).execute(["Alice", *arguments])
+                self.assertFalse(result.accepted)
+                self.assertIn("Bot is not present in the world", strip_colors(result.messages[0]))
+        self.assertFalse([call for call in control.calls if call[0] in {"attackEntity", "interactEntity", "action"}])
         block_view = {"kind": "block", "entity": None, "distance": 2.0,
                       "block": {"x": 1, "y": 64, "z": 2, "face": "up", "type": "minecraft:chest"}}
         world_view = self.World(block_view)

@@ -1028,11 +1028,14 @@ export class BedrockSession extends EventEmitter {
 
   #failPacket (name, error) {
     const failure = new Error(`Could not handle the ${name} packet: ${error?.message ?? error}`, { cause: error })
-    // The one place the cause is kept: the status carries only the message.
-    process.stderr.write(`${JSON.stringify({
-      event: 'endbot_session_error', bot: this.profile.name, packet: name, error: failure.message,
-      stack: String(error?.stack ?? error)
-    })}\n`)
+    // The one place the cause is kept: the status carries only the message. Only the first failure of a session is
+    // written: until the transport closes, a packet that comes every tick would write a line each time.
+    if (!this.failureCloseRequested && !this.transportClosed) {
+      process.stderr.write(`${JSON.stringify({
+        event: 'endbot_session_error', bot: this.profile.name, packet: name, error: failure.message,
+        stack: String(error?.stack ?? error)
+      })}\n`)
+    }
     this.#fail(failure)
     return failure
   }

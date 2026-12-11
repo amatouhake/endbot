@@ -339,6 +339,46 @@ test('hotbar interaction and drop target only the named live session', async () 
   assert.deepEqual(sessions[1].drops, [])
 })
 
+test('an error after the login closes that session before the Bot connects again', async () => {
+  // #306 Q-B3i: the session was dropped while still open, and the retry joined beside it as "Alice(2)".
+  const events = []
+  class Failing extends FakeSession {
+    async connect () { events.push('connect') }
+    async disconnect (reason) { events.push(`disconnect: ${reason}`) }
+    applyInputs (inputs) {
+      if (events.filter(event => event === 'connect').length === 1) throw new Error('inputs could not be attached')
+      super.applyInputs(inputs)
+    }
+  }
+  const sessions = []
+  const { lifecycle } = fixture({
+    sessionFactory: profile => { const session = new Failing(profile); sessions.push(session); return session }
+  })
+  lifecycle.spawn('Alice')
+  await until(() => lifecycle.status('Alice').connectionState === 'reconnecting')
+  assert.equal(lifecycle.status('Alice').lastError, 'inputs could not be attached')
+  await until(() => lifecycle.status('Alice').connectionState === 'online')
+  assert.deepEqual(events, ['connect', 'disconnect: Endbot session error', 'connect'])
+  assert.equal(sessions.length, 2)
+  await lifecycle.close()
+})
+
+test('an error after the login whose session does not close leaves the Bot failed, not doubled', async () => {
+  class Stuck extends FakeSession {
+    async disconnect () { throw new Error('the transport did not close') }
+    applyInputs () { throw new Error('inputs could not be attached') }
+  }
+  const sessions = []
+  const { lifecycle } = fixture({
+    sessionFactory: profile => { const session = new Stuck(profile); sessions.push(session); return session }
+  })
+  lifecycle.spawn('Alice')
+  await until(() => lifecycle.status('Alice').connectionState === 'failed')
+  assert.match(lifecycle.status('Alice').lastError, /^Failed to close session: the transport did not close/)
+  await wait(40)
+  assert.equal(sessions.length, 1)
+})
+
 test('unexpected disconnect reconnects with the same identity', async () => {
   const { lifecycle, sessions } = fixture()
   const spawned = await lifecycle.spawn('Alice')

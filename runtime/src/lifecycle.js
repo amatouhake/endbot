@@ -543,11 +543,13 @@ export class BotLifecycle extends EventEmitter {
     state.handledGeneration = undefined
     this.sessions.set(profile.identityId, state)
     this.emit('state', this.#status(profile))
+    let loggedIn = false
     try {
       const session = this.sessionFactory(profile)
       state.session = session
       session.once('close', error => this.#disconnected(profile.identityId, generation, session, error))
       await session.connect()
+      loggedIn = true
       const currentProfile = this.store.getById(profile.identityId)
       if (!this.#mayConnect(currentProfile, generation) || this.sessions.get(profile.identityId)?.session !== session) {
         try { await session.disconnect('superseded session') } catch {}
@@ -560,6 +562,18 @@ export class BotLifecycle extends EventEmitter {
       session.applyInputs(state.inputs)
       this.emit('state', this.#status(currentProfile))
     } catch (error) {
+      // A connect that fails has closed its transport. An error after the login has not: the session is closed
+      // first, or the next attempt would join beside it under a second name.
+      if (loggedIn && state.session && this.sessions.get(profile.identityId) === state) {
+        try {
+          await state.session.disconnect('Endbot session error')
+        } catch (closeError) {
+          state.state = 'failed'
+          state.lastError = `Failed to close session: ${String(closeError.message ?? closeError)}`
+          this.emit('state', this.#status(profile))
+          return
+        }
+      }
       this.#disconnected(profile.identityId, generation, state.session, error)
     }
   }

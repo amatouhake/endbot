@@ -363,8 +363,10 @@ test('a packet handler that throws fails its own session and not the process', a
   assert.deepEqual([errors[0].event, errors[0].bot, errors[0].packet], ['endbot_session_error', 'Alice', 'item_registry'])
   assert.match(errors[0].error, /^Could not handle the item_registry packet: /)
   assert.match(errors[0].stack, /TypeError/)
-  // A second bad packet before the transport closes asks for no second close.
-  await sessionErrors(() => assert.doesNotThrow(() => client.emit('inventory_slot', null)))
+  // A second bad packet before the transport closes asks for no second close and writes no second line:
+  // a packet that comes every tick must not fill the log.
+  const later = await sessionErrors(() => assert.doesNotThrow(() => client.emit('inventory_slot', null)))
+  assert.deepEqual(later, [])
   assert.deepEqual(closeRequests, ['Endbot protocol error'])
 
   // The session reports its end with the first cause, which the lifecycle shows and reconnects after.

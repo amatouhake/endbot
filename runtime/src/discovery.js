@@ -44,13 +44,16 @@ export async function discoverServer ({
         reject(new ServerDiscoveryError({ serverName, levelName }, [...seen.values()]))
       }, timeoutMs)
       client.on('pong', packet => {
+        // Anything on the LAN can answer. An answer that cannot be read is passed over: thrown on from here, it
+        // would end the runtime process with every Bot.
         let advertisement
+        let networkId
         try {
           advertisement = protocol.NethernetServerAdvertisement.fromBuffer(Buffer.from(packet.data, 'hex'))
+          networkId = BigInt(packet.sender_id)
         } catch {
           return
         }
-        const networkId = BigInt(packet.sender_id)
         seen.set(networkId.toString(), describe(advertisement))
         if (advertisement.motd === serverName && advertisement.levelName === levelName) {
           clearTimeout(timer)

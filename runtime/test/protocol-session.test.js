@@ -327,6 +327,71 @@ test('client errors retain session ownership until transport closure', async t =
   assert.match(closures[0].message, /recoverable parser failure/)
 })
 
+// What the runtime wrote to stderr while `run` ran, parsed: its session errors.
+async function sessionErrors (run) {
+  const written = []
+  const write = process.stderr.write
+  process.stderr.write = chunk => { written.push(String(chunk)); return true }
+  try {
+    await run()
+  } finally {
+    process.stderr.write = write
+  }
+  return written.join('').split('\n').filter(Boolean).map(line => JSON.parse(line))
+}
+
+test('a packet handler that throws fails its own session and not the process', async t => {
+  // #306 Q-B3i: a throw inside the client's emit was an uncaught error, and ended the runtime with every Bot.
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const client = new EventEmitter()
+  const closeRequests = []
+  client.queue = () => {}
+  client.disconnect = () => {}
+  client.close = reason => closeRequests.push(reason)
+  const { session, connecting } = connectedSession(directory, client)
+  await turn()
+  client.emit('spawn')
+  await connecting
+  const closures = []
+  session.on('close', error => closures.push(error))
+
+  // An item registry without its list: the handler reads a property of undefined.
+  const errors = await sessionErrors(() => assert.doesNotThrow(() => client.emit('item_registry', {})))
+  assert.deepEqual(closeRequests, ['Endbot protocol error'])
+  assert.equal(errors.length, 1)
+  assert.deepEqual([errors[0].event, errors[0].bot, errors[0].packet], ['endbot_session_error', 'Alice', 'item_registry'])
+  assert.match(errors[0].error, /^Could not handle the item_registry packet: /)
+  assert.match(errors[0].stack, /TypeError/)
+  // A second bad packet before the transport closes asks for no second close.
+  await sessionErrors(() => assert.doesNotThrow(() => client.emit('inventory_slot', null)))
+  assert.deepEqual(closeRequests, ['Endbot protocol error'])
+
+  // The session reports its end with the first cause, which the lifecycle shows and reconnects after.
+  client.emit('close', 'protocol failure shutdown')
+  assert.equal(closures.length, 1)
+  assert.match(closures[0].message, /^Could not handle the item_registry packet: /)
+  assert.ok(closures[0].cause instanceof TypeError)
+})
+
+test('a spawn that cannot be handled fails the connection attempt', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const client = new EventEmitter()
+  const closeRequests = []
+  client.queue = name => { if (name === 'request_chunk_radius') throw new Error('the transport refused the packet') }
+  client.disconnect = () => {}
+  client.close = reason => closeRequests.push(reason)
+  const { connecting } = connectedSession(directory, client)
+  await turn()
+  const errors = await sessionErrors(async () => {
+    assert.doesNotThrow(() => client.emit('spawn'))
+    await assert.rejects(connecting, /^Error: Could not handle the spawn packet: the transport refused the packet$/)
+  })
+  assert.deepEqual(errors.map(error => error.packet), ['spawn'])
+  assert.deepEqual(closeRequests, ['Endbot protocol error'])
+})
+
 test('non-loopback servers are refused before client creation', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-protocol-session-'))
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }))

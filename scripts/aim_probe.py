@@ -304,10 +304,12 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     health, offset = cows()[0]["health"], len(log())
     started = reply("attack @cow continuous")
     struck = damaged(health, 4)
-    wait("a repeat behind stone says it waits", lambda: "is waiting" in log()[offset:], 15)
+    if not struck:
+        # A repeat that hits through the wall (an Endbot without the check) never waits.
+        wait("a repeat behind stone says it waits", lambda: "is waiting" in log()[offset:], 15)
     wall["attack_continuous"] = {"reply": started, "bds_damaged": struck, "still_running": job("attack") is not None,
-                                 "notice": next(row for row in log()[offset:].splitlines()
-                                                if "is waiting" in row)[-120:]}
+                                 "notice": next((row[-120:] for row in log()[offset:].splitlines()
+                                                 if "is waiting" in row), None)}
     reply("attack stop")
     # Glass fills its cell, so it stops the line like stone.
     prepare("glass-entity-attack", cow=2.0, boxed="glass")

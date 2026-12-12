@@ -130,8 +130,8 @@ STRIKE_MARGIN = 1.0
 STRIKE_HEIGHTS = (0.5, 1.0)
 # At most this many entities are reported for one Bot, nearest first.
 STRIKE_LIMIT = 256
-# What no attack aims at (the runtime's NON_TARGETS): left out before the limit, so drops and orbs piled at a
-# Bot's feet cannot crowd a mob out of its sight.
+# What `@nearest` skips (the runtime's NON_TARGETS): ranked after every other entity for the limit, so drops and
+# orbs piled at a Bot's feet cannot crowd a mob out of its sight, while `@fireball` or an ID can still name one.
 NON_TARGETS = frozenset({
     "minecraft:item", "minecraft:xp_orb", "minecraft:arrow", "minecraft:thrown_trident", "minecraft:snowball",
     "minecraft:egg", "minecraft:ender_pearl", "minecraft:fireball", "minecraft:small_fireball",
@@ -443,12 +443,12 @@ class EndstoneWorld:
             dimension = members[0][1].dimension
             # Players come from the server's own list, whether or not the dimension's entities hold them too.
             name = str(dimension.name)
-            actors = list({str(actor.runtime_id): (float(actor.location.x), float(actor.location.y),
-                                                   float(actor.location.z))
-                           for actor in (*(actor for actor in dimension.actors
-                                           if actor.type != "minecraft:player" and actor.type not in NON_TARGETS),
-                                         *(player for player in self.server.online_players
-                                           if str(player.location.dimension.name) == name))}.items())
+            actors = list({str(actor.runtime_id): ((float(actor.location.x), float(actor.location.y),
+                                                    float(actor.location.z)), lesser)
+                           for actor, lesser in (*((actor, actor.type in NON_TARGETS) for actor in dimension.actors
+                                                   if actor.type != "minecraft:player"),
+                                                 *((player, False) for player in self.server.online_players
+                                                   if str(player.location.dimension.name) == name))}.items())
             low, high = DIMENSION_HEIGHTS.get(str(dimension.name), (-64, 319))
             open_cells = {}
 
@@ -462,11 +462,12 @@ class EndstoneWorld:
 
             for identity, location, own in members:
                 eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
-                near = sorted((distance, runtime_id, feet) for runtime_id, feet in actors if runtime_id != own and (
+                near = sorted((lesser, distance, runtime_id, feet) for runtime_id, (feet, lesser) in actors
+                              if runtime_id != own and (
                     distance := math.dist(eye, (feet[0], feet[1] + STRIKE_HEIGHTS[0], feet[2]))
                 ) <= REACH + STRIKE_MARGIN)
                 sights[identity] = [
-                    runtime_id for _, runtime_id, (x, y, z) in near[:STRIKE_LIMIT]
+                    runtime_id for _, _, runtime_id, (x, y, z) in near[:STRIKE_LIMIT]
                     if any(self._open_line(eye, (x, y + height, z), passes) for height in STRIKE_HEIGHTS)]
         return sights
 

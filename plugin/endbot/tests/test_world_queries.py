@@ -101,6 +101,16 @@ class WorldQueryTests(unittest.TestCase):
         buried = {(0, 64, 2): "stone", (0, 65, 2): "stone"}
         self.assertEqual(self.sight(buried, [near]), [])
 
+    def test_entity_sight_ranks_drops_after_targets_for_the_limit_but_still_lists_them(self):
+        # Drops at the Bot's feet do not crowd out a cow a few blocks off; a fireball in reach can still be named.
+        drops = [actor(100 + index, "minecraft:item", 0.5, 64.0, 1.0) for index in range(300)]
+        cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)
+        seen = self.sight({}, [*drops, cow])
+        self.assertEqual(seen[0], "9")
+        self.assertEqual(len(seen), 256)
+        fireball = actor(8, "minecraft:fireball", 0.5, 65.0, 2.5)
+        self.assertEqual(self.sight({}, [fireball, cow]), ["9", "8"])
+
     def test_entity_sight_lists_other_players_by_the_same_line_and_never_the_bot_itself(self):
         # An attack without a target can pick a player. The Bot (runtime ID 1) is a player in its own reach.
         cow = actor(9, "minecraft:cow", 0.5, 64.0, 3.5)

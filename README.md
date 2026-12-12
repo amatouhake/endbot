@@ -111,12 +111,12 @@ clones a disposable tree to `build/endstone-patched`, applies the ordered patch 
 patched commit with the locked Endbot-local package version. It refuses to overwrite an existing output directory. To
 reuse a populated cache without network access, choose a new output and add `--offline`.
 
-To build and run all patched upstream tests on Linux:
+To build and run all patched upstream tests on Linux with the same Python tools as CI, use Python 3.12:
 
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --upgrade pip build cibuildwheel==3.4.1 conan ninja uv
+python -m pip install -c packaging/python-constraints.txt build cibuildwheel conan hatchling ninja uv
 cd build/endstone-patched
 conan install . --build=missing -pr:h ../../scripts/endstone-conan.profile
 . build/RelWithDebInfo/generators/conanbuild.sh
@@ -131,8 +131,8 @@ After the build, `python3 scripts/build_endstone_wheel.py` runs the pinned check
 manylinux container invokes Endstone's `auditwheel` repair command, and only the repaired wheel is written under
 `dist/endstone/`. CI inspects its ELF dependencies/loader paths and imports it in a clean Linux image.
 
-Build the shared core and plugin wheels with `python -m build --wheel core` and
-`python -m build --wheel plugin/endbot`; install them together with the repaired patched
+Build the shared core and plugin wheels with `python -m build --no-isolation --wheel core` and
+`python -m build --no-isolation --wheel plugin/endbot`; install them together with the repaired patched
 Endstone wheel. The plugin requires the exact Endbot-local package version, so pip cannot satisfy it with the official
 unpatched `0.11.16` wheel, and it requires the matching `endbot-core` wheel from the same build. The plugin registers the `/bot` tree, including the original `/bot ping`, and uses
 `endbot.command.control`. The permission defaults to false and is granted to authenticated controllers through

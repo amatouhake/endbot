@@ -17,6 +17,13 @@ classifiers = [
   "Programming Language :: Python :: 3",
 ]
 
+[project.optional-dependencies]
+web = [
+  "cryptography>=41",
+  "webauthn==3.0.1",
+  "websockets==17.4; python_version >= \"3.11\"",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/endbot_core", "src/endbotd"]
 

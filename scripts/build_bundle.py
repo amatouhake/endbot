@@ -35,6 +35,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_PATH = ROOT / "packaging" / "toolchain.lock.json"
+PYTHON_CONSTRAINTS = ROOT / "packaging" / "python-constraints.txt"
 ENDSTONE_LOCK_PATH = ROOT / "endstone.lock"
 
 PLATFORMS = ("windows-x86_64", "linux-x86_64")
@@ -217,20 +218,19 @@ def npm_supports_allow_remote(node: Path, npm_cli: Path) -> bool:
 
 def install_python_wheels(python: Path, endstone_wheel: Path | None, plugin_wheel: Path, core_wheel: Path, cli_wheel: Path, freeze_path: Path) -> None:
     # Install the release wheels themselves with no index so the exact local
-    # files win, then resolve their remaining third-party dependencies
-    # (the CLI needs cryptography; Endstone has its own) from the index
-    # without ever compiling: binary wheels only. The local wheel files are
-    # passed again so intra-bundle pins (the plugin's exact endstone and
-    # endbot-core pins, which are not on any index) resolve to the bundled wheels.
+    # files win, then install third-party binary wheels at the locked versions.
+    # Pass the local wheels again so the plugin's exact dependencies resolve
+    # against them, and request the web extra on the bundled core wheel.
     wheels = [str(wheel) for wheel in (endstone_wheel, plugin_wheel, core_wheel, cli_wheel) if wheel is not None]
     run(str(python), "-m", "pip", "install", "--no-index", "--no-deps", *wheels)
+    core_web = f"endbot-core[web] @ {core_wheel.resolve().as_uri()}"
     if endstone_wheel is not None:
-        run(str(python), "-m", "pip", "install", "--only-binary=:all:", *wheels)
+        targets = [str(endstone_wheel), str(plugin_wheel), core_web, str(cli_wheel)]
     else:
         # Local-validation path only (never CI): without the Endstone wheel
-        # the plugin's exact endstone pin cannot resolve, so only the CLI
-        # wheel's third-party dependencies are installed here.
-        run(str(python), "-m", "pip", "install", "--only-binary=:all:", str(core_wheel), str(cli_wheel))
+        # the plugin's exact endstone pin cannot resolve.
+        targets = [core_web, str(cli_wheel)]
+    run(str(python), "-m", "pip", "install", "--only-binary=:all:", "--constraint", str(PYTHON_CONSTRAINTS), *targets)
     completed = run(str(python), "-m", "pip", "freeze", capture=True)
     freeze_path.write_text(completed.stdout, encoding="utf-8")
 

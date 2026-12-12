@@ -10,3 +10,7 @@ plugin suite today because they exercise the same behaviour through the command 
 ```bash
 PYTHONPATH=plugin/endbot/src:core/src python3 -m unittest discover -s plugin/endbot/tests -v
 ```
+
+The operator bundle includes the `endbot-core[web]` extra. For an endbotd installation from source that serves the
+web, use Python 3.11 or later and install `python -m pip install "./core[web]"` from the repository root. Neither
+the CLI nor a plugin-only installation needs the extra.

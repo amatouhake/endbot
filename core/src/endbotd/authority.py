@@ -237,30 +237,26 @@ class Authority:
             # Separate grant revisions survive logout/rejoin and restarts. A revoke/regrant
             # never revives a run holding the old revision, including offline runs.
             before = self.report()
+
+            def denied_rows(policy):
+                return (
+                    row for row in before
+                    if (row.get("xuid") in policy.denied_xuids
+                        or row.get("uuid") in policy.denied_uuids
+                        or row.get("name", "").casefold() in policy.denied_names)
+                )
+
             self.policy.remove(
                 target,
                 known=self.controllers.bindings,
                 configured=self.controllers.gamertags,
                 xuid=(player.get("xuid") or "") if player is not None else None,
                 player_uuid=player["playerId"] if player is not None else None,
+                before_save=lambda revoked: self.grant_revisions.bump(
+                    row["uuid"] for row in denied_rows(revoked) if row.get("uuid")
+                ),
             )
-            denied = self.policy.state
-            self.grant_revisions.bump(
-                row["uuid"]
-                for row in before
-                if row.get("uuid")
-                and (row.get("xuid") in denied.denied_xuids
-                     or row.get("uuid") in denied.denied_uuids
-                     or row.get("name", "").casefold() in denied.denied_names)
-            )
-            self.roles.forget(
-                row.get("xuid")
-                for row in before
-                if row.get("xuid")
-                and (row.get("xuid") in denied.denied_xuids
-                     or row.get("uuid") in denied.denied_uuids
-                     or row.get("name", "").casefold() in denied.denied_names)
-            )
+            self.roles.forget(row["xuid"] for row in denied_rows(self.policy.state) if row.get("xuid"))
             self.roles.forget_pending([target])
         permissions = self.refresh()
         state = "updated" if operation == "add" else "revoked"

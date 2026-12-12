@@ -759,6 +759,47 @@ class EngineTests(unittest.TestCase):
         with self.assertRaisesRegex(LocalizedError, "turned off"):
             off.enable(Principal("console"), "guard", self.engine.list(OWNER)[0].owner)
 
+    def test_startup_with_triggers_off_disables_only_revoked_armed_triggers(self):
+        revoked = self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA)
+        self.store.set_visibility("guard", "shared", self.store.get("guard").revision)
+        allowed = self.engine.create(OTHER, script="guard", kind="block.change", filter_=AREA)
+        self.engine.close()
+        self.revoked.add(OWNER.player_id)
+
+        off = self.make_engine(max_triggers=0).start()
+        self.assertEqual(off._armed, {})
+        persisted = TriggerStore(self.trigger_store.path)
+        stored = persisted.get(revoked.owner, revoked.name)
+        self.assertEqual((stored.status, stored.reason), ("disabled", "owner revoked"))
+        self.assertEqual(persisted.get(allowed.owner, allowed.name), allowed)
+        off.close()
+
+        self.revoked.clear()
+        self.make_engine().start()
+        self.assertEqual(self.trigger_store.get(revoked.owner, revoked.name).status, "disabled")
+
+    def test_startup_with_triggers_off_disables_in_memory_if_the_file_cannot_be_written(self):
+        trigger = self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA)
+        self.engine.close()
+        self.revoked.add(OWNER.player_id)
+        logs = []
+        off = self.make_engine(max_triggers=0, log=lambda level, message: logs.append((level, message)))
+        with patch.object(self.trigger_store, "_save", side_effect=PermissionError("read-only state")):
+            with self.assertRaisesRegex(PermissionError, "read-only state"):
+                self.make_engine().start()
+            self.assertIs(off.start(), off)
+            self.assertEqual(off._armed, {})
+            stored = self.trigger_store.get(trigger.owner, trigger.name)
+            self.assertEqual((stored.status, stored.reason), ("disabled", "owner revoked"))
+            persisted = TriggerStore(self.trigger_store.path)
+            self.assertEqual(persisted.get(trigger.owner, trigger.name).status, "armed")
+            self.assertTrue(any(level == "warning" and "could not save disablement: read-only state" in message
+                                for level, message in logs))
+
+        off.close()
+        persisted = TriggerStore(self.trigger_store.path)
+        self.assertEqual(persisted.get(trigger.owner, trigger.name).status, "disabled")
+
     def test_a_controller_stores_at_most_four_times_the_armed_limit(self):
         # #306 Q-C9: only armed triggers were counted, so making and disabling in a loop had no bound.
         self.engine.max_triggers = 1

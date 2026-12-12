@@ -142,12 +142,12 @@ class TriggerEngine:
         for trigger in self.store.list():
             if trigger.status != "armed":
                 continue
-            if self.max_triggers == 0:
-                continue  # triggers are turned off on this server: nothing is armed, nothing is changed
             if not self._authorize(self._principal(trigger)):
                 # Revoked while endbotd was stopped (a GamerTag removed from endbot.toml): disabled, not armed.
-                self.disable_for(_key(trigger), "owner revoked")
+                self.disable_for(_key(trigger), "owner revoked", allow_unsaved=self.max_triggers == 0)
                 continue
+            if self.max_triggers == 0:
+                continue  # triggers are turned off: authorized triggers stay as stored
             self.store.update(trigger.owner, trigger.name, stats={**trigger.stats, "lastGap": now})
             self._changed(self.store.get(trigger.owner, trigger.name))
             try:
@@ -549,13 +549,20 @@ class TriggerEngine:
         self._tell(trigger, "trigger.throttled", limit=trigger.policy["startsPerMinute"],
                    queued=trigger.policy["concurrency"] == "queue")
 
-    def disable_for(self, key: tuple, reason: str) -> None:
+    def disable_for(self, key: tuple, reason: str, *, allow_unsaved: bool = False) -> None:
         with self._state:
             self._disarm(key)
             trigger = self.store.get(*key)
             if trigger is None:
                 return
-            updated = self.store.update(*key, status="disabled", reason=reason)
+            try:
+                updated = self.store.update(*key, status="disabled", reason=reason)
+            except (OSError, ValueError) as error:
+                if not allow_unsaved:
+                    raise
+                updated = self.store.update(*key, status="disabled", reason=reason, durable=False)
+                self._log("warning", f"trigger {trigger.name} of {trigger.owner_name or trigger.owner}: "
+                          f"could not save disablement: {error}")
         self._changed(updated)
         self._log("warning", f"trigger {trigger.name} of {trigger.owner_name or trigger.owner} disabled: {reason}")
         self._tell(updated, "trigger.stopped", status="disabled", reason=reason)

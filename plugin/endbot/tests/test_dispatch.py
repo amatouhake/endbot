@@ -165,6 +165,23 @@ class DispatchTests(unittest.TestCase):
         scheduled.run_next()
         self.assertEqual(shown, [BotListView(({"name": "Alice", "connectionState": "online"},), scripting=True)])
 
+    def test_scripts_ordered_rejects_control_worker_reentry_before_submitting(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        scripts = SimpleNamespace(cancel=lambda: None, close=lambda: None)
+        runner = AsyncCommandRunner(object(), None, lambda source: None, scripts=scripts)
+        self.addCleanup(runner.close, 1)
+        self.assertIsNot(scripts.ordered(threading.current_thread), threading.current_thread())
+
+        def on_worker():
+            with patch.object(runner._executor, "submit") as submit:
+                with self.assertRaisesRegex(RuntimeError, "cannot be called from the control worker"):
+                    scripts.ordered(lambda: None)
+                submit.assert_not_called()
+
+        runner._executor.submit(on_worker).result(timeout=1)
+
     def test_form_group_guard_survives_authorized_worker_capture_and_root_dispatch(self):
         from types import SimpleNamespace
 

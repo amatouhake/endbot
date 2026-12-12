@@ -100,6 +100,8 @@ class ServiceHarness(unittest.TestCase):
 class EndbotServiceTests(ServiceHarness):
     def test_hello_carries_the_language_and_hotbar_settings(self):
         self.link()
+        # The link is live before its thread hands the hello's config on, so wait for it rather than race it.
+        self.assertTrue(wait_for(lambda: self.configs))
         self.assertEqual(self.configs, [{"language": "en", "hotbar": {"hotbar-sync-interval-ticks": 2}}])
 
     def test_a_job_ended_event_reaches_a_job_finished_watch(self):

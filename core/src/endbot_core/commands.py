@@ -803,7 +803,9 @@ def _target_text(target: dict[str, object] | None) -> str:
         return str(target["blockType"]).removeprefix("minecraft:")
     if "coordinates" in target:
         face = next((name for name, value in BLOCK_FACES.items() if value == target.get("face")), None)
-        return " ".join([*(f"{value:g}" for value in target["coordinates"]), *([face] if face else [])])
+        # Whole numbers in full: `:g` would round a coordinate past six digits.
+        coordinates = (str(int(value)) if float(value).is_integer() else str(value) for value in target["coordinates"])
+        return " ".join([*coordinates, *([face] if face else [])])
     return _selector_text(target)
 
 

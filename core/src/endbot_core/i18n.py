@@ -802,6 +802,7 @@ JA: dict[str, str] = {
     "look was not observed within {ticks} ticks": "{ticks} tick 以内に向きの反映を確認できませんでした",
     "tp me requires a player command source": "tp me はプレイヤーだけが使えます",
     "Player {name} is not online": "プレイヤー {name} はオンラインではありません",
+    "Player {name} is in another dimension": "プレイヤー {name} は別のディメンションにいます",
     "Endstone rejected the teleport": "Endstone がテレポートを拒否しました",
     "An online player named {name} already exists": "{name} という名前のプレイヤーがすでにオンラインです",
     "Target block is out of reach (maximum {reach} blocks)": "対象のブロックに届きません (最大 {reach} ブロック)",

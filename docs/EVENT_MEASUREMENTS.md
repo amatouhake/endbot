@@ -115,14 +115,14 @@ These kinds are raised by endbotd, not by the plugin, so their guarantees were c
 - `bot.offline`: the same poll, when a Bot that was `online` is no longer `online`. `reason` is the new
   `connectionState` (`offline`, `connecting`, `reconnecting`, ...), or `removed` when the profile is gone.
 - `job.finished`: one occurrence when a job ends by itself or is ended by endbotd. `job` is the job kind: `move`,
-  `jump`, `attack`, `use`, `interact`, `tp` or `mining`. A job that a command stopped or replaced raises nothing.
+  `jump`, `attack`, `use`, `interact`, `tp` or `mining`. A job that a command stopped or replaced (including a `destroy` that stopped it) raises nothing.
   - A `mining` job is reported by the command service, which watches it: its `job.ended` Event becomes the
     occurrence, with the Event's reason in English. A single `destroy` that broke its block has no Event and is
     reported as `completed`.
   - The other kinds end inside the runtime, which has no push channel. The command service records every job it
     starts. While a watch or trigger wants `job.finished`, endbotd reads the status of each Bot with a recorded
     job four times a second and reports a job once it is no longer the one running, with the reason the runtime
-    kept (`duration elapsed`, `count reached`, `mining started`, `died`, `disconnected`, ...). A `tp` job is
+    kept (`duration elapsed`, `count reached`, `died`, `disconnected`, ...). A `tp` job is
     reported as `arrived` once the Bot has acknowledged the teleport.
   - A watch or trigger made after the last reading that saw the job running does not receive its end, since the
     end may predate it. A job that was started and ended while nothing wanted the kind is never reported.

@@ -130,6 +130,16 @@ STRIKE_MARGIN = 1.0
 STRIKE_HEIGHTS = (0.5, 1.0)
 # At most this many entities are reported for one Bot, nearest first.
 STRIKE_LIMIT = 256
+# What no attack aims at (the runtime's NON_TARGETS): left out before the limit, so drops and orbs piled at a
+# Bot's feet cannot crowd a mob out of its sight.
+NON_TARGETS = frozenset({
+    "minecraft:item", "minecraft:xp_orb", "minecraft:arrow", "minecraft:thrown_trident", "minecraft:snowball",
+    "minecraft:egg", "minecraft:ender_pearl", "minecraft:fireball", "minecraft:small_fireball",
+    "minecraft:wither_skull", "minecraft:dragon_fireball", "minecraft:shulker_bullet", "minecraft:llama_spit",
+    "minecraft:splash_potion", "minecraft:lingering_potion", "minecraft:xp_bottle", "minecraft:fishing_hook",
+    "minecraft:falling_block", "minecraft:lightning_bolt", "minecraft:area_effect_cloud",
+    "minecraft:evocation_fang", "minecraft:wind_charge_projectile", "minecraft:breeze_wind_charge_projectile",
+    "minecraft:tnt"})
 
 
 class TargetRefused(LocalizedError):
@@ -311,6 +321,12 @@ class EndstoneWorld:
             raise LocalizedError("Player {name} is not online", name=name)
         return target
 
+    @staticmethod
+    def _same_dimension(player, dimension) -> None:
+        """A player in another dimension gives no direction to face."""
+        if str(player.location.dimension.name) != str(dimension):
+            raise LocalizedError("Player {name} is in another dimension", name=player.name)
+
     def queue_spawn_placement(self, identity_id: str, placement: dict[str, object]) -> bool:
         """Queue placement, or apply it if the Bot won the join race already.
 
@@ -429,7 +445,8 @@ class EndstoneWorld:
             name = str(dimension.name)
             actors = list({str(actor.runtime_id): (float(actor.location.x), float(actor.location.y),
                                                    float(actor.location.z))
-                           for actor in (*(actor for actor in dimension.actors if actor.type != "minecraft:player"),
+                           for actor in (*(actor for actor in dimension.actors
+                                           if actor.type != "minecraft:player" and actor.type not in NON_TARGETS),
                                          *(player for player in self.server.online_players
                                            if str(player.location.dimension.name) == name))}.items())
             low, high = DIMENSION_HEIGHTS.get(str(dimension.name), (-64, 319))
@@ -515,6 +532,7 @@ class EndstoneWorld:
         if "facingTarget" in parameters:
             target = self._target_player(
                 parameters["facingTarget"], sender, "facing me requires a player command source")
+            self._same_dimension(target, destination["dimension"])
             # Feet to feet is eyes to eyes: both stand 1.62 above.
             destination["rotation"] = self._facing(destination["coordinates"], self._coordinates(target.location))
         elif "facingCoordinates" in parameters:
@@ -534,6 +552,7 @@ class EndstoneWorld:
         if isinstance(coordinates, dict):
             player = self._target_player(
                 coordinates["player"], sender, "look at me requires a player command source")
+            self._same_dimension(player, bot.location.dimension.name)
             return self._facing(eyes, self._eye(self._coordinates(player.location)))
         return self._facing(eyes, self._resolve_coordinates(coordinates, bot.location))
 

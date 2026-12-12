@@ -467,7 +467,7 @@ def target_modal(name: str, action: str, lang: str = "en") -> ModalScreen:
 
     return ModalScreen(f"{name}: {action} @<entity>", (
         TextInput(tr(lang, "Entity type, nearest or id (from the list)"), "cow", "nearest"),
-        *_repeat_controls(name, lang),
+        *_repeat_controls(name, lang, hits=action == "attack"),
     ), build, tr(lang, "Run"))
 
 
@@ -608,6 +608,9 @@ TICKS = Text("20 = 1 second")
 FOR_FIELD = Text("for <ticks> (optional; {ticks}; blank = until stopped)")
 COUNT_FIELD = Text("count <blocks> (optional; stop after that many blocks)")
 TIMES_FIELD = Text("count <n> (optional; stop after that many times)")
+# An attack counts hits, not swings: one left swinging at nothing never reaches its count.
+HITS_FIELD = Text("count <n> (optional; stop after that many hits on an entity; a swing at nothing is not counted)")
+GROUP_HITS_FIELD = Text("count <n> (optional; hits on an entity, per Bot; a swing at nothing is not counted)")
 PRESSES_FIELD = Text("count <n> (optional; stop after that many presses)")
 HELD_PRESSES_FIELD = Text("count <n> (optional; needs hold; stop after that many presses)")
 HOLD_FIELD = Text("hold <ticks> (optional; charge each press, then release)")
@@ -641,9 +644,11 @@ def _optional(value, clause: str) -> Argv:
     return (clause, *words) if words else ()
 
 
-def _count(name: str, blocks: bool = False) -> tuple[str, str, bool]:
-    """The optional ``count`` clause field. A group's count applies to each Bot."""
-    if name.startswith("#"):
+def _count(name: str, blocks: bool = False, hits: bool = False) -> tuple[str, str, bool]:
+    """The optional ``count`` clause field. A group's count applies to each Bot; an attack's counts hits."""
+    if hits:
+        label = GROUP_HITS_FIELD if name.startswith("#") else HITS_FIELD
+    elif name.startswith("#"):
         label = Text("count <blocks> (optional; per Bot)" if blocks else "count <n> (optional; per Bot)")
     else:
         label = COUNT_FIELD if blocks else TIMES_FIELD
@@ -652,13 +657,13 @@ def _count(name: str, blocks: bool = False) -> tuple[str, str, bool]:
 
 # A form with a target names how it repeats in one block: the mode, then its clauses.
 # stop is the button on the screen that opened the form.
-def _repeat_controls(name: str, lang: str, interval: bool = True) -> tuple[Control, ...]:
+def _repeat_controls(name: str, lang: str, interval: bool = True, hits: bool = False) -> tuple[Control, ...]:
     ticks = (TextInput(tr(lang, MODE_INTERVAL_FIELD, ticks=TICKS), "20", ""),) if interval else ()
     return (
         Dropdown("mode", MODES if interval else MODES[:2]),
         *ticks,
         TextInput(tr(lang, FOR_FIELD, ticks=TICKS), "", ""),
-        TextInput(tr(lang, _count(name, not interval)[1]), "", ""),
+        TextInput(tr(lang, _count(name, not interval, hits)[1]), "", ""),
     )
 
 
@@ -774,7 +779,7 @@ def crosshair_modal(name: str, action: str, lang: str = "en") -> ModalScreen:
         return ((name, action, *_repeat(values[:-2], False), *areas),)
 
     return ModalScreen(f"{name}: {action}", (
-        *_repeat_controls(name, lang, not destroy),
+        *_repeat_controls(name, lang, not destroy, hits=action == "attack"),
         *((TextInput(tr(lang, label), "", "") for label in (CROSSHAIR_WITHIN_FIELD, CROSSHAIR_EXCEPT_FIELD))
           if destroy else ()),
     ), build, tr(lang, "Run"))

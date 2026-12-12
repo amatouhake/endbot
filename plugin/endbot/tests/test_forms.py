@@ -423,6 +423,12 @@ class ScreenTests(unittest.TestCase):
             parse_command(["Alice", *argv])
         with self.assertRaisesRegex(CommandSyntaxError, "needs hold or interval"):
             parse_command(["Alice", "use", "continuous", "count", "3"])
+        # An attack counts hits on an entity; its count field says so, and interact's still counts times.
+        for path, label in ((("Attack...", "Crosshair..."), forms.HITS_FIELD),
+                            (("Attack...", "@<entity>..."), forms.HITS_FIELD),
+                            (("Interact...", "Crosshair..."), forms.TIMES_FIELD),
+                            (("Interact...", "@<entity>..."), forms.TIMES_FIELD)):
+            self.assertEqual(at(screen, "Gameplay...", *path).controls[-1].label, label, path)
         continuous = at(screen, "Movement...", "Jump...", "continuous...")
         self.assertEqual([control.label for control in continuous.controls],
                          [tr("en", forms.FOR_FIELD, ticks=forms.TICKS), forms.TIMES_FIELD])
@@ -548,8 +554,9 @@ class ScreenTests(unittest.TestCase):
         screen = forms.bot_screen(forms.BotView("#miners", "summary", ONLINE, OBSERVED), "Steve")
         for path, label in (
             (("Movement...", "Jump...", "continuous..."), "count <n> (optional; per Bot)"),
-            (("Gameplay...", "Attack...", "Crosshair..."), "count <n> (optional; per Bot)"),
-            (("Gameplay...", "Attack...", "@<entity>..."), "count <n> (optional; per Bot)"),
+            (("Gameplay...", "Attack...", "Crosshair..."), forms.GROUP_HITS_FIELD),
+            (("Gameplay...", "Attack...", "@<entity>..."), forms.GROUP_HITS_FIELD),
+            (("Gameplay...", "Interact...", "Crosshair..."), "count <n> (optional; per Bot)"),
             (("Gameplay...", "Interact...", "<block type>..."), "count <n> (optional; per Bot)"),
             (("Gameplay...", "Destroy blocks...", "Crosshair..."), "count <blocks> (optional; per Bot)"),
             (("Gameplay...", "Destroy blocks...", "<block type>..."), "count <blocks> (optional; per Bot)"),
@@ -565,7 +572,7 @@ class ScreenTests(unittest.TestCase):
         for template in (forms.TIMES_FIELD, forms.MODE_INTERVAL_FIELD, forms.WITHIN_FIELD, forms.EXCEPT_FIELD,
                          "count <n> (optional; per Bot)", "count <blocks> (optional; per Bot)", "Interact...",
                          forms.TARGET_CONTENT, forms.CROSSHAIR_BUTTON, forms.CROSSHAIR_WITHIN_FIELD,
-                         forms.CROSSHAIR_EXCEPT_FIELD):
+                         forms.CROSSHAIR_EXCEPT_FIELD, forms.HITS_FIELD, forms.GROUP_HITS_FIELD):
             self.assertIn(template, JA)
         for name in ("Alice", "#miners"):
             english, japanese = (

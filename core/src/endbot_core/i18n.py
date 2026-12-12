@@ -881,6 +881,12 @@ JA: dict[str, str] = {
     "hold <ticks> (optional; charge each press, then release)": "hold <ticks> (任意。押すたびにこの長さためてから離す)",
     "interval <ticks> ({ticks})": "interval <ticks> ({ticks})",
     "count <n> (optional; stop after that many times)": "count <n> (任意。その回数に達したら停止)",
+    "count <n> (optional; stop after that many hits on an entity; a swing at nothing is not counted)": (
+        "count <n> (任意。エンティティに当たった回数で停止。空振りは数えない)"
+    ),
+    "count <n> (optional; hits on an entity, per Bot; a swing at nothing is not counted)": (
+        "count <n> (任意。各 Bot がエンティティに当たった回数。空振りは数えない)"
+    ),
     "count <n> (optional; stop after that many presses)": "count <n> (任意。その回数だけ押したら停止)",
     "count <n> (optional; needs hold; stop after that many presses)": (
         "count <n> (任意。hold が必要。その回数だけ押したら停止)"

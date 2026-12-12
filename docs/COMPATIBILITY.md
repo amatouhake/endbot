@@ -76,6 +76,7 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
 | Release | Gate and achievement observation | Release pass |
 | --- | --- | --- |
 | 0.7.2 (2026-11-18 JST) | The gate above and its Sticky Situation observation, on `0.7.2-rc.1`; no human client or Xbox check was re-run on the release files | Bots only, on the release files (run 44122347061): a Windows update from a fresh 0.7.1 instance that moved BDS from `1.26.60.6` to `1.26.65.1` with a backup, then a Bot and a Luau script, and a Linux fresh setup under WSL2 with a Bot; `doctor --live` passed on both |
+| 0.8.0 (2026-12-12 JST) | Pair unchanged; the 0.7.2 gate and its achievement observation stand. No Xbox achievement check was part of this pass | Human client on `0.8.0-rc.1` and `rc.2` (run 48938965239) with the game and the web: the repeat clauses, `count`, line of sight, placement and `look at`, ownership surfaces, triggers, `world.players()` and the new forms; the two form problems found are fixed in rc.2. Not run on a real client: endbotd stopping mid-repetition, a cow among hundreds of drops, and the cases that need a second Xbox account. The release files (run 48947818888) started on the same instance with both Bots joining; `doctor` reported no creative or experiment history |
 
 <a id="previous-baseline-021-to-040"></a>
 

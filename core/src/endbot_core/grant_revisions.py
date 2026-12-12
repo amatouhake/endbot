@@ -54,19 +54,21 @@ class GrantRevisions:
         return self._revisions.get(identity, 0)
 
     def bump(self, identities: Iterable[str]) -> None:
-        """Bump each identity, in memory first: a failed write must not leave old work authorized."""
+        """Bump each identity, publishing the new revisions only after saving succeeds."""
         identities = set(identities)
         if not identities:
             return
+        revisions = self._revisions.copy()
         for identity in identities:
-            self._revisions[identity] = self.get(identity) + 1
+            revisions[identity] = self.get(identity) + 1
         if self.path is not None:
-            self._save()
+            self._save(revisions)
+        self._revisions = revisions
 
-    def _save(self) -> None:
+    def _save(self, revisions: dict[str, int]) -> None:
         if self.path.is_symlink():
             raise ValueError("Grant revisions must not be a symlink")
-        document = {"version": 1, "revisions": dict(sorted(self._revisions.items()))}
+        document = {"version": 1, "revisions": dict(sorted(revisions.items()))}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix=".grant-revisions-", suffix=".tmp", dir=self.path.parent)
         try:

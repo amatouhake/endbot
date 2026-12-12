@@ -70,7 +70,7 @@ class GrantRevisionsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_grant_revisions(self.path)
 
-    def test_failed_write_still_bumps_in_memory_and_keeps_the_old_file(self):
+    def test_failed_write_keeps_the_old_revision_in_memory_and_on_disk(self):
         revisions = GrantRevisions(self.path)
         revisions.bump([UUID])
         with (
@@ -78,7 +78,7 @@ class GrantRevisionsTests(unittest.TestCase):
             self.assertRaises(OSError),
         ):
             revisions.bump([UUID])
-        self.assertEqual(revisions.get(UUID), 2)
+        self.assertEqual(revisions.get(UUID), 1)
         self.assertEqual(GrantRevisions(self.path).get(UUID), 1)
         self.assertEqual(list(self.path.parent.glob(".grant-revisions-*")), [])
 

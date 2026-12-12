@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 2aef5684a7a0372356400e428fcd0a8fc529e314 -->
+<!-- source: docs/COMMANDS.md 7ae97fe6da55324bd7388a012c2cb9397d14de7c -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -247,7 +247,7 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 | `@<entity>...` | 攻撃 (attack)、操作 (interact) | エンティティの種類、`nearest`、id のどれか |
 
 - ジャンプ (jump) とアイテムを使う (use) では、パラメーターのないモードはすぐに実行され、パラメーターのあるモードはその句だけのフォームを開きます。句の名前は入力するときと同じで、`interval <ticks>`、`hold <ticks>`、`for <ticks>`、`count` です。tick は 1 秒に 20 です。
-- 狙う先のフォームはどれも、対象に続けて `mode` (`once`、`continuous`、`interval`。ブロックを壊す (destroy) には `interval` はありません) と同じ句を指定します。クロスヘアのフォームには対象の欄がなく、ブロックを壊す (destroy) では `within` と `except` が加わります。ブロックを壊す (destroy) の `x y z...` は 1 ブロックなので、これらはありません。
+- 狙う先のフォームはどれも、対象に続けて `mode` (`once`、`continuous`、`interval`。ブロックを壊す (destroy) には `interval` はありません) と同じ句を指定します。クロスヘアのフォームには対象の欄がなく、ブロックを壊す (destroy) では `within` と `except` が加わります。コマンドと同じく、これらは `continuous` のときだけ使えます。ブロックを壊す (destroy) の `x y z...` は 1 ブロックなので、これらはありません。
 - 任意の句を空欄にすると省略されます。`for` が空欄なら止めるまで続き、`count` が空欄なら回数の制限はありません。
 - アイテムを使う (use) の `once` は `hold` を受け付けるので、フォームを開きます。
 - 歩く (move) は `move <direction> [for <ticks>]` のフォームを 1 つ開きます。短く 1 回だけ動くのは、コマンドの入力に任せています。

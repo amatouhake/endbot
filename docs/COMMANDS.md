@@ -251,7 +251,8 @@ repeats:
   second.
 - Every target form asks for the target, then a `mode` (`once`, `continuous`, `interval`; Destroy blocks has no
   `interval`) and the same clauses. The crosshair form has no target field, and Destroy blocks adds `within` and
-  `except` to it. Destroy blocks `x y z...` is one block and has none.
+  `except` to it, which apply to `continuous` only, as in the typed command. Destroy blocks `x y z...` is one block
+  and has none.
 - A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no limit.
 - Use item `once` opens a form because it accepts `hold`.
 - Move opens one form for `move <direction> [for <ticks>]`; a quick single tap of movement is left to the command.

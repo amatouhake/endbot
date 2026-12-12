@@ -518,6 +518,8 @@ class ScreenTests(unittest.TestCase):
             (("Destroy blocks...", "<block type>..."), ("oak_log", once, "", "5", "", "")),
             (("Destroy blocks...", "<block type>..."), ("oak_log", continuous, "", "", "64", "")),
             (("Destroy blocks...", "Crosshair..."), (1, "", "", "", "1 2")),
+            # An area at the crosshair narrows continuous only; its label says so and the parser refuses once.
+            (("Destroy blocks...", "Crosshair..."), (0, "", "", "6", "")),
             (("Attack...", "Crosshair..."), (0, "", "100", "")),
             (("Interact...", "Crosshair..."), (1, "20", "", "")),
         ]
@@ -562,7 +564,8 @@ class ScreenTests(unittest.TestCase):
         # test_i18n scans the plugin sources only, so the labels these forms add are checked here.
         for template in (forms.TIMES_FIELD, forms.MODE_INTERVAL_FIELD, forms.WITHIN_FIELD, forms.EXCEPT_FIELD,
                          "count <n> (optional; per Bot)", "count <blocks> (optional; per Bot)", "Interact...",
-                         forms.TARGET_CONTENT, forms.CROSSHAIR_BUTTON):
+                         forms.TARGET_CONTENT, forms.CROSSHAIR_BUTTON, forms.CROSSHAIR_WITHIN_FIELD,
+                         forms.CROSSHAIR_EXCEPT_FIELD):
             self.assertIn(template, JA)
         for name in ("Alice", "#miners"):
             english, japanese = (

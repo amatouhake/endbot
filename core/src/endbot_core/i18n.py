@@ -892,6 +892,12 @@ JA: dict[str, str] = {
     "except <area> (optional; same forms; leaves those blocks out)": (
         "except <area> (任意。書き方は同じ。その範囲のブロックを除く)"
     ),
+    "within <area> (only with mode continuous; r, r of x y z, x y z or x1 y1 z1 x2 y2 z2)": (
+        "within <area> (mode が continuous のときだけ。r、r of x y z、x y z、x1 y1 z1 x2 y2 z2 のどれか)"
+    ),
+    "except <area> (only with mode continuous; same forms; leaves those blocks out)": (
+        "except <area> (mode が continuous のときだけ。書き方は同じ。その範囲のブロックを除く)"
+    ),
     "for <ticks> ({ticks})": "for <ticks> ({ticks})",
     "Pick a mode, as in the typed command. Ticks: {ticks}.": "コマンドと同じ mode を選んでください。tick: {ticks}。",
     "Pick what to aim at. Its form then asks how it repeats. Ticks: {ticks}.": (

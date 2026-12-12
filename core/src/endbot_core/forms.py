@@ -616,6 +616,9 @@ FOR_REQUIRED_FIELD = Text("for <ticks> ({ticks})")
 MODE_INTERVAL_FIELD = Text("interval <ticks> (only with mode interval; {ticks})")
 WITHIN_FIELD = Text("within <area> (optional; r, r of x y z, x y z or x1 y1 z1 x2 y2 z2; see /bot help area)")
 EXCEPT_FIELD = Text("except <area> (optional; same forms; leaves those blocks out)")
+# At the crosshair an area narrows destroy continuous only; once with one is the parser's to refuse.
+CROSSHAIR_WITHIN_FIELD = Text("within <area> (only with mode continuous; r, r of x y z, x y z or x1 y1 z1 x2 y2 z2)")
+CROSSHAIR_EXCEPT_FIELD = Text("except <area> (only with mode continuous; same forms; leaves those blocks out)")
 MODE_CONTENT = Text("Pick a mode, as in the typed command. Ticks: {ticks}.")
 TARGET_CONTENT = Text("Pick what to aim at. Its form then asks how it repeats. Ticks: {ticks}.")
 CROSSHAIR_BUTTON = Text("Crosshair...")
@@ -772,7 +775,8 @@ def crosshair_modal(name: str, action: str, lang: str = "en") -> ModalScreen:
 
     return ModalScreen(f"{name}: {action}", (
         *_repeat_controls(name, lang, not destroy),
-        *((TextInput(tr(lang, label), "", "") for label in (WITHIN_FIELD, EXCEPT_FIELD)) if destroy else ()),
+        *((TextInput(tr(lang, label), "", "") for label in (CROSSHAIR_WITHIN_FIELD, CROSSHAIR_EXCEPT_FIELD))
+          if destroy else ()),
     ), build, tr(lang, "Run"))
 
 

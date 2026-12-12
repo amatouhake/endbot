@@ -651,6 +651,23 @@ is written, and running the same command again finishes it. The `stores` doctor 
 What each update needs beyond `endbot update`. A BDS change means `endbot update` moves BDS with a [backup](#backups);
 back up `worlds/` first, because rolling back would put an older BDS in front of a world the newer one has saved.
 
+**0.7.2 to 0.8.0**
+
+- Endstone `0.11.16+endbot.1`, BDS `1.26.65.1` and protocol `2225` stay; no BDS update.
+- `endbot.toml` and the stores need no change. 0.8.0 adds `state/trigger-schedules.json`, which keeps the countdown
+  of each `schedule every=` trigger across a restart.
+- `endbot update` offers to redeploy the Worker, which brings the 0.8.0 web pages. The web protocol is unchanged.
+- What players and controllers may notice:
+  - `attack`, `attack @...` and `interact @...` act only on what the Bot can see; a block that fills its cell stops
+    them. `attack` without a target now hits a player the Bot looks at.
+  - A repeating `attack` or `interact @...` ends with `controller timed out` after 10 seconds without the plugin,
+    for example while BDS restarts, and does not start again by itself.
+  - Revoking a controller, or making a Bot private, stops the inputs that person started on it.
+  - Only a Group's owner or the console can delete or empty it.
+  - `me` in `facing me` and `look at me` is whoever sent the command, as in `tp me`.
+- A rollback to 0.7.2 needs nothing beyond `endbot update --rollback`. 0.7.2 ignores `state/trigger-schedules.json`,
+  so a `schedule every=` countdown starts over whenever endbotd restarts, as it did before 0.8.0.
+
 **0.7.1 to 0.7.2**
 
 - Moves to Endstone `0.11.16+endbot.1` and BDS `1.26.65.1`. The protocol stays `2225`, so Minecraft 26.60 and 26.65

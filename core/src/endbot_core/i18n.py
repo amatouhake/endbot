@@ -881,6 +881,12 @@ JA: dict[str, str] = {
     "hold <ticks> (optional; charge each press, then release)": "hold <ticks> (任意。押すたびにこの長さためてから離す)",
     "interval <ticks> ({ticks})": "interval <ticks> ({ticks})",
     "count <n> (optional; stop after that many times)": "count <n> (任意。その回数に達したら停止)",
+    "count <n> (optional; stop after that many hits on an entity; a swing at nothing is not counted)": (
+        "count <n> (任意。エンティティに当たった回数で停止。空振りは数えない)"
+    ),
+    "count <n> (optional; hits on an entity, per Bot; a swing at nothing is not counted)": (
+        "count <n> (任意。各 Bot がエンティティに当たった回数。空振りは数えない)"
+    ),
     "count <n> (optional; stop after that many presses)": "count <n> (任意。その回数だけ押したら停止)",
     "count <n> (optional; needs hold; stop after that many presses)": (
         "count <n> (任意。hold が必要。その回数だけ押したら停止)"
@@ -892,8 +898,18 @@ JA: dict[str, str] = {
     "except <area> (optional; same forms; leaves those blocks out)": (
         "except <area> (任意。書き方は同じ。その範囲のブロックを除く)"
     ),
+    "within <area> (only with mode continuous; r, r of x y z, x y z or x1 y1 z1 x2 y2 z2)": (
+        "within <area> (mode が continuous のときだけ。r、r of x y z、x y z、x1 y1 z1 x2 y2 z2 のどれか)"
+    ),
+    "except <area> (only with mode continuous; same forms; leaves those blocks out)": (
+        "except <area> (mode が continuous のときだけ。書き方は同じ。その範囲のブロックを除く)"
+    ),
     "for <ticks> ({ticks})": "for <ticks> ({ticks})",
     "Pick a mode, as in the typed command. Ticks: {ticks}.": "コマンドと同じ mode を選んでください。tick: {ticks}。",
+    "Pick what to aim at. Its form then asks how it repeats. Ticks: {ticks}.": (
+        "狙う先を選んでください。繰り返し方は次のフォームで決めます。tick: {ticks}。"
+    ),
+    "Crosshair...": "クロスヘア...",
     "enter {clause} <ticks>": "{clause} <ticks> を入力してください",
     "direction": "方向",
     "x y z (~ is relative to the Bot)": "x y z (~ は Bot からの相対)",

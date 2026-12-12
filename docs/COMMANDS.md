@@ -235,20 +235,24 @@ Category names follow Minecraft's control settings. An online Bot has:
 
 #### Mode forms
 
-Jump, Attack, Use item, Interact and Destroy blocks first offer the command's modes: `once`, `continuous`,
-`interval`, `stop`, plus `for` for Use item. These act at the crosshair. A target has its own button:
+Jump and Use item have no target: they offer the command's modes, `once`, `continuous`, `interval`, `stop`, plus
+`for` for Use item. Attack, Interact and Destroy blocks first ask what to aim at, then open one form for how it
+repeats:
 
 | Button | On | Target |
 | --- | --- | --- |
+| Crosshair... | Attack, Interact, Destroy blocks | What the Bot looks at |
 | `x y z...` | Interact, Destroy blocks | One block, with its face |
 | `<block type>...` | Interact, Destroy blocks | The nearest block of a type, with `within` and `except` |
 | `@<entity>...` | Attack, Interact | An entity type, `nearest` or an id |
 
-- A mode without parameters runs at once.
-- A mode with parameters opens a form with only its clauses, named as typed: `interval <ticks>`, `hold <ticks>`,
-  `for <ticks>` and `count`. Ticks are 20 per second.
-- A target form asks for the target, then a `mode` (`once`, `continuous`, `interval`) and the same clauses. Destroy
-  blocks `x y z...` is one block and has none.
+- On Jump and Use item, a mode without parameters runs at once, and a mode with parameters opens a form with only
+  its clauses, named as typed: `interval <ticks>`, `hold <ticks>`, `for <ticks>` and `count`. Ticks are 20 per
+  second.
+- Every target form asks for the target, then a `mode` (`once`, `continuous`, `interval`; Destroy blocks has no
+  `interval`) and the same clauses. The crosshair form has no target field, and Destroy blocks adds `within` and
+  `except` to it, which apply to `continuous` only, as in the typed command. Destroy blocks `x y z...` is one block
+  and has none.
 - A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no limit.
 - Use item `once` opens a form because it accepts `hold`.
 - Move opens one form for `move <direction> [for <ticks>]`; a quick single tap of movement is left to the command.

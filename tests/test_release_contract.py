@@ -13,6 +13,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+from packaging.requirements import Requirement
+
 ROOT = Path(__file__).resolve().parents[1]
 
 CACHE_MISS_GUARD = "steps.endstone-wheel-cache.outputs.cache-hit != 'true'"
@@ -427,7 +429,9 @@ class WindowsWheelContractTests(unittest.TestCase):
         blocks = _release_job_blocks()
         self.assertIn("ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1", blocks["windows"])
         self.assertIn("lukka/get-cmake@fffaaafeea488556c2c12dad60690008bc1caacb # v4.4.2", blocks["windows"])
-        self.assertIn("cibuildwheel==3.4.1", blocks["windows"])
+        constraints = (ROOT / "packaging/python-constraints.txt").read_text(encoding="utf-8")
+        self.assertIn("cibuildwheel==3.4.1", constraints.splitlines())
+        self.assertRegex(blocks["windows"], r"pip install -c packaging/python-constraints\.txt .*\bcibuildwheel\b")
         # No secret is passed to any step (the workflow comment may name the
         # token it deliberately omits, so match secret references, not words).
         self.assertNotIn("${{ secrets.", blocks["workflow"])
@@ -754,6 +758,43 @@ EXPECTED_STRIPPED_PYTHON = {
 class SlimBundleContractTests(unittest.TestCase):
     EXPECTED_PYTHON_RELEASE = "20260901"
     EXPECTED_PYTHON_VERSION = "3.12.14"
+
+    def test_core_owns_web_dependencies_not_the_cli(self) -> None:
+        def project(path):
+            return tomllib.loads((ROOT / path / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+        pins = (ROOT / "packaging/python-constraints.txt").read_text(encoding="utf-8").splitlines()
+        pinned = {dep.name: dep.specifier for dep in map(Requirement, (
+            line for line in pins if line and not line.startswith("#")
+        ))}
+        core_web = {dep.name: dep.specifier for dep in map(Requirement, project("core")["optional-dependencies"]["web"])}
+        cli = {dep.name for dep in map(Requirement, project("cli/endbot")["dependencies"])}
+        self.assertIn("cryptography", core_web.keys() & cli)
+        for dependency in ("webauthn", "websockets"):
+            self.assertNotIn(dependency, cli)
+            self.assertEqual(core_web[dependency], pinned[dependency])
+
+    def test_bundle_installs_core_web_extra_with_constraints_even_without_endstone(self) -> None:
+        builder = _load_script("build_bundle.py")
+        with tempfile.TemporaryDirectory(prefix="endbot wheels ") as directory:
+            path = Path(directory)
+            plugin, core, cli = (path / f"{name}.whl" for name in ("plugin", "core", "cli"))
+            freeze = path / "python-freeze.txt"
+            for endstone in (path / "endstone.whl", None):
+                with self.subTest(endstone=endstone), mock.patch.object(builder, "run") as run:
+                    run.return_value.stdout = "frozen\n"
+                    builder.install_python_wheels(Path(sys.executable), endstone, plugin, core, cli, freeze)
+                    local, dependencies, freeze_call = (call.args for call in run.call_args_list)
+                    self.assertIn("--no-index", local)
+                    self.assertIn("--no-deps", local)
+                    self.assertIn(str(core), local)
+                    self.assertIn(f"endbot-core[web] @ {core.resolve().as_uri()}", dependencies)
+                    self.assertIn("--only-binary=:all:", dependencies)
+                    self.assertEqual(dependencies[dependencies.index("--constraint") + 1],
+                                     str(ROOT / "packaging/python-constraints.txt"))
+                    self.assertEqual(str(plugin) in dependencies, endstone is not None)
+                    self.assertEqual(freeze_call[-1], "freeze")
+                    self.assertEqual(freeze.read_text(encoding="utf-8"), "frozen\n")
 
     def test_toolchain_lock_pins_stripped_python_for_both_platforms(self) -> None:
         lock = json.loads((ROOT / "packaging/toolchain.lock.json").read_text(encoding="utf-8"))

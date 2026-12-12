@@ -33,8 +33,8 @@ MSVC `cl` only for `sentry-native`. Precisely:
 | --- | --- |
 | Visual Studio 2022 "Desktop development with C++" (MSVC v143, Windows 10/11 SDK) | Visual Studio Installer |
 | `clang-cl` and `lld-link`, LLVM 18+ | Visual Studio Installer component `Microsoft.VisualStudio.Component.VC.Llvm.Clang` ("C++ Clang Compiler for Windows"; VS 17.14 ships LLVM 19). `Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset` is optional. |
-| CMake 3.29+, Ninja, Conan 2+ | `pip install cmake ninja conan` inside the project `.venv` |
-| Python 3.10+ (python.org build, not the Microsoft Store build) | python.org |
+| CMake 3.29+, Ninja, Conan 2+ | Install the pinned tools inside the project `.venv` as shown below. |
+| Python 3.12 (matches CI; python.org build, not the Microsoft Store build) | python.org |
 | Node.js 24+ and Git | nodejs.org, Git for Windows |
 
 `scripts/check_windows_toolchain.py` reports each item as `ok`, `not-on-PATH`, `too-old`, or `missing` with the exact
@@ -46,7 +46,8 @@ PowerShell prints a benign `vswhere.exe` not-found message on some installations
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip build hatchling packaging ruff==0.17.1 cmake ninja conan
+python -m pip install -c packaging/python-constraints.txt build hatchling packaging ruff cmake ninja conan
+python -m pip install -c packaging/python-constraints.txt --no-build-isolation "./core[web]" ./cli/endbot
 python scripts\check_windows_toolchain.py
 ```
 
@@ -63,8 +64,8 @@ python -m unittest discover -s tests -v
 $env:PYTHONPATH = "plugin\endbot\src;core\src"
 python -m unittest discover -s plugin\endbot\tests -v
 Remove-Item Env:PYTHONPATH
-python -m build --wheel --outdir dist\core core
-python -m build --wheel --outdir dist\plugin plugin\endbot
+python -m build --wheel --outdir dist\core core --no-isolation
+python -m build --wheel --outdir dist\plugin plugin\endbot --no-isolation
 npm ci --prefix runtime --allow-remote=root
 npm run check --prefix runtime
 npm test --prefix runtime

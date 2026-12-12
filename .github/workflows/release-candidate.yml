@@ -25,6 +25,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: packaging/python-constraints.txt
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -49,7 +50,7 @@ jobs:
           sudo update-alternatives --install /usr/bin/ld ld /usr/bin/ld.lld-20 100
 
       - name: Install packaging tools
-        run: python -m pip install --upgrade build cibuildwheel==3.4.1 conan hatchling ninja packaging uv
+        run: python -m pip install -c packaging/python-constraints.txt auditwheel build cibuildwheel conan hatchling ninja packaging uv
 
       - name: Verify source and prepare Endstone
         env:
@@ -76,11 +77,10 @@ jobs:
         run: |
           python scripts/build_endstone_wheel.py \
             --output-dir dist/endstone
-          uv run --with auditwheel==6.2.0 \
-            python scripts/inspect_linux_wheel.py dist/endstone/endstone-*.whl
-          python -m build --wheel --outdir dist/core core
-          python -m build --wheel --outdir dist/plugin plugin/endbot
-          python -m build --wheel --outdir dist/cli cli/endbot
+          python scripts/inspect_linux_wheel.py dist/endstone/endstone-*.whl
+          python -m build --wheel --outdir dist/core core --no-isolation
+          python -m build --wheel --outdir dist/plugin plugin/endbot --no-isolation
+          python -m build --wheel --outdir dist/cli cli/endbot --no-isolation
           python scripts/test_package_install.py --endstone-wheel-dir dist/endstone --plugin-wheel-dir dist/plugin --core-wheel-dir dist/core
           mkdir -p staging/linux
           cp dist/endstone/*.whl staging/linux/
@@ -159,6 +159,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: packaging/python-constraints.txt
 
       # Mirror upstream Endstone's own Windows wheel toolchain
       # (prepared tree .github/workflows/build.yml): MSVC developer
@@ -179,7 +180,7 @@ jobs:
           node-version: "24"
 
       - name: Install packaging tools
-        run: python -m pip install --upgrade build cibuildwheel==3.4.1 conan packaging
+        run: python -m pip install -c packaging/python-constraints.txt build cibuildwheel conan hatchling packaging
 
       - name: Verify source and prepare Endstone
         env:
@@ -196,9 +197,9 @@ jobs:
             --output-dir dist/endstone \
             --build-selector cp312-win_amd64
           python scripts/inspect_windows_wheel.py dist/endstone/endstone-*.whl
-          python -m build --wheel --outdir dist/core core
-          python -m build --wheel --outdir dist/plugin plugin/endbot
-          python -m build --wheel --outdir dist/cli cli/endbot
+          python -m build --wheel --outdir dist/core core --no-isolation
+          python -m build --wheel --outdir dist/plugin plugin/endbot --no-isolation
+          python -m build --wheel --outdir dist/cli cli/endbot --no-isolation
           python scripts/test_package_install.py --endstone-wheel-dir dist/endstone --plugin-wheel-dir dist/plugin --core-wheel-dir dist/core
           mkdir -p staging/windows
           cp dist/endstone/*.whl staging/windows/
@@ -271,9 +272,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: packaging/python-constraints.txt
 
       - name: Install packaging tools
-        run: python -m pip install --upgrade packaging
+        run: python -m pip install -c packaging/python-constraints.txt packaging
 
       - name: Download Linux wheel
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

@@ -54,7 +54,9 @@ class AsyncCommandRunner:
         self._on_result = on_result
         # One worker preserves the command ordering previously provided by the
         # BDS command thread while moving all blocking socket waits off it.
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="endbot-control")
+        self._control_thread = None
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="endbot-control",
+                                            initializer=self._identify_control_thread)
         # Mining lease renewal must not wait behind a slow command such as a
         # spawn; loop IDs make a renewal racing a stop/replacement harmless.
         self._poll_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="endbot-mining")
@@ -62,9 +64,17 @@ class AsyncCommandRunner:
         self._open = True
         self._poll_future = None
         if scripts is not None:
-            scripts.ordered = lambda callback: self._executor.submit(callback).result()
+            scripts.ordered = self._ordered
             scripts.notify = self._deliver
             scripts.publish = self.publish
+
+    def _identify_control_thread(self) -> None:
+        self._control_thread = threading.current_thread()
+
+    def _ordered(self, callback):
+        if threading.current_thread() is self._control_thread:
+            raise RuntimeError("scripts.ordered cannot be called from the control worker")
+        return self._executor.submit(callback).result()
 
     def poll(self) -> None:
         """Queue at most one poll, independent of the command worker."""

@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from endbot_core import forms, script_forms
+from endbot_core import events, forms, script_forms
 from endbot_core.commands import HELP_TOPICS, CommandResult, error_code, parse_command, strip_colors, typed_areas
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import Event, render
@@ -27,7 +27,7 @@ from endbot_core.principal import Principal
 from endbot_core.script_config import ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
 from endbot_core.script_params import BASIC_CAPABILITIES, arguments, declarations, required
-from endbot_core.script_process import RunnerProcess
+from endbot_core.script_process import STDERR_TAIL_BYTES, RunnerProcess
 from endbot_core.script_store import Script, ScriptChanged, ScriptStore
 from endbot_core.scripting import Declaration, ScriptRun, ScriptService
 
@@ -365,6 +365,33 @@ class FakeRunner:
 
 
 class RunnerPipeTests(unittest.TestCase):
+    def test_runner_failure_reports_a_bounded_stderr_tail_without_source_or_tokens(self):
+        source, token = "private script source", "private runner token"
+        child = (
+            "import sys\n"
+            "sys.stdin.buffer.readline()\n"
+            "sys.stderr.buffer.write(b'terminate called without an active exception\\n' "
+            "+ b'x' * 200_000 + b'\\n' "
+            "+ b\"terminate called after throwing an instance of 'std::bad_alloc'\\n\" "
+            f"+ {source.encode()!r} + b'\\n' + {token.encode()!r} + b'\\n')\n"
+            "sys.exit(1)\n"
+        )
+        with patch("endbot_core.script_process.Confinement") as confinement:
+            confinement.return_value.popen_kwargs = {}
+            confinement.return_value.runner_args = ["-c", child]
+            confinement.return_value.failure.return_value = None
+            process = RunnerProcess(Path(sys.executable), source, "", {}, {"wallMs": 0})
+        self.addCleanup(process.close)
+
+        with self.assertRaises(LocalizedError) as failure:
+            process.receive(time.monotonic() + 5, threading.Event(), lambda: None)
+        outcome = events.reason_text(events.reason(failure.exception))
+        self.assertIn("runner stderr: std::bad_alloc", outcome)
+        self.assertNotIn("without an active exception", outcome)
+        self.assertNotIn(source, outcome)
+        self.assertNotIn(token, outcome)
+        self.assertEqual(len(process._stderr_tail), STDERR_TAIL_BYTES)
+
     def test_zero_wall_time_has_no_watchdog_positive_wall_time_has_one(self):
         for milliseconds in (0, 2000):
             with patch("endbot_core.script_process.subprocess.Popen") as popen, \

@@ -894,6 +894,10 @@ JA: dict[str, str] = {
     ),
     "for <ticks> ({ticks})": "for <ticks> ({ticks})",
     "Pick a mode, as in the typed command. Ticks: {ticks}.": "コマンドと同じ mode を選んでください。tick: {ticks}。",
+    "Pick what to aim at. Its form then asks how it repeats. Ticks: {ticks}.": (
+        "狙う先を選んでください。繰り返し方は次のフォームで決めます。tick: {ticks}。"
+    ),
+    "Crosshair...": "クロスヘア...",
     "enter {clause} <ticks>": "{clause} <ticks> を入力してください",
     "direction": "方向",
     "x y z (~ is relative to the Bot)": "x y z (~ は Bot からの相対)",

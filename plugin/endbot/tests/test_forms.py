@@ -286,28 +286,24 @@ class ScreenTests(unittest.TestCase):
         destroy = at(screen, "Gameplay...", "Destroy blocks...")
         self.assertEqual(
             [item.text for item in destroy.items],
-            ["once", "continuous...", "x y z...", "<block type>...", "stop", "Back to Bot"],
+            ["Crosshair...", "x y z...", "<block type>...", "stop", "Back to Bot"],
         )
         attack = at(screen, "Gameplay...", "Attack...")
         self.assertEqual(
             [item.text for item in attack.items],
-            ["once", "continuous...", "interval...", "@<entity>...", "stop", "Back to Bot"],
+            ["Crosshair...", "@<entity>...", "stop", "Back to Bot"],
         )
         interact = at(screen, "Gameplay...", "Interact...")
         self.assertEqual(
             [item.text for item in interact.items],
-            ["once", "continuous...", "interval...", "x y z...", "<block type>...", "@<entity>...", "stop",
-             "Back to Bot"],
+            ["Crosshair...", "x y z...", "<block type>...", "@<entity>...", "stop", "Back to Bot"],
         )
         immediate = [
             (jump, "once", ("Alice", "jump", "once")),
             (jump, "stop", ("Alice", "jump", "stop")),
-            (attack, "once", ("Alice", "attack", "once")),
             (attack, "stop", ("Alice", "attack", "stop")),
-            (interact, "once", ("Alice", "interact", "once")),
             (interact, "stop", ("Alice", "interact", "stop")),
             (use, "stop", ("Alice", "use", "stop")),
-            (destroy, "once", ("Alice", "destroy", "once")),
             (destroy, "stop", ("Alice", "destroy", "stop")),
         ]
         for parent, text, command in immediate:
@@ -330,21 +326,24 @@ class ScreenTests(unittest.TestCase):
                 ("20", "", "5"),
                 ("Alice", "jump", "interval", "20", "count", "5"),
             ),
-            (("Gameplay...", "Attack...", "interval..."), (" 40 ", "", ""), ("Alice", "attack", "interval", "40")),
+            # attack, interact and destroy ask for the target first; the crosshair form holds the mode.
+            (("Gameplay...", "Attack...", "Crosshair..."), (0, "", "", ""), ("Alice", "attack", "once")),
+            (("Gameplay...", "Attack...", "Crosshair..."), (2, " 40 ", "", ""), ("Alice", "attack", "interval", "40")),
             (
-                ("Gameplay...", "Attack...", "continuous..."),
-                ("200", "10"),
+                ("Gameplay...", "Attack...", "Crosshair..."),
+                (1, "", "200", "10"),
                 ("Alice", "attack", "continuous", "for", "200", "count", "10"),
             ),
-            (("Gameplay...", "Interact...", "continuous..."), ("", ""), ("Alice", "interact", "continuous")),
+            (("Gameplay...", "Interact...", "Crosshair..."), (0, "", "", ""), ("Alice", "interact", "once")),
+            (("Gameplay...", "Interact...", "Crosshair..."), (1, "", "", ""), ("Alice", "interact", "continuous")),
             (
-                ("Gameplay...", "Interact...", "continuous..."),
-                ("", "4"),
+                ("Gameplay...", "Interact...", "Crosshair..."),
+                (1, "", "", "4"),
                 ("Alice", "interact", "continuous", "count", "4"),
             ),
             (
-                ("Gameplay...", "Interact...", "interval..."),
-                ("10", "200", "4"),
+                ("Gameplay...", "Interact...", "Crosshair..."),
+                (2, "10", "200", "4"),
                 ("Alice", "interact", "interval", "10", "for", "200", "count", "4"),
             ),
             (("Gameplay...", "Use item...", "once..."), ("",), ("Alice", "use", "once")),
@@ -361,29 +360,30 @@ class ScreenTests(unittest.TestCase):
                 ("Alice", "use", "interval", "30", "hold", "20", "for", "80"),
             ),
             (("Gameplay...", "Use item...", "for..."), ("40",), ("Alice", "use", "for", "40")),
+            (("Gameplay...", "Destroy blocks...", "Crosshair..."), (0, "", "", "", ""), ("Alice", "destroy", "once")),
             (
-                ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("", "", "", ""),
+                ("Gameplay...", "Destroy blocks...", "Crosshair..."),
+                (1, "", "", "", ""),
                 ("Alice", "destroy", "continuous"),
             ),
             (
-                ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("200", "", "", ""),
+                ("Gameplay...", "Destroy blocks...", "Crosshair..."),
+                (1, "200", "", "", ""),
                 ("Alice", "destroy", "continuous", "for", "200"),
             ),
             (
-                ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("", "64", "", ""),
+                ("Gameplay...", "Destroy blocks...", "Crosshair..."),
+                (1, "", "64", "", ""),
                 ("Alice", "destroy", "continuous", "count", "64"),
             ),
             (
-                ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("200", "64", "", ""),
+                ("Gameplay...", "Destroy blocks...", "Crosshair..."),
+                (1, "200", "64", "", ""),
                 ("Alice", "destroy", "continuous", "for", "200", "count", "64"),
             ),
             (
-                ("Gameplay...", "Destroy blocks...", "continuous..."),
-                ("", "20", " 6 ", "~ ~-1 ~"),
+                ("Gameplay...", "Destroy blocks...", "Crosshair..."),
+                (1, "", "20", " 6 ", "~ ~-1 ~"),
                 ("Alice", "destroy", "continuous", "count", "20", "within", "6", "except", "~", "~-1", "~"),
             ),
             (
@@ -423,12 +423,13 @@ class ScreenTests(unittest.TestCase):
             parse_command(["Alice", *argv])
         with self.assertRaisesRegex(CommandSyntaxError, "needs hold or interval"):
             parse_command(["Alice", "use", "continuous", "count", "3"])
-        for path in (("Movement...", "Jump..."), ("Gameplay...", "Attack..."), ("Gameplay...", "Interact...")):
-            continuous = at(screen, *path, "continuous...")
-            self.assertEqual([control.label for control in continuous.controls],
-                             [tr("en", forms.FOR_FIELD, ticks=forms.TICKS), forms.TIMES_FIELD])
-            self.assertEqual([control.default_value for control in continuous.controls], ["", ""])
-        for path in (("Attack...", "@<entity>..."), ("Interact...", "x y z..."), ("Interact...", "<block type>..."),
+        continuous = at(screen, "Movement...", "Jump...", "continuous...")
+        self.assertEqual([control.label for control in continuous.controls],
+                         [tr("en", forms.FOR_FIELD, ticks=forms.TICKS), forms.TIMES_FIELD])
+        self.assertEqual([control.default_value for control in continuous.controls], ["", ""])
+        for path in (("Attack...", "Crosshair..."), ("Interact...", "Crosshair..."),
+                     ("Destroy blocks...", "Crosshair..."), ("Attack...", "@<entity>..."),
+                     ("Interact...", "x y z..."), ("Interact...", "<block type>..."),
                      ("Interact...", "@<entity>..."), ("Destroy blocks...", "<block type>...")):
             modal = at(screen, "Gameplay...", *path)
             optional = [control for control in modal.controls[1:] if isinstance(control, forms.TextInput)]
@@ -516,7 +517,9 @@ class ScreenTests(unittest.TestCase):
             (("Destroy blocks...", "<block type>..."), ("oak_log", once, "100", "", "", "")),
             (("Destroy blocks...", "<block type>..."), ("oak_log", once, "", "5", "", "")),
             (("Destroy blocks...", "<block type>..."), ("oak_log", continuous, "", "", "64", "")),
-            (("Destroy blocks...", "continuous..."), ("", "", "", "1 2")),
+            (("Destroy blocks...", "Crosshair..."), (1, "", "", "", "1 2")),
+            (("Attack...", "Crosshair..."), (0, "", "100", "")),
+            (("Interact...", "Crosshair..."), (1, "20", "", "")),
         ]
         for path, values in refused:
             with self.subTest(path=path, values=values):
@@ -543,10 +546,10 @@ class ScreenTests(unittest.TestCase):
         screen = forms.bot_screen(forms.BotView("#miners", "summary", ONLINE, OBSERVED), "Steve")
         for path, label in (
             (("Movement...", "Jump...", "continuous..."), "count <n> (optional; per Bot)"),
-            (("Gameplay...", "Attack...", "interval..."), "count <n> (optional; per Bot)"),
+            (("Gameplay...", "Attack...", "Crosshair..."), "count <n> (optional; per Bot)"),
             (("Gameplay...", "Attack...", "@<entity>..."), "count <n> (optional; per Bot)"),
             (("Gameplay...", "Interact...", "<block type>..."), "count <n> (optional; per Bot)"),
-            (("Gameplay...", "Destroy blocks...", "continuous..."), "count <blocks> (optional; per Bot)"),
+            (("Gameplay...", "Destroy blocks...", "Crosshair..."), "count <blocks> (optional; per Bot)"),
             (("Gameplay...", "Destroy blocks...", "<block type>..."), "count <blocks> (optional; per Bot)"),
         ):
             with self.subTest(path=path):
@@ -558,7 +561,8 @@ class ScreenTests(unittest.TestCase):
     def test_new_labels_are_translated_and_command_words_stay_english(self):
         # test_i18n scans the plugin sources only, so the labels these forms add are checked here.
         for template in (forms.TIMES_FIELD, forms.MODE_INTERVAL_FIELD, forms.WITHIN_FIELD, forms.EXCEPT_FIELD,
-                         "count <n> (optional; per Bot)", "count <blocks> (optional; per Bot)", "Interact..."):
+                         "count <n> (optional; per Bot)", "count <blocks> (optional; per Bot)", "Interact...",
+                         forms.TARGET_CONTENT, forms.CROSSHAIR_BUTTON):
             self.assertIn(template, JA)
         for name in ("Alice", "#miners"):
             english, japanese = (
@@ -567,14 +571,14 @@ class ScreenTests(unittest.TestCase):
             )
             gameplay = tr("ja", "Gameplay...")
             for category, path in (
-                ("Interact...", ("continuous...",)), ("Interact...", ("interval...",)), ("Interact...", ("x y z...",)),
+                ("Interact...", ("Crosshair...",)), ("Interact...", ("x y z...",)),
                 ("Interact...", ("<block type>...",)), ("Interact...", ("@<entity>...",)),
-                ("Attack...", ("continuous...",)), ("Attack...", ("@<entity>...",)),
-                ("Destroy blocks...", ("continuous...",)), ("Destroy blocks...", ("<block type>...",)),
+                ("Attack...", ("Crosshair...",)), ("Attack...", ("@<entity>...",)),
+                ("Destroy blocks...", ("Crosshair...",)), ("Destroy blocks...", ("<block type>...",)),
             ):
                 with self.subTest(name=name, category=category, path=path):
                     plain = at(english, "Gameplay...", category, *path)
-                    translated = at(japanese, gameplay, tr("ja", category), *path)
+                    translated = at(japanese, gameplay, tr("ja", category), *(tr("ja", step) for step in path))
                     self.assertEqual(translated.title, plain.title)
                     for ours, theirs in zip(translated.controls, plain.controls, strict=True):
                         if isinstance(ours, forms.TextInput):

@@ -617,6 +617,8 @@ MODE_INTERVAL_FIELD = Text("interval <ticks> (only with mode interval; {ticks})"
 WITHIN_FIELD = Text("within <area> (optional; r, r of x y z, x y z or x1 y1 z1 x2 y2 z2; see /bot help area)")
 EXCEPT_FIELD = Text("except <area> (optional; same forms; leaves those blocks out)")
 MODE_CONTENT = Text("Pick a mode, as in the typed command. Ticks: {ticks}.")
+TARGET_CONTENT = Text("Pick what to aim at. Its form then asks how it repeats. Ticks: {ticks}.")
+CROSSHAIR_BUTTON = Text("Crosshair...")
 MODES = ("once", "continuous", "interval")
 AREA_CLAUSES = ("within", "except")
 BLOCK_TYPE_RESERVED = frozenset({*MODES, "stop", "for", "count", *AREA_CLAUSES})
@@ -706,9 +708,11 @@ def _clause_form(name: str, words: Argv, fields: tuple[tuple[str, str, bool], ..
 def action_screen(name: str, action: str, lang: str = "en") -> ActionScreen:
     """``/bot <name> jump|attack|use|interact [once|continuous|interval|stop] ...``
 
-    The modes act at the crosshair. attack and interact also take a target, each
-    with its own form: an entity for both, a block or a block type for interact.
+    jump and use have no target: the screen offers their modes. attack and interact first ask what to aim at
+    (``target_screen``); each target's form then asks how it repeats, in the same fields for every target.
     """
+    if action in {"attack", "interact"}:
+        return target_screen(name, action, lang)
     use = action == "use"
     hold = (("hold", HOLD_FIELD, False),) if use else ()
     duration = (("for", FOR_FIELD, False), *(() if use else (_count(name),)))
@@ -729,14 +733,47 @@ def action_screen(name: str, action: str, lang: str = "en") -> ActionScreen:
     ]
     if use:
         items.append(Button("for...", Show(_clause_form(name, (action,), (("for", FOR_REQUIRED_FIELD, True),), lang))))
-    if action == "interact":
-        items += [Button("x y z...", Show(interact_modal(name, lang))),
+    items += [Button("stop", run((name, action, "stop"))),
+              Button(tr(lang, "Back to group" if name.startswith("#") else "Back to Bot"), run(menu_argv(name)))]
+    return ActionScreen(f"{name}: {action}", tr(lang, MODE_CONTENT, ticks=TICKS), tuple(items))
+
+
+def target_screen(name: str, action: str, lang: str = "en") -> ActionScreen:
+    """``/bot <name> attack|interact|destroy [<target>] [mode and limits]``: the target first, then one form.
+
+    What to aim at and how often are two separate choices, so the screen offers only the targets, and every
+    target's form holds the same mode, ``for`` and ``count`` fields.
+    """
+    items = [Button(tr(lang, CROSSHAIR_BUTTON), Show(crosshair_modal(name, action, lang)))]
+    if action in {"interact", "destroy"}:
+        coordinates = interact_modal(name, lang) if action == "interact" else destroy_coordinates_modal(name, lang)
+        items += [Button("x y z...", Show(coordinates)),
                   Button("<block type>...", Show(block_type_modal(name, action, lang)))]
     if action in {"attack", "interact"}:
         items.append(Button("@<entity>...", Show(target_modal(name, action, lang))))
     items += [Button("stop", run((name, action, "stop"))),
               Button(tr(lang, "Back to group" if name.startswith("#") else "Back to Bot"), run(menu_argv(name)))]
-    return ActionScreen(f"{name}: {action}", tr(lang, MODE_CONTENT, ticks=TICKS), tuple(items))
+    return ActionScreen(f"{name}: {action}", tr(lang, TARGET_CONTENT, ticks=TICKS), tuple(items))
+
+
+def crosshair_modal(name: str, action: str, lang: str = "en") -> ModalScreen:
+    """``/bot <name> attack|interact|destroy [once|continuous|interval <ticks>] [for] [count]`` at the crosshair.
+
+    destroy has no interval mode and takes the area clauses, as its block type form does.
+    """
+    destroy = action == "destroy"
+
+    def build(values):
+        if not destroy:
+            return ((name, action, *_repeat(values)),)
+        areas = (word for value, clause in zip(values[-2:], AREA_CLAUSES, strict=True)
+                 for word in _optional(value, clause))
+        return ((name, action, *_repeat(values[:-2], False), *areas),)
+
+    return ModalScreen(f"{name}: {action}", (
+        *_repeat_controls(name, lang, not destroy),
+        *((TextInput(tr(lang, label), "", "") for label in (WITHIN_FIELD, EXCEPT_FIELD)) if destroy else ()),
+    ), build, tr(lang, "Run"))
 
 
 def move_modal(name: str, lang: str = "en") -> ModalScreen:
@@ -756,21 +793,7 @@ def move_modal(name: str, lang: str = "en") -> ModalScreen:
 
 def destroy_screen(name: str, lang: str = "en") -> ActionScreen:
     """``/bot <name> destroy [once|continuous [for|count] [within|except]|stop]``, ``<x> <y> <z> [face]`` or a type"""
-    continuous = _clause_form(name, ("destroy", "continuous"), (
-        ("for", FOR_FIELD, False), _count(name, True), ("within", WITHIN_FIELD, False), ("except", EXCEPT_FIELD, False),
-    ), lang)
-    return ActionScreen(
-        f"{name}: destroy",
-        tr(lang, MODE_CONTENT, ticks=TICKS),
-        (
-            Button("once", run((name, "destroy", "once"))),
-            Button("continuous...", Show(continuous)),
-            Button("x y z...", Show(destroy_coordinates_modal(name, lang))),
-            Button("<block type>...", Show(block_type_modal(name, "destroy", lang))),
-            Button("stop", run((name, "destroy", "stop"))),
-            Button(tr(lang, "Back to group" if name.startswith("#") else "Back to Bot"), run(menu_argv(name))),
-        ),
-    )
+    return target_screen(name, "destroy", lang)
 
 
 def destroy_coordinates_modal(name: str, lang: str = "en") -> ModalScreen:

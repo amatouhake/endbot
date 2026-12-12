@@ -142,12 +142,12 @@ class TriggerEngine:
         for trigger in self.store.list():
             if trigger.status != "armed":
                 continue
-            if self.max_triggers == 0:
-                continue  # triggers are turned off on this server: nothing is armed, nothing is changed
             if not self._authorize(self._principal(trigger)):
                 # Revoked while endbotd was stopped (a GamerTag removed from endbot.toml): disabled, not armed.
                 self.disable_for(_key(trigger), "owner revoked")
                 continue
+            if self.max_triggers == 0:
+                continue  # triggers are turned off: authorized triggers stay as stored
             self.store.update(trigger.owner, trigger.name, stats={**trigger.stats, "lastGap": now})
             self._changed(self.store.get(trigger.owner, trigger.name))
             try:

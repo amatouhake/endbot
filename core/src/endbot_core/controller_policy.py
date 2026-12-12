@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -169,6 +170,7 @@ class ControllerPolicy:
         configured: tuple[str, ...],
         xuid: str | None = None,
         player_uuid: str | None = None,
+        before_save: Callable[[Policy], None] | None = None,
     ) -> None:
         target = controller_name(target)
         xuids, uuids, names = set(), set(), {target.casefold()}
@@ -197,14 +199,15 @@ class ControllerPolicy:
         pending_names = {value.casefold() for value in (*configured, *self.state.pending, *self.state.denied_names)}
         if not xuids and not uuids and target.casefold() not in pending_names:
             raise ValueError("Unknown offline controller; use its bound GamerTag, xuid:<id>, or uuid:<id>")
-        self._save(
-            replace(
-                self.state,
-                # Retain bindings after revocation. An offline regrant must not
-                # turn a known account back into claimable name-only enrollment.
-                pending=tuple(value for value in self.state.pending if value.casefold() not in names),
-                denied_names=tuple(sorted(set(self.state.denied_names) | names)),
-                denied_xuids=tuple(sorted(set(self.state.denied_xuids) | xuids)),
-                denied_uuids=tuple(sorted(set(self.state.denied_uuids) | uuids)),
-            )
+        revoked = replace(
+            self.state,
+            # Retain bindings after revocation. An offline regrant must not
+            # turn a known account back into claimable name-only enrollment.
+            pending=tuple(value for value in self.state.pending if value.casefold() not in names),
+            denied_names=tuple(sorted(set(self.state.denied_names) | names)),
+            denied_xuids=tuple(sorted(set(self.state.denied_xuids) | xuids)),
+            denied_uuids=tuple(sorted(set(self.state.denied_uuids) | uuids)),
         )
+        if before_save is not None:
+            before_save(revoked)
+        self._save(revoked)

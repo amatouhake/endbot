@@ -170,6 +170,24 @@ class AuthorityTests(unittest.TestCase):
         self.assertFalse(restarted.authorize(after_regrant))
         self.assertEqual(self.authority().grant_revisions.get(OWNER_ID), 2)
 
+    def test_crash_before_policy_write_leaves_the_grant_but_invalidates_old_work(self):
+        authority, owner = self.authority(), player()
+        self.join(authority, owner)
+        authority.operation(["add", owner["name"]])
+        old_run = replace(self.principal(authority, owner), kind="run", run_id="run1")
+        self.assertTrue(authority.authorize(old_run))
+
+        with patch.object(authority.policy, "_save", side_effect=SystemExit), self.assertRaises(SystemExit):
+            authority.operation(["remove", f"xuid:{owner['xuid']}"])
+
+        restarted = self.authority()
+        self.join(restarted, owner)
+        self.assertTrue(self.allows(restarted, owner))
+        self.assertEqual(restarted.grant_revisions.get(OWNER_ID), 1)
+        self.assertFalse(restarted.authorize(old_run))
+        new_run = replace(self.principal(restarted, owner), kind="run", run_id="run2")
+        self.assertTrue(restarted.authorize(new_run))
+
     def test_grant_revisions_load_beside_the_policy_and_a_corrupt_file_fails_closed(self):
         state = self.root / "state"
         state.mkdir()

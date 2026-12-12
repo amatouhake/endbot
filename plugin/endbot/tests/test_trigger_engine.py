@@ -759,6 +759,25 @@ class EngineTests(unittest.TestCase):
         with self.assertRaisesRegex(LocalizedError, "turned off"):
             off.enable(Principal("console"), "guard", self.engine.list(OWNER)[0].owner)
 
+    def test_startup_with_triggers_off_disables_only_revoked_armed_triggers(self):
+        revoked = self.engine.create(OWNER, script="guard", kind="block.change", filter_=AREA)
+        self.store.set_visibility("guard", "shared", self.store.get("guard").revision)
+        allowed = self.engine.create(OTHER, script="guard", kind="block.change", filter_=AREA)
+        self.engine.close()
+        self.revoked.add(OWNER.player_id)
+
+        off = self.make_engine(max_triggers=0).start()
+        self.assertEqual(off._armed, {})
+        persisted = TriggerStore(self.trigger_store.path)
+        stored = persisted.get(revoked.owner, revoked.name)
+        self.assertEqual((stored.status, stored.reason), ("disabled", "owner revoked"))
+        self.assertEqual(persisted.get(allowed.owner, allowed.name), allowed)
+        off.close()
+
+        self.revoked.clear()
+        self.make_engine().start()
+        self.assertEqual(self.trigger_store.get(revoked.owner, revoked.name).status, "disabled")
+
     def test_a_controller_stores_at_most_four_times_the_armed_limit(self):
         # #306 Q-C9: only armed triggers were counted, so making and disabling in a loop had no bound.
         self.engine.max_triggers = 1

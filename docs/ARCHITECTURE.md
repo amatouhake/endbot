@@ -2,15 +2,16 @@
 
 ## Boundaries
 
-Endbot has three intentionally separate layers:
+Endbot separates these responsibilities across four components:
 
 1. **Patched Endstone** owns only the login-validation seam that a normal plugin cannot reach. The source of truth is
    the exact upstream revision in `endstone.lock` plus the ordered patch files in `patches/endstone/`.
-2. **Endbot plugin** owns `/bot`, authenticated human authorization and console-managed persistent controller policy,
-   authoritative BDS player observation,
-   deferred spawn placement, name collision checks against online players, block observations, and teleport through
+2. **Endbot plugin** registers commands in BDS and forwards them to endbotd. It owns authoritative BDS player and
+   block observation, deferred spawn placement, name collision checks against online players, and teleport through
    `Actor.teleport`.
-3. **Endbot runtime** owns persistent Bot profiles, local identity, NetherNet sessions, desired lifecycle state,
+3. **endbotd** owns `/bot` command handling, controller authorization and console-managed persistent controller policy,
+   Groups, scripting, and the ordered command worker. It uses the plugin link for access to the BDS world.
+4. **Endbot runtime** owns persistent Bot profiles, local identity, NetherNet sessions, desired lifecycle state,
    reconnect, player inputs, and per-Bot chunk-radius preferences. It does not own or duplicate inventory, position,
    dimension, or other world state.
 
@@ -65,12 +66,12 @@ none is on it.
 
 ## Control boundary
 
-The plugin and runtime use a versioned JSON request/response protocol over a loopback-only TCP socket. Each request
-contains an unguessable token loaded from a private file. Both endpoints reject non-loopback configuration, requests
-are size/time bounded, errors are returned explicitly, and the token is never logged. Blocking request/response work
-runs on one ordered plugin worker rather than the BDS command/tick thread. World operations and command replies are
-marshalled back through Endstone's synchronous scheduler before touching server objects. The plugin command service
-and runtime lifecycle are transport-independent and use fake adapters in tests.
+The plugin connects to endbotd over a versioned, loopback-only JSON link; endbotd uses a separate versioned JSON
+request/response protocol over loopback TCP to control the runtime. Both links use an unguessable token loaded from a
+private file without logging it, bound request sizes and times, and return errors explicitly. Blocking command work
+runs on endbotd's ordered control worker rather than the BDS command/tick thread. World operations and command
+replies are marshalled back through Endstone's synchronous scheduler before touching server objects. The command
+service and runtime lifecycle are transport-independent and use fake adapters in tests.
 
 With shipped settings, session closure is bounded at 5 seconds, replacement delay is 1 second, the runtime control
 socket deadline is 8 seconds, and the plugin response deadline is 10 seconds. Thus a normal replacement returns its
@@ -144,13 +145,12 @@ optimization should follow measurement rather than assume that networking or sim
 
 ### Current behavior and possible improvements
 
-- **Chunk streaming:** `BedrockSession` does not currently specify a per-bot chunk radius. The pinned
-  `bedrock-protocol@3.60.1` sends `request_chunk_radius` using `client.viewDistance || 10`. Because bots do not
-  render terrain, a smaller requested radius is worth testing (for example, 4 and 2 against the existing default).
-  The field used by the library is `client.viewDistance`; passing a `viewDistance` constructor option alone must
-  not be assumed to set it. Confirm the actual outbound request, the server-accepted radius, and the resulting
-  chunk traffic before introducing a configurable default. A lower streaming radius is not equivalent to lowering
-  the server's simulation/tick distance.
+- **Chunk streaming:** `BedrockSession` uses the per-Bot chunk radius when set, otherwise the runtime's configured
+  default (5 chunks with shipped settings). It sets `client.viewDistance` on the pinned `bedrock-protocol@3.61.0`
+  client and sends `request_chunk_radius` with the chosen value. Because Bots do not render terrain, smaller radii
+  (for example, 4 and 2) are worth measuring against the default. Record the actual request, the server-accepted
+  radius, and the resulting chunk traffic. A lower streaming radius is not equivalent to lowering the server's
+  simulation/tick distance.
 - **Player inputs:** Each spawned session currently runs its input tick every 50 ms and queues
   `player_auth_input` while initialized. An idle-session reduction might reduce packet handling, but changing
   cadence could affect server-authoritative ticks, prediction corrections, gravity, movement, and interaction

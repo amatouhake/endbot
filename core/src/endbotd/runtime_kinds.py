@@ -38,9 +38,10 @@ IDLE_SECONDS = 0.25
 RUNTIME_KINDS = ("bot.online", "bot.offline")
 JOB_EVENT = "job.ended"
 JOB_KIND = "job.finished"
-# Ends a command asked for. They raise nothing: the next command is already the controller's answer to them, and
-# a trigger whose script starts the job again would otherwise start itself.
-COMMANDED_ENDS = frozenset({"stopped", "replaced"})
+# Ends a command asked for (``mining started``: a destroy command stopped the job). They raise nothing: the next
+# command is already the controller's answer to them, and a trigger whose script starts the job again would
+# otherwise start itself.
+COMMANDED_ENDS = frozenset({"stopped", "replaced", "mining started"})
 # job.ended names the operation; both mining operations are one mining job to a script.
 JOB_KINDS = {"destroy": "mining", "destroy continuous": "mining"}
 
@@ -232,6 +233,8 @@ class RuntimeKinds:
         with self._lock:
             for key in [key for key in self._jobs if key[0] == identity]:
                 name, job, seen = self._jobs[key]
+                if seen > sampled:
+                    continue  # Started after this status was read: the status cannot show it yet.
                 reason = self._outcome(status, key[1], job)
                 if reason is None:
                     self._jobs[key] = (status.get("name") or name, job, sampled)

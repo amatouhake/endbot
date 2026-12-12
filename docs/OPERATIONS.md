@@ -663,7 +663,8 @@ back up `worlds/` first, because rolling back would put an older BDS in front of
   - A repeating `attack` or `interact @...` ends with `controller timed out` after 10 seconds without the plugin,
     for example while BDS restarts, and does not start again by itself.
   - Revoking a controller, or making a Bot private, stops the inputs that person started on it.
-  - Only a Group's owner or the console can delete or empty it.
+  - Only a Group's owner or the console can delete it or remove its last member. A Group with no owner has no such
+    limit.
   - `me` in `facing me` and `look at me` is whoever sent the command, as in `tp me`.
 - A rollback to 0.7.2 needs nothing beyond `endbot update --rollback`. 0.7.2 ignores `state/trigger-schedules.json`,
   so a `schedule every=` countdown starts over whenever endbotd restarts, as it did before 0.8.0.

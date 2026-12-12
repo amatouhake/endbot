@@ -13,6 +13,12 @@ from endbot_core.script_config import FRAME_BYTES
 from endbot_core.script_confine import Confinement
 
 LOGGER = logging.getLogger(__name__)
+STDERR_TAIL_BYTES = 32 * 1024
+STDERR_DIAGNOSTICS = {
+    b"terminate called without an active exception": "terminate called without an active exception",
+    b"terminate called after throwing an instance of 'std::bad_alloc'": "std::bad_alloc",
+    b"what():  std::bad_alloc": "std::bad_alloc",
+}
 
 
 class RunnerProcess:
@@ -22,7 +28,8 @@ class RunnerProcess:
         self._events = queue.Queue(maxsize=8)
         self._closed = threading.Event()
         self._confine, self._process = None, None
-        self._watchdog, self._reader = None, None
+        self._watchdog, self._reader, self._stderr_reader = None, None, None
+        self._stderr_tail = bytearray()
         self._host_terminated = False
         self._confinement_error = None
         try:
@@ -31,7 +38,7 @@ class RunnerProcess:
             options.update(self._confine.popen_kwargs)
             self._process = subprocess.Popen(
                 [str(executable), *self._confine.runner_args],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options
             )
             self._confine.attach(self._process)
         except BaseException as error:
@@ -53,6 +60,8 @@ class RunnerProcess:
                 self._watchdog = threading.Timer(limits["wallMs"] / 1000, self._terminate)
                 self._watchdog.daemon = True
                 self._watchdog.start()
+            self._stderr_reader = threading.Thread(target=self._read_stderr, daemon=True, name="endbot-script-stderr")
+            self._stderr_reader.start()
             self._reader = threading.Thread(target=self._read, daemon=True, name="endbot-script-pipe")
             self._reader.start()
             self.send(
@@ -100,6 +109,32 @@ class RunnerProcess:
                 pass
             self._terminate()
 
+    def _read_stderr(self):
+        try:
+            while chunk := self._process.stderr.read1(4096):
+                self._stderr_tail.extend(chunk)
+                del self._stderr_tail[:-STDERR_TAIL_BYTES]
+        except (OSError, ValueError):
+            pass  # The pipe may have closed during process cleanup.
+
+    def _stderr_diagnostic(self):
+        reader = getattr(self, "_stderr_reader", None)
+        if reader is None or self._process.poll() is None:
+            return ""
+        reader.join(timeout=0.2)
+        tail = bytes(self._stderr_tail)
+        if not tail:
+            return ""
+        # Never publish arbitrary subprocess text, including partial lines left after truncation.
+        diagnostics = {}
+        for line in tail.splitlines():
+            diagnostic = STDERR_DIAGNOSTICS.get(line.strip())
+            if b"error while loading shared libraries:" in line or line.startswith(b"dyld: Library not loaded:"):
+                diagnostic = "could not load a shared library"
+            if diagnostic:
+                diagnostics[diagnostic] = None
+        return "; ".join(diagnostics) or "unrecognized output withheld"
+
     def send(self, event):
         line = json.dumps(event, ensure_ascii=True, separators=(",", ":")).encode() + b"\n"
         if len(line) > FRAME_BYTES:
@@ -134,6 +169,9 @@ class RunnerProcess:
             raise LocalizedError("Script runner process memory allocation failed")
         if reason == "cpu":
             raise LocalizedError("Script runner exceeded the CPU time limit")
+        stderr = self._stderr_diagnostic()
+        if stderr:
+            detail = f"{detail} (runner stderr: {stderr})"
         raise LocalizedError("Script runner failed: {error}", error=detail)
 
     def _terminate(self):
@@ -179,10 +217,12 @@ class RunnerProcess:
             try:
                 self._process.wait(timeout=5)
             finally:
-                for stream in (self._process.stdin, self._process.stdout):
+                for stream in (self._process.stdin, self._process.stdout, self._process.stderr):
                     try:
                         stream.close()
                     except OSError:
                         pass  # A dead runner can break the buffered writer during close.
                 if self._reader is not None and self._reader.ident is not None:
                     self._reader.join(timeout=1)
+                if self._stderr_reader is not None and self._stderr_reader.ident is not None:
+                    self._stderr_reader.join(timeout=1)

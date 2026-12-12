@@ -1,4 +1,4 @@
-"""Plugin-owned per-run Luau processes; all Bot work uses the command worker."""
+"""endbotd-owned per-run Luau processes; all Bot work uses the command worker."""
 
 import re
 import shlex

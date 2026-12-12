@@ -659,7 +659,7 @@ back up `worlds/` first, because rolling back would put an older BDS in front of
 - `endbot update` offers to redeploy the Worker, which brings the 0.8.0 web pages. The web protocol is unchanged.
 - What players and controllers may notice:
   - `attack`, `attack @...` and `interact @...` act only on what the Bot can see; a block that fills its cell stops
-    them. `attack` without a target now hits a player the Bot looks at.
+    them. `attack` without a target aims at a player's body, not over its head.
   - A repeating `attack` or `interact @...` ends with `controller timed out` after 10 seconds without the plugin,
     for example while BDS restarts, and does not start again by itself.
   - Revoking a controller, or making a Bot private, stops the inputs that person started on it.

@@ -5,6 +5,28 @@ const ACTIONS = new Set(['jump', 'attack', 'use', 'interact'])
 // Actions that can aim at a chosen entity instead of the crosshair.
 const TARGETED_ACTIONS = new Set(['attack', 'interact'])
 const DIRECTIONS = new Set(['forward', 'backward', 'left', 'right'])
+// Every continuing-input channel, in the order core/src/endbot_core/operations.json lists them.
+export const INPUT_CHANNELS = ['move', 'jump', 'attack', 'use', 'interact', 'sprint', 'sneak', 'mine']
+export const CONTROLLER_LEASE_TICKS = 200
+
+// One controller lease for the whole runtime. Heartbeats arm and renew it
+// together. Each online Bot counts the time since the last renewal in its own
+// input ticks, the tick source InputState already has; the first Bot to reach
+// the limit expires the shared lease for every Bot.
+export class ControllerLease {
+  constructor () {
+    this.armed = false
+    this.revision = 0
+    this.expired = false
+  }
+
+  heartbeat () {
+    this.armed = true
+    this.revision += 1
+    this.expired = false
+    return { leaseTicks: CONTROLLER_LEASE_TICKS }
+  }
+}
 
 // A supplied-target job ends unless its controller renews it this often, so
 // losing the controller cannot leave the Bot waiting for clicks forever.
@@ -22,8 +44,12 @@ function validTicks (value) {
 }
 
 export class InputState {
-  constructor () {
+  constructor (controllerLease = undefined) {
     this.tick = 0
+    this.controllerLease = controllerLease
+    this.controllerLeaseRevision = controllerLease?.revision ?? 0
+    this.controllerLeaseTicks = 0
+    this.controllerLeaseTimedOut = controllerLease?.expired ?? false
     this.actions = new Map()
     this.actionSequence = 0
     this.movement = undefined
@@ -159,6 +185,28 @@ export class InputState {
 
   teleported () { this.teleports += 1 }
 
+  controllerLeaseExpired () { return this.controllerLeaseTimedOut }
+
+  #advanceControllerLease () {
+    const lease = this.controllerLease
+    if (!lease?.armed) return false
+    if (lease.expired) {
+      this.controllerLeaseTimedOut = true
+      return true
+    }
+    if (this.controllerLeaseRevision !== lease.revision) {
+      this.controllerLeaseRevision = lease.revision
+      this.controllerLeaseTicks = 0
+      this.controllerLeaseTimedOut = false
+    }
+    this.controllerLeaseTicks += 1
+    if (this.controllerLeaseTicks >= CONTROLLER_LEASE_TICKS) {
+      lease.expired = true
+      this.controllerLeaseTimedOut = true
+    }
+    return this.controllerLeaseTimedOut
+  }
+
   #ended (channel, job, reason) { this.ended.set(channel, { job, reason }) }
 
   #endAction (action, reason) {
@@ -266,6 +314,7 @@ export class InputState {
 
   step () {
     this.tick += 1
+    if (this.#advanceControllerLease()) this.stopAll('controller timed out')
     const triggered = []
     // The sight list of each sighted action triggered this tick: a `once`
     // action is over by the time its click is made, so the list goes with it.

@@ -95,13 +95,22 @@ class RecoveryTests(ServiceHarness):
         self.assertEqual(self.control.calls, [])
         self.link()
 
-    def test_runtime_failures_are_logged_and_the_journal_still_cleared(self):
+    def test_runtime_failures_are_logged_and_the_stopping_entries_stay_journaled(self):
+        original = self.control.request
         self.control.request = self._unavailable
         self.restart_after([journal_run("r1", "miner", {"playerId": BOB},
                                         [{"identityId": STEVE, "channel": "move", "name": "Steve"}])])
         self.assertIn(("info", "Script miner (r1) ended: Endbot service restarted"), self.logs)
         self.assertTrue(any(level == "warning" and "input cleanup failed" in message for level, message in self.logs))
-        self.assertFalse(self.journal.exists())
+        recorded = json.loads(self.journal.read_text(encoding="utf-8"))["runs"]
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["channels"], [
+            {"identityId": STEVE, "channel": "move", "name": "Steve", "loopId": None, "stopping": True}
+        ])
+        self.control.request = original
+        self.assertTrue(wait_for(lambda: not self.journal.exists()))
+        self.assertIn(("move", {"name": "Steve", "expectedIdentityId": STEVE, "direction": "stop"}),
+                      self.control.calls)
 
     @staticmethod
     def _unavailable(method, **params):
@@ -131,6 +140,13 @@ class JournalFileTests(unittest.TestCase):
         loaded = self.journal.load()
         self.assertEqual([(run["run"], run["channels"]) for run in loaded], [("r1", [])])
         self.assertTrue(any("1 entries skipped" in message for _, message in self.logs))
+
+    def test_interact_and_stopping_channels_round_trip(self):
+        channel = {"identityId": STEVE, "channel": "interact", "name": "Steve", "loopId": None, "stopping": True}
+        owner = {"playerId": None, "xuid": None, "name": None, "language": "en"}
+        run = journal_run("r1", "s", owner, [channel])
+        self.journal.write([run])
+        self.assertEqual(self.journal.load(), [run])
 
     def test_a_missing_journal_is_empty_and_a_final_write_is_the_last(self):
         self.assertEqual(self.journal.load(), [])

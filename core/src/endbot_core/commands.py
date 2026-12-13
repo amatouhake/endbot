@@ -17,7 +17,7 @@ from endbot_core.control import RuntimeControlError, bot_profiles
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
 from endbot_core.limits import BotLimits
 from endbot_core.link import error_from_wire
-from endbot_core.operations import ALIASES, OPERATIONS, RESERVED_BOT_NAMES, Operation
+from endbot_core.operations import ALIASES, INPUT_CHANNELS, OPERATIONS, RESERVED_BOT_NAMES, Operation
 from endbot_core.ownership import (
     VISIBILITIES,
     OwnershipRefused,
@@ -65,10 +65,10 @@ OUTCOME_CODES = frozenset({"ok", "unauthorized", "not_found", "invalid_argument"
 LOOK_TIMEOUT_TICKS = 10
 LOOK_TOLERANCE = 1.0
 LOOK_POLL_SECONDS = 0.025
-# Input channels whose continuing work is a job a script can wait for (BOT-016).
-INPUT_JOBS = ("move", "jump", "attack", "use", "interact")
+# Input channels whose continuing work is a job a script can wait for (BOT-016); mining is a job of its own kind.
+INPUT_JOBS = tuple(channel for channel in INPUT_CHANNELS if channel not in {"sprint", "sneak", "mine"})
 # Inputs that are on or off, with no job: they have no end to wait for, but they still have a starter.
-INPUT_FLAGS = ("sprint", "sneak")
+INPUT_FLAGS = tuple(channel for channel in INPUT_CHANNELS if channel in {"sprint", "sneak"})
 # What a held flag is recorded with in place of a job id.
 FLAG_HELD = 0
 # Operations that name no Bot to act on, so ownership never refuses them (BOT-024 4b).

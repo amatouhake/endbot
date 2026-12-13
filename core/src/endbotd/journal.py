@@ -18,12 +18,14 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from endbot_core.operations import INPUT_CHANNELS
+
 VERSION = 1
 MAX_RUNS = 64
 MAX_CHANNELS = 256
 MAX_TEXT = 128
 MAX_BYTES = 1024 * 1024
-CHANNELS = frozenset({"move", "jump", "attack", "use", "sprint", "sneak", "mine"})
+CHANNELS = frozenset(INPUT_CHANNELS)
 
 
 def _text(value: object) -> str | None:
@@ -33,8 +35,11 @@ def _text(value: object) -> str | None:
 def _channel(item: object) -> dict | None:
     if not isinstance(item, dict) or not _text(item.get("identityId")) or item.get("channel") not in CHANNELS:
         return None
-    return {"identityId": _text(item["identityId"]), "channel": item["channel"], "name": _text(item.get("name")),
-            "loopId": _text(item.get("loopId"))}
+    channel = {"identityId": _text(item["identityId"]), "channel": item["channel"], "name": _text(item.get("name")),
+               "loopId": _text(item.get("loopId"))}
+    if item.get("stopping") is True:
+        channel["stopping"] = True
+    return channel
 
 
 def _owner(value: object) -> dict:

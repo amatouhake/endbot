@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ from endbot_core.principal import Principal
 from endbot_core.script_forms import ScriptGuard
 from endbot_core.watches import WatchBuffer
 from endbot_core.wire_views import decode_view, encode_view
+from endbotd import service as service_module
 from endbotd.config import EndbotdConfig
 from endbotd.service import EndbotService
 from test_command_service import FakeControl
@@ -31,6 +33,24 @@ CORE = Path(__file__).resolve().parents[3] / "core" / "src"
 class CapacityWorld(RecordingWorld):
     def capacity(self, bot_ids):
         return 10, 1
+
+
+class CountingRunner:
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._calls = 0
+
+    def poll(self):
+        with self._condition:
+            self._calls += 1
+            self._condition.notify_all()
+
+    def calls(self):
+        with self._condition:
+            return self._calls
+
+    def close(self, timeout=0.0):
+        pass
 
 
 class ServiceHarness(unittest.TestCase):
@@ -98,6 +118,82 @@ class ServiceHarness(unittest.TestCase):
 
 
 class EndbotServiceTests(ServiceHarness):
+    def install_counting_runner(self):
+        original_seconds = service_module.POLL_SECONDS
+        self.addCleanup(setattr, service_module, "POLL_SECONDS", original_seconds)
+        service_module.POLL_SECONDS = 0.02
+        original_runner = self.service.runner
+        self.addCleanup(setattr, self.service, "runner", original_runner)
+        runner = CountingRunner()
+        self.service.runner = runner
+        return runner
+
+    def test_the_poll_loop_survives_the_web_link_being_reloaded_mid_iteration(self):
+        runner = self.install_counting_runner()
+        service = self.service
+        published = threading.Event()
+
+        class Connected:
+            def is_set(self):
+                service.web_link = None
+                return True
+
+        class ReloadedWebLink:
+            def __init__(self):
+                self.connected = Connected()
+
+            def publish_cache(self):
+                published.set()
+
+        service.web_link = ReloadedWebLink()
+        self.assertTrue(wait_for(published.is_set, timeout=2))
+        calls = runner.calls()
+        self.assertTrue(wait_for(lambda: runner.calls() > calls, timeout=2))
+
+    def test_the_poll_loop_keeps_polling_after_a_web_status_notification_fails(self):
+        runner = self.install_counting_runner()
+        service = self.service
+
+        class Connected:
+            def is_set(self):
+                return True
+
+        class WebLink:
+            def __init__(self):
+                self.connected = Connected()
+                self.publishes = 0
+
+            def publish_cache(self):
+                self.publishes += 1
+
+            def stop(self):
+                pass
+
+        class FailingWebApi:
+            def __init__(self):
+                self.calls = 0
+
+            def status_changed(self):
+                self.calls += 1
+                raise RuntimeError("status boom")
+
+        class BdsLink:
+            connected = False
+
+        web_link, web_api, bds = WebLink(), FailingWebApi(), BdsLink()
+        original_link = service.link
+        self.addCleanup(setattr, service, "link", original_link)
+        service.link = bds
+        service.web_api = web_api
+        service.web_link = web_link
+        self.assertTrue(wait_for(lambda: web_link.publishes >= 1, timeout=2))
+        bds.connected = True
+        self.assertTrue(wait_for(lambda: web_api.calls >= 1, timeout=2))
+        calls = runner.calls()
+        self.assertTrue(wait_for(lambda: runner.calls() > calls, timeout=2))
+        self.assertTrue(any(level == "error" and "Web status poll failed: RuntimeError: status boom" in message
+                            for level, message in self.logs))
+
     def test_hello_carries_the_language_and_hotbar_settings(self):
         self.link()
         # The link is live before its thread hands the hello's config on, so wait for it rather than race it.

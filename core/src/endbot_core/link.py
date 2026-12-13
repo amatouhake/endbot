@@ -35,6 +35,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import queue
 import socket
 import threading
@@ -63,6 +64,8 @@ MIN_TOKEN_LENGTH = 32
 MAX_CLI_CONNECTIONS = 4
 MAX_CLI_REQUESTS = 64
 CLI_IDLE_SECONDS = 60.0
+
+LOGGER = logging.getLogger(__name__)
 
 ROOTS = frozenset({"bot", "botgroup", "botscript", "botcontrollers", "botweb"})
 PRESENCE_KINDS = frozenset({"snapshot", "join", "quit", "locale"})
@@ -152,13 +155,21 @@ class FrameReader:
             self._buffer.extend(chunk)
         if len(line) + 1 > MAX_FRAME_BYTES:
             raise LinkError("protocol", "frame exceeds the 1 MiB limit")
-        try:
-            message = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            raise LinkError("protocol", "frame is not JSON") from None
-        if not isinstance(message, dict) or not isinstance(message.get("id"), int):
-            raise LinkError("protocol", "frame is not a message")
-        return message
+        return _decode_frame(line)
+
+
+def _decode_frame(line: bytes) -> dict:
+    try:
+        message = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise LinkError("protocol", "frame is not JSON") from None
+    except RecursionError:
+        raise LinkError("protocol", "frame is too deeply nested") from None
+    except Exception as error:  # noqa: BLE001 - every decoder failure is a protocol error, never a dead thread
+        raise LinkError("protocol", f"frame could not be decoded: {type(error).__name__}") from None
+    if not isinstance(message, dict) or not isinstance(message.get("id"), int):
+        raise LinkError("protocol", "frame is not a message")
+    return message
 
 
 # -- value codecs ---------------------------------------------------------
@@ -490,6 +501,9 @@ class LinkConnection:
             self.close(str(error))
         except OSError as error:
             self.close(f"link failed: {type(error).__name__}")
+        except Exception as error:  # the reader must close the link, never die silently
+            LOGGER.exception("Endbot link receive loop failed unexpectedly")
+            self.close(f"link receive failed: {type(error).__name__}: {error}")
 
     def _accept_request(self, message: dict) -> None:
         kind, body = message.get("type"), message.get("body")

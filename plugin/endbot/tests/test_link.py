@@ -386,6 +386,9 @@ class PresenceAndCommandTests(LinkHarness):
             first_client_connection.send("submit", {
                 "root": "bot", "sender": {"kind": "console"}, "argv": ["record"]})
             self.assertTrue(entered.wait(2))
+            # Closing the old link drops anything still in its writer or the socket. The submit must reach the
+            # old server's ordered queue before replacement, or this test never exercises the ordering it means to.
+            self.assertTrue(wait_for(lambda: first_server_connection._ordered.qsize() >= 1))
             replacement_epoch = "replacement-epoch"
             hello = {"protocol": PROTOCOL, "pluginVersion": "test", "registryHash": registry_hash(),
                      "epoch": replacement_epoch, "boot": "replacement-boot", "token": TOKEN}

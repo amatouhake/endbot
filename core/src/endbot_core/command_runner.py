@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -41,6 +40,7 @@ class AsyncCommandRunner:
         scripts=None,
         on_event: Callable[[Event], None] | None = None,
         on_result: Callable[[Principal, list[str], str, CommandResult], None] | None = None,
+        heartbeat_seconds: float = HEARTBEAT_SECONDS,
     ) -> None:
         self._service = service
         self._bridge = bridge
@@ -70,11 +70,15 @@ class AsyncCommandRunner:
         self._heartbeat_failing = False
         # None until the runtime has answered capabilities; asked again after any failure (a restarted runtime).
         self._lease_supported: bool | None = None
-        self._heartbeat_sent = float("-inf")
+        self._heartbeat_seconds = max(heartbeat_seconds, 0.001)
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_thread = threading.Thread(
+            target=self._heartbeat_loop, name="endbot-heartbeat", daemon=True)
         if scripts is not None:
             scripts.ordered = self._ordered
             scripts.notify = self._deliver
             scripts.publish = self.publish
+        self._heartbeat_thread.start()
 
     def _identify_control_thread(self) -> None:
         self._control_thread = threading.current_thread()
@@ -94,20 +98,22 @@ class AsyncCommandRunner:
         control = getattr(self._service, "control", None)
         return getattr(control, "control", control)
 
+    def _heartbeat_loop(self) -> None:
+        # Polls can block on mining, input or runtime work. The controller lease
+        # is only meant to expire when endbotd itself stops renewing it, so its
+        # heartbeat runs on its own thread instead of sharing that poll work.
+        while not self._heartbeat_stop.wait(self._heartbeat_seconds):
+            self._send_controller_heartbeat()
+
     def _send_controller_heartbeat(self) -> None:
         control = self._runtime_control()
         if control is None:
-            return
-        now = time.monotonic()
-        # The lease lasts 10 s; one heartbeat a second keeps it with room for slow polls.
-        if not self._heartbeat_failing and now - self._heartbeat_sent < HEARTBEAT_SECONDS:
             return
         try:
             if self._lease_supported is None:
                 self._lease_supported = control.request("capabilities").get("controllerLease") is True
             if self._lease_supported:
                 control.request("heartbeat")
-            self._heartbeat_sent = now
         except Exception as error:  # noqa: BLE001 - a heartbeat failure must not stop the rest of a poll
             self._lease_supported = None
             if not self._heartbeat_failing and self._log_sink is not None:
@@ -136,7 +142,6 @@ class AsyncCommandRunner:
         def authorize(source):
             return self._authorize is None or self._bridge.call(lambda: self._authorize(source))
 
-        self._send_controller_heartbeat()
         self._queue_input_retries()
         for event in self._service.poll_mining(authorize) or ():
             self.publish(event)
@@ -217,6 +222,7 @@ class AsyncCommandRunner:
 
     def close(self, timeout: float = 0.0) -> None:
         """Stop taking work and queue cleanup; wait up to ``timeout`` seconds for it to finish."""
+        self._heartbeat_stop.set()
         with self._lock:
             if not self._open:
                 return

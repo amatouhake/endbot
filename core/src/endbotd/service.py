@@ -410,7 +410,7 @@ class EndbotService:
         while not self._closed.wait(POLL_SECONDS):
             try:
                 self.runner.poll()
-            except Exception as error:  # noqa: BLE001 - this thread is the loops' only lease renewal
+            except Exception as error:  # noqa: BLE001 - one bad poll must not stop the later ones
                 self._log("error", f"Bot loop poll failed: {type(error).__name__}: {error}")
             link = self.web_link
             try:

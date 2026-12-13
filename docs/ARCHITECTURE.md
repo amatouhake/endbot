@@ -43,9 +43,9 @@ is queued. A target the runtime rejects (reach/dimension recheck) keeps the loop
 Each loop is bound to a runtime session token and to its initiating controller's identity. Unlike queued commands, a
 loop survives that controller's logoff and is ended only when the controller loses permission. Conditional stop/
 continue messages cannot affect a newer loop, and a runtime lease bounds orphaned mining after plugin/control loss.
-endbotd also sends one controller heartbeat with every poll. Once that lease is armed, every continuing input —
-movement, actions, sprint/sneak and continuous mining — ends as `controller timed out` after 200 input ticks
-without it.
+endbotd also sends one controller heartbeat per second from its own thread, so a slow poll cannot starve it. Once
+that lease is armed, every continuing input — movement, actions, sprint/sneak and continuous mining — ends as
+`controller timed out` after 200 input ticks without it.
 
 A repeating `interact` on a block or the crosshair uses the same worker. The runtime keeps the job (its interval,
 `for`, `count` and job id) in the `interact` input channel and only marks a click as due; the worker reads that from

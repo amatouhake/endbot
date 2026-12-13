@@ -148,6 +148,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="SHA256SUMS to verify against (default: SHA256SUMS beside the archive)",
     )
+    update.add_argument(
+        "--no-verify",
+        action="store_false",
+        dest="verify",
+        help="skip archive integrity verification (only for an archive you built or trust yourself)",
+    )
     update.add_argument("--force", action="store_true", help="replace an already extracted app/<version>/")
     update.add_argument(
         "--backup-worlds", action="store_true", help="copy worlds/ into the backup when BDS must change"
@@ -216,12 +222,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.rollback == (args.archive is not None):
             print("endbot update: provide exactly one of <archive> or --rollback", file=sys.stderr)
             return 2
+        if args.sums is not None and not args.verify:
+            print("endbot update: --sums and --no-verify contradict each other; choose one", file=sys.stderr)
+            return 2
         if args.rollback:
             return run_rollback(paths)
         return run_update(
             paths,
             args.archive,
             sums=args.sums,
+            verify=args.verify,
             force=args.force,
             backup_worlds=args.backup_worlds,
         )

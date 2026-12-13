@@ -616,6 +616,7 @@ and BDS's chat filter run, so a message those block may still reach a script alt
 ```text
 endbot update <archive>
 endbot update <archive> --sums <path>
+endbot update <archive> --no-verify
 endbot update <archive> --backup-worlds
 endbot update <archive> --force
 ```
@@ -623,7 +624,11 @@ endbot update <archive> --force
 The archive is the platform bundle from a release: `.zip` on Windows, `.tar.gz` on Linux. Stop the server first;
 update refuses while a supervisor runs.
 
-1. Verifies the archive against `--sums`, or against `SHA256SUMS` beside the archive when present. A mismatch refuses.
+1. Verifies the archive against `--sums`, or against `SHA256SUMS` beside the archive. A mismatch, a sums file
+   without an entry for the archive, or missing sums refuses before anything is extracted. Download
+   `SHA256SUMS` from the same release and place it next to the archive, or pass it as `--sums <path>`. For an archive
+   you built or trust yourself, `--no-verify` skips this check and prints a warning; `--no-verify` and `--sums`
+   contradict each other and are refused.
 2. Extracts only the new application into `app/.staging-<new version>/` and the launcher into a temporary directory.
    `state/`, `endbot.toml`, the server directory and the current application are never touched.
 3. Runs the new version's doctor against the existing instance, with the staged interpreter.

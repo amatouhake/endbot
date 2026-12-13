@@ -360,7 +360,7 @@ def exercise(
         return
 
     next_archive, next_version = repack_as_next_version(archive, instance.parent / "next")
-    run_launcher(instance, environment, "update", str(next_archive))
+    run_launcher(instance, environment, "update", str(next_archive), "--no-verify")
     if current_version(instance) != next_version:
         raise ConsumerError(f"update left app/current at {current_version(instance)}, expected {next_version}")
     session(instance, environment, bot, spawn=False, label="updated", transport=transport)

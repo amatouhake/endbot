@@ -581,7 +581,7 @@ def exercise(
             entry["repacked"] = True
         else:
             archive, new_version = new_archive.resolve(), candidate_version
-        run_launcher(instance, environment, "update", str(archive))
+        run_launcher(instance, environment, "update", str(archive), "--no-verify")
         actual = current_version(instance)
         if actual != new_version:
             raise ConsumerError(f"update left app/current at {actual}, expected {new_version}")

@@ -99,6 +99,45 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("exactly one", stderr)
 
+    def test_update_verifies_by_default(self) -> None:
+        from unittest.mock import patch
+
+        with patch("endbot_cli.__main__.run_update", return_value=0) as handler:
+            code, _stdout, stderr = self.run_main(["--instance", str(self.root), "update", "bundle.zip"])
+        self.assertEqual(code, 0, stderr)
+        handler.assert_called_once_with(
+            self.paths,
+            Path("bundle.zip"),
+            sums=None,
+            verify=True,
+            force=False,
+            backup_worlds=False,
+        )
+
+    def test_update_no_verify_is_wired(self) -> None:
+        from unittest.mock import patch
+
+        with patch("endbot_cli.__main__.run_update", return_value=0) as handler:
+            code, _stdout, stderr = self.run_main(
+                ["--instance", str(self.root), "update", "bundle.zip", "--no-verify"]
+            )
+        self.assertEqual(code, 0, stderr)
+        handler.assert_called_once_with(
+            self.paths,
+            Path("bundle.zip"),
+            sums=None,
+            verify=False,
+            force=False,
+            backup_worlds=False,
+        )
+
+    def test_update_no_verify_and_sums_is_a_usage_error(self) -> None:
+        code, _stdout, stderr = self.run_main(
+            ["--instance", str(self.root), "update", "bundle.zip", "--sums", "SHA256SUMS", "--no-verify"]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("contradict", stderr)
+
     def test_update_rollback_is_wired(self) -> None:
         code, _stdout, stderr = self.run_main(["--instance", str(self.root), "update", "--rollback"])
         self.assertEqual(code, 1)

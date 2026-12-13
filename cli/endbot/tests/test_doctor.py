@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import socket
 import socketserver
@@ -81,6 +82,7 @@ class HealthyInstanceTests(DoctorTestCase):
             "endstone-version": PASS,
             "control-token": PASS,
             "endbotd-token": PASS,
+            "secrets-permissions": PASS,
             "endbotd-config": SKIP,
             "endbotd-link": SKIP,
             "controllers": WARN,
@@ -163,6 +165,50 @@ class HealthyInstanceTests(DoctorTestCase):
         self.assertEqual(self.status_of(self.doctor(), "endbotd-link"), FAIL)
         self.paths.endbotd_token.write_text("short", encoding="utf-8")
         self.assertEqual(self.status_of(self.doctor(), "endbotd-token"), FAIL)
+
+
+class SecretsPermissionTests(DoctorTestCase):
+    def test_regular_files_are_included_and_missing_optional_files_are_skipped(self) -> None:
+        from endbot_cli.doctor import _secret_permission_paths, check_secrets_permissions
+
+        extra = self.paths.state_secrets / "rotating.key"
+        extra.write_text("x", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(extra, 0o600)
+        self.paths.endbotd_token.unlink()
+        checked, problems = _secret_permission_paths(self.paths)
+        self.assertEqual(problems, [])
+        self.assertIn(extra, checked)
+        self.assertNotIn(self.paths.endbotd_token, checked)
+        self.assertEqual(check_secrets_permissions(self.paths).status, PASS)
+
+    def test_generated_secret_paths_are_included(self) -> None:
+        from endbot_cli.doctor import _secret_permission_paths
+
+        external = self.root / "outside-control.token"
+        external.write_text("x" * 32, encoding="utf-8")
+        self.paths.state_generated.mkdir(parents=True, exist_ok=True)
+        (self.paths.state_generated / "endbot-runtime.json").write_text(
+            json.dumps(
+                {
+                    "controlTokenPath": str(external),
+                    "ownerPrivateKeyPath": str(self.paths.owner_private_key),
+                }
+            ),
+            encoding="utf-8",
+        )
+        checked, problems = _secret_permission_paths(self.paths)
+        self.assertEqual(problems, [])
+        self.assertIn(external, checked)
+
+    @unittest.skipIf(os.name == "nt", "POSIX mode check")
+    def test_group_readable_secret_warns_with_a_chmod_fix(self) -> None:
+        self.paths.control_token.chmod(0o644)
+        results = self.doctor()
+        self.assertEqual(self.status_of(results, "secrets-permissions"), WARN)
+        message = self.messages_of(results, "secrets-permissions")[0]
+        self.assertIn(str(self.paths.control_token), message)
+        self.assertIn("chmod 600", message)
 
 
 class WebTests(DoctorTestCase):

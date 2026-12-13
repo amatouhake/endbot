@@ -829,6 +829,7 @@ Checks, in the order they run:
 | `endstone-version` | The installed Endstone package matches the lock |
 | `control-token` | The runtime control token is present and readable |
 | `endbotd-token` | The endbotd token is present (missing is a WARN; start creates it) |
+| `secrets-permissions` | The instance directory, `state/secrets/` and each secret file: WARN when a Windows DACL grants read or write access to Everyone, Authenticated Users, `BUILTIN\Users`, Guests or a logon-type group (INTERACTIVE, NETWORK, BATCH, SERVICE, ANONYMOUS LOGON), or when POSIX group/world permission bits are set. The message prints an `icacls` or `chmod` fix; doctor never changes permissions. Missing optional files are skipped. |
 | `endbotd-config` | `state/generated/endbotd.toml` matches the ports in `endbot.toml` |
 | `web` | The web configuration and link key; with `--live`, whether the web link is up |
 | `web-trusted-site` | The optional trusted site's configuration |

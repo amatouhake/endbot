@@ -264,7 +264,8 @@ The runtime's control endpoint is defense in depth for same-host IPC, not an Int
   host.
 - Every bounded JSON request is authenticated with a 256-bit token kept in a separate private file and compared in
   constant time.
-- A missing, corrupt or wrong token fails closed.
+- A missing, corrupt or wrong token fails closed. The `secrets-permissions` doctor check covers this token, the
+  endbotd token, the owner private key and the web link key.
 
 The operator must run BDS and the runtime under restricted service accounts, and must not expose the control port
 through a proxy or port-forward.
@@ -326,7 +327,10 @@ is the authority.
 
 - The server PC opens no inbound port. endbotd opens one outbound WebSocket and proves itself with an Ed25519 link key.
 - The private link key stays in `state/secrets/web-link.key`: mode `0600` on POSIX; on Windows it inherits the
-  instance directory's ACL, so restrict that directory. A symlink is refused.
+  instance directory's ACL, so restrict that directory. A symlink is refused. The `secrets-permissions` doctor check
+  warns when a secret is readable or writable by a broad Windows principal (Everyone, Authenticated Users,
+  `BUILTIN\Users`, Guests, or a logon-type group such as INTERACTIVE), when the POSIX instance directory or `state/secrets/` is group/world-accessible,
+  or when a POSIX secret file has group/world permission bits.
 - Only the public half is on Cloudflare. TLS to the operator's own address authenticates the Worker to endbotd.
 - `endbot web rotate-key` replaces the key.
 

@@ -501,6 +501,11 @@ class EventDeliveryTests(LinkHarness):
         self.endbotd = self.start_endbotd(on_events=self.events.append, on_link=record_link)
         self.interests = []
 
+    @staticmethod
+    def interest_set(revision):
+        return {"revision": revision, "block": [{"dimension": "overworld", "cells": [[1, 2, 3]]}],
+                "kinds": ["block.change"]}
+
     def test_interest_reaches_the_plugin_and_events_reach_endbotd_with_the_epoch(self):
         link = self.start_plugin(on_interest=self.interests.append)
         self.assertTrue(wait_for(lambda: link.connected and self.endbotd.connected))
@@ -516,6 +521,71 @@ class EventDeliveryTests(LinkHarness):
         self.assertEqual(self.events[0]["epoch"], link.epoch)
         self.assertEqual((self.events[0]["revision"], self.events[0]["tick"]), (3, 40))
         self.assertEqual((len(self.events[0]["items"]), self.events[0]["dropped"]), (MAX_EVENT_ITEMS, 2))
+
+    def test_a_relink_to_a_new_endbotd_applies_its_lower_first_revision(self):
+        link = self.start_plugin(on_interest=self.interests.append, call_deadline=2)
+        self.assertTrue(wait_for(lambda: link.connected and self.endbotd.connected))
+        first_epoch = link.epoch
+        before = self.interest_set(5)
+        self.assertTrue(self.endbotd.send_interest(before))
+        self.assertTrue(wait_for(lambda: self.interests == [before]))
+
+        after = self.interest_set(1)
+
+        def publish_first(epoch, closed=None, **options):
+            if epoch is not None:
+                replacement.send_interest(after)
+
+        replacement = self.start_endbotd(on_link=publish_first)
+        seen = []
+        original_interest = link._interest
+
+        def record_interest(body, *args):
+            try:
+                return original_interest(body, *args)
+            finally:
+                seen.append(body.get("revision"))
+
+        link._interest = record_interest
+        blocker = threading.Event()
+        self.server_thread.schedule(lambda: blocker.wait(5))
+        link._port = replacement.address[1]
+        self.endbotd.stop()
+        self.endbotd = replacement
+        try:
+            self.assertTrue(wait_for(lambda: seen == [1]))
+            self.assertFalse(link.connected)
+        finally:
+            blocker.set()
+        self.assertTrue(wait_for(lambda: link.connected and replacement.connected and link.epoch != first_epoch))
+        empty = {"revision": 0, "block": [], "kinds": []}
+        self.assertTrue(wait_for(lambda: self.interests == [before, empty, after]))
+        self.assertEqual(link.interest_revision, 1)
+
+    def test_a_late_lower_revision_is_dropped_within_one_link(self):
+        link = self.start_plugin(on_interest=self.interests.append)
+        self.assertTrue(wait_for(lambda: link.connected and self.endbotd.connected))
+        current = self.interest_set(2)
+        self.assertTrue(self.endbotd.send_interest(current))
+        self.assertTrue(wait_for(lambda: self.interests == [current]))
+
+        self.assertTrue(self.endbotd.send_interest(self.interest_set(1)))
+        newer = self.interest_set(3)
+        self.assertTrue(self.endbotd.send_interest(newer))
+        self.assertTrue(wait_for(lambda: self.interests == [current, newer]))
+        self.assertEqual(link.interest_revision, 3)
+
+    def test_closing_the_link_clears_the_interest(self):
+        link = self.start_plugin(on_interest=self.interests.append)
+        self.assertTrue(wait_for(lambda: link.connected and self.endbotd.connected))
+        interest = self.interest_set(2)
+        self.assertTrue(self.endbotd.send_interest(interest))
+        self.assertTrue(wait_for(lambda: self.interests == [interest]))
+
+        self.endbotd.drop_link("test")
+        empty = {"revision": 0, "block": [], "kinds": []}
+        self.assertTrue(wait_for(lambda: self.interests == [interest, empty]))
+        self.assertEqual(link.interest_revision, 0)
 
     def test_the_boot_id_crosses_the_hello_and_stays_for_a_reconnect(self):
         link = self.start_plugin()
@@ -571,4 +641,4 @@ class EventDeliveryTests(LinkHarness):
         self.assertTrue(wait_for(lambda: any("another epoch" in message for message in warnings)))
         self.assertEqual(self.events, [])
         with self.assertRaises(LinkError):
-            link._interest({"revision": 1, "block": "all", "kinds": []})
+            link._interest({"revision": 1, "block": "all", "kinds": []}, link._interest_state)

@@ -51,6 +51,13 @@ class _DeadlineBridge:
         return self._bridge.call(callback, timeout=self._deadline)
 
 
+class _InterestState:
+    """The interest revision owned by one link attempt."""
+
+    def __init__(self) -> None:
+        self.revision = 0
+
+
 def _player_record(player) -> dict:
     record = {"playerId": str(player.unique_id), "name": str(player.name), "xuid": str(player.xuid)}
     try:
@@ -100,6 +107,7 @@ class PluginLink:
         # Receives endbotd's interest set (EVENTS.md E4) on the link thread; sources apply it on the server thread.
         self._on_interest = on_interest
         self.interest_revision = 0
+        self._interest_state: _InterestState | None = None
         self._deadline = call_deadline
         self._retry = retry
         # Reentrant: a send that overflows closes the link, whose callback takes this lock.
@@ -159,13 +167,24 @@ class PluginLink:
 
     def _connect_once(self) -> None:
         epoch = uuid.uuid4().hex
+        interest_state = _InterestState()
+        with self._lock:
+            self._interest_state = interest_state
+            self.interest_revision = 0
         hello = {"protocol": PROTOCOL, "pluginVersion": self._plugin_version, "registryHash": registry_hash(),
                  "epoch": epoch, "boot": self.boot, "firstLink": not self._linked_once,
                  "token": load_token(self._token_file)}
+
+        def interest(body: dict) -> dict:
+            return self._interest(body, interest_state)
+
+        def closed(connection: LinkConnection, reason: str) -> None:
+            self._closed(connection, reason, interest_state)
+
         handlers = {"world": self._world_call, "deliver": self._deliver, "permission": self._permission,
-                    "interest": self._interest}
+                    "interest": interest}
         connection, result = connect(self._host, self._port, hello, handlers, concurrent=frozenset({"world"}),
-                                     on_close=self._closed)
+                                     on_close=closed)
         try:
             self._bridge.call(lambda: self._go_live(connection, epoch), timeout=self._deadline)
         except BaseException:
@@ -186,15 +205,22 @@ class PluginLink:
             self._live = connection
             self._linked_once = True
             self.epoch = epoch
-            self.interest_revision = 0  # a new endbotd numbers its sets from the start
             self._down.clear()
             self._report(connection, {"kind": "snapshot", "players": snapshot})
 
-    def _closed(self, connection: LinkConnection, reason: str) -> None:
+    def _closed(self, connection: LinkConnection, reason: str, interest_state: _InterestState) -> None:
         with self._lock:
-            if self._live is not connection:
-                return
-            self._live = None
+            current_interest = interest_state is self._interest_state
+            if current_interest:
+                self._interest_state = None
+                self.interest_revision = 0
+            live = self._live is connection
+            if live:
+                self._live = None
+            if current_interest and self._on_interest is not None:
+                self._on_interest({"revision": 0, "block": [], "kinds": []})
+        if not live:
+            return
         if not self._stopping.is_set():
             self._log("warning", f"Endbot link to endbotd closed: {reason}")
         self._down.set()
@@ -207,18 +233,21 @@ class PluginLink:
 
         connection.send("presence", body).add_done_callback(failed)
 
-    def _interest(self, body: dict) -> dict:
+    def _interest(self, body: dict, interest_state: _InterestState) -> dict:
         revision = body.get("revision")
         if type(revision) is not int or revision < 0:
             raise LinkError("invalid", "interest needs a revision")
         if not isinstance(body.get("block"), list) or not isinstance(body.get("kinds"), list):
             raise LinkError("invalid", "interest needs block and kinds lists")
         with self._lock:
-            if revision < self.interest_revision:
-                return {"revision": self.interest_revision}  # an older set that arrived late
+            if interest_state is not self._interest_state:
+                return {"revision": interest_state.revision}
+            if revision < interest_state.revision:
+                return {"revision": interest_state.revision}  # an older set that arrived late
+            interest_state.revision = revision
             self.interest_revision = revision
-        if self._on_interest is not None:
-            self._on_interest(body)
+            if self._on_interest is not None:
+                self._on_interest(body)
         return {"revision": revision}
 
     def report_events(self, tick: int, items: list[dict], dropped: int = 0) -> bool:

@@ -19,13 +19,9 @@ plugin install write this file themselves (docs/ENDBOTD.md S3).
 
 from __future__ import annotations
 
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10
-    import tomli as tomllib
 
 DEFAULT_LINK_PORT = 19143
 DEFAULT_RUNTIME_PORT = 19142

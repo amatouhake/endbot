@@ -15,7 +15,7 @@ import json
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from endbot_cli.fsutil import atomic_write_text
@@ -118,7 +118,7 @@ def create_backup(
 
     server = Path(server)
     entries = collect_backup_entries(server, worlds=worlds)
-    stamp_dt = now or datetime.now(timezone.utc)
+    stamp_dt = now or datetime.now(UTC)
     stamp = stamp_dt.strftime("%Y%m%d-%H%M%S") + "Z"
     directory = _unique_directory(Path(backups_root), stamp)
     directory.mkdir(parents=True)

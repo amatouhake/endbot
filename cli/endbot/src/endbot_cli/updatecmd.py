@@ -43,7 +43,7 @@ import tempfile
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from endbot_cli.backup import create_backup
@@ -724,7 +724,7 @@ def _ensure_snapshot_outside_server(server: Path, backups_root: Path) -> None:
 def _snapshot_server(server: Path, backups_root: Path) -> Path:
     """Copy every non-excluded top-level entry of ``server`` into a temporary sibling snapshot."""
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%SZ")
     snapshot = _unique_snapshot_directory(backups_root, stamp)
     snapshot.mkdir(parents=True)
     if server.is_dir():

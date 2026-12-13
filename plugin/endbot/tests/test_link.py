@@ -34,6 +34,7 @@ from endstone_endbot.link_adapter import PluginLink
 
 TOKEN = "t" * 43
 ALICE = "00000000-0000-4000-8000-0000000000a1"
+BOB = "00000000-0000-4000-8000-0000000000b0"
 DEEPLY_NESTED_FRAME = ("[" * 100000 + "]" * 100000 + "\n").encode("utf-8")
 
 
@@ -353,6 +354,59 @@ class PresenceAndCommandTests(LinkHarness):
         principal = self.submissions[0].principal
         self.assertEqual((principal.kind, principal.name, principal.xuid, principal.language),
                          ("player", "Alice", "2535400000000001", "ja"))
+
+    def test_a_presence_queued_on_a_replaced_link_cannot_overwrite_the_new_snapshot(self):
+        self.mc.players[ALICE] = FakePlayer(ALICE, "Alice")
+        link = self.start_plugin(retry=(5.0, 5.0))
+        self.assertTrue(wait_for(lambda: link.connected and self.endbotd.connected))
+        self.assertTrue(wait_for(lambda: self.endbotd.presence.session_revision(ALICE) == (link.epoch, 1)))
+        first_server_connection = self.endbotd._link
+        first_client_connection = link._live
+        entered = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        handled = []
+        original_handle = first_server_connection._handle
+
+        def delayed_handle(request_id, kind, body, duplicate=False):
+            try:
+                if kind == "presence" and body.get("kind") == "join" and body.get("player", {}).get("playerId") == BOB:
+                    entered.set()
+                    release.wait(5)
+                return original_handle(request_id, kind, body, duplicate)
+            finally:
+                if kind in {"presence", "submit"}:
+                    handled.append(kind)
+                if kind == "submit":
+                    finished.set()
+
+        first_server_connection._handle = delayed_handle
+        try:
+            first_client_connection.send("presence", {"kind": "join", "player": {"playerId": BOB, "name": "Bob"}})
+            first_client_connection.send("submit", {
+                "root": "bot", "sender": {"kind": "console"}, "argv": ["record"]})
+            self.assertTrue(entered.wait(2))
+            replacement_epoch = "replacement-epoch"
+            hello = {"protocol": PROTOCOL, "pluginVersion": "test", "registryHash": registry_hash(),
+                     "epoch": replacement_epoch, "boot": "replacement-boot", "token": TOKEN}
+            with socket.create_connection(self.endbotd.address, 2) as replacement:
+                replacement.sendall(encode({"id": 0, "type": "hello", "body": hello}))
+                reader = replacement.makefile("rb")
+                self.assertIn(b'"ok":true', reader.readline())
+                link.stop()
+                replacement.sendall(encode({"id": 1, "type": "presence", "body": {
+                    "kind": "snapshot",
+                    "players": [{"playerId": ALICE, "name": "Alice"}],
+                }}))
+                self.assertTrue(wait_for(
+                    lambda: self.endbotd.presence.session_revision(ALICE) == (replacement_epoch, 1)))
+                release.set()
+                self.assertTrue(finished.wait(2))
+                self.assertEqual(handled, ["presence", "submit"])
+                self.assertIsNone(self.endbotd.presence.player(BOB))
+                self.assertEqual(self.submissions, [])
+        finally:
+            release.set()
 
     def test_endbotd_bumps_a_session_revision(self):
         link = self.linked()

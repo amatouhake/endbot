@@ -63,7 +63,6 @@ export function loadConfig (filename) {
     serverName: value.serverName,
     levelName: value.levelName,
     discoveryTimeoutMs: value.discoveryTimeoutMs ?? 8_000,
-    protocol: value.protocol ?? 2225,
     connectTimeoutMs: value.connectTimeoutMs ?? 15_000,
     chunkRadius: botChunkRadius(value.chunkRadius),
     localAuthIssuer: value.localAuthIssuer ?? 'endbot://local-bot',

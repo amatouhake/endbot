@@ -390,14 +390,21 @@ class EndbotService:
     def _poll_loop(self) -> None:
         published = None
         while not self._closed.wait(POLL_SECONDS):
-            self.runner.poll()
-            if self.web_link is not None and self.web_link.connected.is_set():
-                bds = self.link.connected
-                if bds != published:
-                    self.web_link.publish_cache()
-                    if published is not None:
-                        self.web_api.status_changed()
-                    published = bds
+            try:
+                self.runner.poll()
+            except Exception as error:  # noqa: BLE001 - this thread is the loops' only lease renewal
+                self._log("error", f"Bot loop poll failed: {type(error).__name__}: {error}")
+            link = self.web_link
+            try:
+                if link is not None and link.connected.is_set():
+                    bds = self.link.connected
+                    if bds != published:
+                        link.publish_cache()
+                        if published is not None:
+                            self.web_api.status_changed()
+                        published = bds
+            except Exception as error:  # noqa: BLE001 - a web hiccup must not stop lease renewals
+                self._log("error", f"Web status poll failed: {type(error).__name__}: {error}")
 
     # -- link callbacks (the link's ordered thread) -------------------------
 

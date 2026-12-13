@@ -34,6 +34,7 @@ from endstone_endbot.link_adapter import PluginLink
 
 TOKEN = "t" * 43
 ALICE = "00000000-0000-4000-8000-0000000000a1"
+DEEPLY_NESTED_FRAME = ("[" * 100000 + "]" * 100000 + "\n").encode("utf-8")
 
 
 def wait_for(condition, timeout=5.0):
@@ -287,6 +288,33 @@ class HandshakeTests(LinkHarness):
             except ConnectionResetError:
                 pass  # Closing with the oversized frame unread resets the connection.
         self.assertEqual(self.endbotd.presence.epoch, epoch)
+
+    def test_deeply_nested_json_after_the_hello_closes_the_link_through_on_close(self):
+        hello = {"protocol": PROTOCOL, "pluginVersion": "0.4.0", "registryHash": registry_hash(),
+                 "epoch": "nested", "boot": "boot", "token": TOKEN}
+        with socket.create_connection(self.endbotd.address, 2) as sock:
+            sock.sendall(encode({"id": 0, "type": "hello", "body": hello}))
+            reader = sock.makefile("rb")
+            self.assertIn(b'"ok":true', reader.readline())
+            self.assertTrue(self.endbotd.connected)
+            sock.sendall(DEEPLY_NESTED_FRAME)
+            self.assertTrue(wait_for(lambda: not self.endbotd.connected, timeout=1))
+            self.assertTrue(wait_for(lambda: any(
+                entry[0] == "endbotd" and "Endbot plugin link closed: frame is too deeply nested" in entry[2]
+                for entry in self.logs), timeout=1))
+
+    def test_deeply_nested_json_during_the_hello_is_refused_and_closed(self):
+        with socket.create_connection(self.endbotd.address, 2) as sock:
+            sock.sendall(DEEPLY_NESTED_FRAME)
+            reader = sock.makefile("rb")
+            reply = reader.readline()
+            self.assertIn(b'"code":"protocol"', reply)
+            self.assertIn(b"frame is too deeply nested", reply)
+            try:
+                self.assertEqual(reader.read(), b"")
+            except ConnectionResetError:
+                pass
+        self.assertFalse(self.endbotd.connected)
 
     def test_reconnect_brings_a_new_epoch_and_a_fresh_snapshot(self):
         self.mc.players[ALICE] = FakePlayer(ALICE, "Alice")

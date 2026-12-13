@@ -38,8 +38,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
-import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -47,6 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from endbot_core.fsutil import atomic_write_text
 from endbot_core.watches import parse_duration, parse_time
 
 KIND = "schedule"
@@ -149,17 +148,7 @@ class DueFile:
             "schedules": [{"owner": owner, "name": name, "every": due[owner, name][0], "next": due[owner, name][1]}
                           for owner, name in sorted(due)],
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".trigger-schedules-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(document, stream, indent=2, ensure_ascii=False)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_write_text(self.path, json.dumps(document, indent=2, ensure_ascii=False) + "\n", newline="\n")
 
 
 def next_time(now: datetime, hour: int, minute: int) -> datetime:

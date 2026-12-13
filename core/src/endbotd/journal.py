@@ -18,6 +18,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from endbot_core.fsutil import atomic_write_bytes
 from endbot_core.operations import INPUT_CHANNELS
 
 VERSION = 1
@@ -115,13 +116,7 @@ class RunJournal:
                 return
             try:
                 if data:
-                    self.path.parent.mkdir(parents=True, exist_ok=True)
-                    temporary = self.path.with_name(self.path.name + ".tmp")
-                    with temporary.open("wb") as handle:
-                        handle.write(data)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                    os.replace(temporary, self.path)
+                    atomic_write_bytes(self.path, data, mode=0o666)
                 else:
                     self.path.unlink(missing_ok=True)
             except OSError as error:

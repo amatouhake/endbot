@@ -91,7 +91,7 @@ class ControllerPolicyTests(unittest.TestCase):
         self.policy.add("Player", xuid=XUID, player_uuid=UUID)
         prior = self.path.read_bytes()
         with (
-            patch("endbot_core.controller_policy.os.replace", side_effect=OSError("disk full")),
+            patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk full")),
             self.assertRaises(OSError),
         ):
             self.policy.remove("Player", known=(), configured=())

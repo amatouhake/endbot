@@ -51,13 +51,19 @@ class GroupStoreTests(unittest.TestCase):
         self.store.create("miners")
         before = self.path.read_bytes()
         with (
-            patch("endbot_core.groups.os.replace", side_effect=OSError("disk unavailable")),
+            patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk unavailable")),
             self.assertRaises(OSError),
         ):
             self.store.create("farmers")
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual([group.name for group in self.store.groups], ["miners"])
         self.assertEqual(list(self.path.parent.glob(".groups-*.tmp")), [])
+
+    def test_create_accepts_a_prechosen_identity(self):
+        identity = "00000000-0000-4000-8000-000000000001"
+        group = self.store.create("miners", identity=identity.upper())
+        self.assertEqual(group.identity, identity)
+        self.assertEqual(GroupStore(self.path).get("miners").identity, identity)
 
     def test_registration_order_roundtrips_and_removal_readdition_appends(self):
         self.store.create("miners")
@@ -93,8 +99,9 @@ class GroupOwnershipTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.store = GroupStore(Path(temporary.name) / "groups.json")
-        self.ownership = OwnershipStore(groups_default="private")
+        self.root = Path(temporary.name)
+        self.store = GroupStore(self.root / "groups.json")
+        self.ownership = OwnershipStore(self.root / "ownership.json", groups_default="private")
         self.service = GroupCommandService(
             FakeControl(), FakeWorld(), self.store, lambda _: True, ownership=self.ownership,
         )
@@ -123,14 +130,25 @@ class GroupOwnershipTests(unittest.TestCase):
         self.assertFalse(self.ownership.has_entries("groups"))
         self.assertIn("group created", messages(self.service.execute_group(["create", "#miners"], self.player())))
 
-    def test_a_new_group_that_cannot_be_removed_either_stays_its_creators(self):
-        with patch.object(self.ownership, "_change", side_effect=OwnershipUnsaved()), \
-                patch.object(self.store, "delete", side_effect=OSError("disk failure")), \
-                self.assertLogs("endbot_core.groups", level="ERROR"):
+    def test_a_group_write_failure_removes_the_recorded_owner(self):
+        with patch.object(self.store, "_save", side_effect=OSError("disk failure")):
             result = self.service.execute_group(["create", "#miners"], self.player())
-        self.assertEqual(result.code, "unavailable")
-        self.assertEqual(self.ownership.get("groups", self.store.get("miners").identity),
-                         Ownership("xuid:2535400000000001", "Alice", "private"))
+        self.assertFalse(result.accepted)
+        self.assertIn("Groups could not be saved", result.message)
+        self.assertEqual(self.store.groups, ())
+        self.assertFalse(self.ownership.has_entries("groups"))
+
+    def test_death_after_group_ownership_before_the_group_write_leaves_no_unowned_group(self):
+        with patch.object(self.store, "_save", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            self.service.execute_group(["create", "#miners"], self.player())
+        self.assertEqual(self.store.groups, ())
+        entries = json.loads(self.ownership.path.read_text(encoding="utf-8"))["groups"]
+        self.assertEqual(len(entries), 1)
+        identity = next(iter(entries))
+        self.assertEqual(GroupStore(self.store.path).groups, ())
+        reloaded = OwnershipStore(self.ownership.path, groups_default="private")
+        self.assertEqual(reloaded.get("groups", identity), Ownership("xuid:2535400000000001", "Alice", "private"))
 
     def test_console_create_records_nothing(self):
         self.service.execute_group(["create", "#miners"])

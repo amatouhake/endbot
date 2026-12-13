@@ -95,7 +95,7 @@ class ConfigStorageParamsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.save("test", "params {}")
             with (
-                patch("endbot_core.script_store.os.replace", side_effect=OSError("disk full")),
+                patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk full")),
                 self.assertRaises(OSError),
             ):
                 store.save("test", "params {a=1}", script.revision)

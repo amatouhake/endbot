@@ -374,7 +374,7 @@ class SessionTests(WebAuthCase):
     def test_a_failed_write_is_an_unavailable_reply(self):
         from unittest.mock import patch
 
-        with patch("endbotd.web_store.os.replace", side_effect=OSError("disk full")):
+        with patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk full")):
             self.assertEqual(self.post("/auth/link/options", {"code": self.codes.issue(ALICE)})["status"], 503)
 
 
@@ -382,7 +382,7 @@ class FailedWriteTests(WebAuthCase):
     def failing(self):
         from unittest.mock import patch
 
-        return patch("endbotd.web_store.os.replace", side_effect=OSError("disk full"))
+        return patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk full"))
 
     def test_a_failed_logout_clears_the_cookie_and_the_store_stays_consistent(self):
         token = self.link()

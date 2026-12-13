@@ -10,12 +10,12 @@ gets nothing. See docs/OPERATIONS.md, "Granting access".
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
+
+from endbot_core.fsutil import atomic_write_text
 
 BINDINGS_VERSION = 1
 
@@ -90,18 +90,7 @@ def load_bindings(path: Path) -> tuple[Binding, ...]:
 
 def _write_bindings(path: Path, bindings: tuple[Binding, ...]) -> None:
     document = {"version": BINDINGS_VERSION, "bindings": [binding.to_json() for binding in bindings]}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=".controllers-", suffix=".json", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(document, file, indent=2)
-            file.write("\n")
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, json.dumps(document, indent=2) + "\n", suffix=".json")
 
 
 class ControllerEnrollment:

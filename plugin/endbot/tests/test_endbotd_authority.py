@@ -382,7 +382,7 @@ class AuthorityTests(unittest.TestCase):
         authority, owner = self.authority(), player()
         self.join(authority, owner)
         authority.manage(["add", owner["name"]])
-        with patch("endbot_core.controller_policy.os.replace", side_effect=OSError("disk failure")):
+        with patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk failure")):
             lines, permissions = authority.manage(["remove", owner["name"]])
         self.assertTrue(self.allows(authority, owner))
         self.assertEqual(permissions, [])

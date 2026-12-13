@@ -13,6 +13,7 @@ from endbot_core.events import Event, reason
 from endbot_core.forms import ActionScreen, BotListView, Button, Run
 from endbot_core.group_forms import GroupGuard, GroupView
 from endbot_core.link import principal_from_wire, principal_to_wire
+from endbot_core.ownership import Ownership, OwnershipStore
 from endbot_core.principal import Principal
 from endbot_core.script_forms import ScriptGuard
 from endbot_core.watches import WatchBuffer
@@ -82,6 +83,11 @@ class ServiceHarness(unittest.TestCase):
         self.service = EndbotService(config, control=self.control,
                                      log=lambda level, message: self.logs.append((level, message))).start()
         self.addCleanup(self.service.close)
+
+    def restart_service(self):
+        self.service.close()
+        self.logs.clear()
+        self.start_service()
 
     def link(self, **overrides):
         options = {"host": "127.0.0.1", "port": self.service.link.address[1], "token_file": self.root / "endbotd.token",
@@ -320,6 +326,68 @@ class EndbotServiceTests(ServiceHarness):
         self.service.deliver_now(ALICE, ["hello"], encode_view(BotListView(())))
         self.assertIn(("warning", f"Delivery to player {ALICE} dropped a form and 1 line(s): player offline"),
                       self.logs)
+
+    def test_a_pending_bot_intent_is_attached_when_the_runtime_has_the_bot(self):
+        identity = "00000000-0000-4000-8000-000000000101"
+        self.control.bots["Miner"] = {
+            "identityId": identity, "name": "Miner", "desiredState": "online", "connectionState": "connecting",
+        }
+        ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")
+        ownership.record_pending_bot(
+            "Miner", Principal("player", name="Alice", xuid=OWNER, player_id=ALICE),
+        )
+        self.restart_service()
+        store = self.service.commands.ownership
+        self.assertEqual(store.get("bots", identity), Ownership(f"xuid:{OWNER}", "Alice", "private"))
+        self.assertEqual(store.pending_bots(), ())
+        self.assertIn(("info", f"Pending ownership intent for Bot Miner attached to {identity}"), self.logs)
+
+    def test_a_pending_bot_intent_is_dropped_when_the_runtime_does_not_have_the_bot(self):
+        ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")
+        ownership.record_pending_bot(
+            "Miner", Principal("player", name="Alice", xuid=OWNER, player_id=ALICE),
+        )
+        self.restart_service()
+        store = self.service.commands.ownership
+        self.assertEqual(store.pending_bots(), ())
+        self.assertFalse(store.has_entries("bots"))
+        self.assertIn(
+            ("info", "Pending ownership intent for Bot Miner removed: the Bot no longer exists"), self.logs,
+        )
+
+    def test_start_removes_dangling_ownership_entries_and_leaves_legacy_unowned_items(self):
+        kept_bot = "00000000-0000-4000-8000-000000000102"
+        gone_bot = "00000000-0000-4000-8000-000000000103"
+        legacy_bot = "00000000-0000-4000-8000-000000000104"
+        gone_group = "00000000-0000-4000-8000-000000000105"
+        legacy_group = "00000000-0000-4000-8000-000000000106"
+        self.control.bots["Keeper"] = {
+            "identityId": kept_bot, "name": "Keeper", "desiredState": "offline", "connectionState": "offline",
+        }
+        self.control.bots["Legacy"] = {
+            "identityId": legacy_bot, "name": "Legacy", "desiredState": "offline", "connectionState": "offline",
+        }
+        (self.root / "groups.json").write_text(json.dumps({"version": 1, "groups": [
+            {"identityId": legacy_group, "name": "legacy", "members": []},
+        ]}), encoding="utf-8")
+        entry = {"owner": f"xuid:{OWNER}", "ownerName": "Alice", "visibility": "shared"}
+        (self.root / "ownership.json").write_text(json.dumps({
+            "version": 1,
+            "bots": {kept_bot: entry, gone_bot: entry},
+            "groups": {gone_group: entry},
+        }), encoding="utf-8")
+        self.restart_service()
+        store = self.service.commands.ownership
+        self.assertIsNotNone(store.get("bots", kept_bot))
+        self.assertIsNone(store.get("bots", gone_bot))
+        self.assertIsNone(store.get("groups", gone_group))
+        self.assertIn(("info", f"Ownership entry for Bot {gone_bot} removed: the Bot no longer exists"), self.logs)
+        self.assertIn(("info", f"Ownership entry for Group {gone_group} removed: the Group no longer exists"),
+                      self.logs)
+        self.assertEqual(self.service.commands.groups.get("legacy").identity, legacy_group)
+        self.assertIsNone(store.get("groups", legacy_group))
+        self.assertIn("Legacy", self.control.bots)
+        self.assertIsNone(store.get("bots", legacy_bot))
 
     def test_permissions_defaults_configure_the_ownership_store(self):
         self.service.close()

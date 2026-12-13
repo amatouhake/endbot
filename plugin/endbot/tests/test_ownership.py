@@ -12,6 +12,7 @@ from endbot_core.ownership import (
     Ownership,
     OwnershipStore,
     OwnershipUnsaved,
+    PendingOwnership,
     load_ownership,
     owner_key,
 )
@@ -95,6 +96,44 @@ class OwnershipStoreTests(unittest.TestCase):
         store.record("groups", GROUP, principal())
         self.assertEqual(store.get("bots", BOT).visibility, "private")
         self.assertEqual(store.get("groups", GROUP).visibility, "shared")
+
+    def test_pending_bot_intent_roundtrips_and_finalizes_to_the_runtime_identity(self):
+        store = OwnershipStore(self.path, bots_default="private")
+        self.assertTrue(store.record_pending_bot("Miner", principal()))
+        self.assertTrue(store.record_pending_bot("Miner", principal()))
+        with self.assertRaises(ValueError):
+            store.record_pending_bot("Miner", principal("Bob", xuid=OTHER_XUID, player_id=OTHER_PLAYER))
+        pending = PendingOwnership("Miner", f"xuid:{XUID}", "Alice", "private")
+        self.assertEqual(store.pending_bots(), (pending,))
+        self.assertEqual(store.count("bots", f"xuid:{XUID}"), 1)
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(document["pending"], {
+            "miner": {"name": "Miner", "owner": f"xuid:{XUID}", "ownerName": "Alice", "visibility": "private"},
+        })
+        reloaded = OwnershipStore(self.path, bots_default="private")
+        self.assertEqual(reloaded.pending_bots(), (pending,))
+        reloaded.finalize_pending_bot("MINER", BOT)
+        self.assertEqual(reloaded.get("bots", BOT), Ownership(f"xuid:{XUID}", "Alice", "private"))
+        self.assertEqual(reloaded.pending_bots(), ())
+        self.assertEqual(reloaded.count("bots", f"xuid:{XUID}"), 1)
+        self.assertNotIn("pending", json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_dropping_a_pending_bot_intent_removes_it_from_disk(self):
+        store = OwnershipStore(self.path, bots_default="private")
+        store.record_pending_bot("Miner", principal())
+        store.drop_pending_bot("MINER")
+        self.assertEqual(store.pending_bots(), ())
+        self.assertEqual(store.count("bots", f"xuid:{XUID}"), 0)
+        self.assertNotIn("pending", json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_console_and_invalid_names_have_no_pending_intent(self):
+        store = OwnershipStore(self.path)
+        self.assertFalse(store.record_pending_bot("Miner", Principal("console")))
+        for name in ("", "bad-name", "x" * 17):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                store.record_pending_bot(name, principal())
+        self.assertEqual(store.pending_bots(), ())
+        self.assertFalse(self.path.exists())
 
     def test_get_normalizes_identity_and_returns_none_when_unowned(self):
         store = OwnershipStore()
@@ -248,6 +287,7 @@ class OwnershipStoreTests(unittest.TestCase):
     def test_invalid_files_are_refused(self):
         self.path.parent.mkdir(parents=True)
         duplicate = json.dumps({"version": 1, "bots": {BOT: entry(), BOT.upper(): entry()}})
+        pending = {"name": "Miner", "owner": f"xuid:{XUID}", "ownerName": "Alice", "visibility": "shared"}
         documents = (
             "",
             "{not json",
@@ -257,6 +297,11 @@ class OwnershipStoreTests(unittest.TestCase):
             json.dumps({"version": 1, "bots": {}, "groups": {}, "extra": True}),
             json.dumps({"version": 1, "bots": [], "groups": {}}),
             json.dumps({"version": 1, "bots": {}, "groups": None}),
+            json.dumps({"version": 1, "pending": []}),
+            json.dumps({"version": 1, "pending": {"miner": []}}),
+            json.dumps({"version": 1, "pending": {"miner": {**pending, "extra": 1}}}),
+            json.dumps({"version": 1, "pending": {"miner": {**pending, "name": "bad-name"}}}),
+            json.dumps({"version": 1, "pending": {"typo": pending}}),
             json.dumps({"version": 1, "bots": {BOT: []}}),
             json.dumps({"version": 1, "bots": {BOT: {**entry(), "extra": 1}}}),
             json.dumps({"version": 1, "bots": {BOT: {"ownerName": "Alice", "visibility": "shared"}}}),
@@ -311,7 +356,7 @@ class OwnershipStoreTests(unittest.TestCase):
         )
         for change in changes:
             with (
-                patch("endbot_core.ownership.os.replace", side_effect=OSError("disk failure")),
+                patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk failure")),
                 self.assertLogs("endbot_core.ownership", level="ERROR") as logs,
                 self.assertRaises(OwnershipUnsaved) as caught,
             ):
@@ -340,7 +385,7 @@ class OwnershipStoreTests(unittest.TestCase):
         store = OwnershipStore(self.path)
         store.record("bots", BOT, principal())
         with (
-            patch("endbot_core.ownership.os.replace", side_effect=OSError("disk failure")),
+            patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk failure")),
             self.assertLogs("endbot_core.ownership", level="ERROR"),
         ):
             store.forget("bots", BOT)

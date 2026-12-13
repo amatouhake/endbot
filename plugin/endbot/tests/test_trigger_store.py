@@ -382,7 +382,7 @@ class TriggerStoreTest(unittest.TestCase):
         self.store.add(trigger(name="one"))
         before = self.path.read_bytes()
         with (
-            patch("endbot_core.trigger_store.os.replace", side_effect=OSError("disk failure")),
+            patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk failure")),
             self.assertRaises(OSError),
         ):
             self.store.add(trigger(name="two"))

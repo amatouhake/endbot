@@ -14,14 +14,13 @@ never written to ``scripts.json``; a stored script of the same name wins.
 
 import hashlib
 import json
-import os
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
+from endbot_core.fsutil import atomic_write_text
 from endbot_core.groups import group_name
 from endbot_core.i18n import LocalizedError
 
@@ -284,14 +283,5 @@ class ScriptStore:
             "visibility": s.visibility, "savedAt": s.saved_at,
             "history": [{"revision": r.revision, "source": r.source, "savedAt": r.saved_at} for r in s.history],
         } for s in scripts.values()]
-        fd, temporary = tempfile.mkstemp(prefix=".scripts-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump({"version": 2, "scripts": rows}, stream, ensure_ascii=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-            self._scripts = scripts
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        atomic_write_text(self.path, json.dumps({"version": 2, "scripts": rows}, ensure_ascii=False))
+        self._scripts = scripts

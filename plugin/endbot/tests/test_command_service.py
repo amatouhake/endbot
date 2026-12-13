@@ -1,6 +1,8 @@
 import json
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from endbot_core.commands import UNREACHABLE_POLL_LIMIT, WAITING_NOTICE_POLLS, strip_colors
@@ -910,6 +912,66 @@ class OwnershipRecordingTests(unittest.TestCase):
         self.assertEqual(self.ownership.get("bots", identity),
                          Ownership("xuid:2535400000000001", "Alice", "shared"))
 
+    def test_death_after_runtime_spawn_before_finalization_leaves_a_persisted_pending_intent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ownership = OwnershipStore(Path(directory) / "ownership.json", bots_default="private")
+            control, world = FakeControl(), FakeWorld()
+            service = PlainCommandService(control, world, ownership=ownership)
+            with patch.object(ownership, "finalize_pending_bot", side_effect=KeyboardInterrupt), \
+                    self.assertRaises(KeyboardInterrupt):
+                service.execute(["Miner", "spawn"], self.player())
+            self.assertIn("Miner", control.bots)
+            reloaded = OwnershipStore(Path(directory) / "ownership.json", bots_default="private")
+            self.assertEqual(len(reloaded.pending_bots()), 1)
+            pending = reloaded.pending_bots()[0]
+            self.assertEqual((pending.name, pending.owner, pending.owner_name, pending.visibility),
+                             ("Miner", "xuid:2535400000000001", "Alice", "private"))
+
+    def test_a_lost_spawn_answer_is_settled_by_status_instead_of_leaving_the_bot_unowned(self):
+        original = self.control.request
+
+        def losing_answer(operation, **parameters):
+            result = original(operation, **parameters)
+            if operation == "spawn":
+                raise RuntimeControlError("unavailable", "the spawn answer was lost")
+            return result
+
+        with patch.object(self.control, "request", side_effect=losing_answer):
+            result = self.service.execute(["Miner", "spawn"], self.player())
+        self.assertEqual(result.code, "unavailable")
+        identity = self.control.bots["Miner"]["identityId"]
+        self.assertEqual(self.ownership.get("bots", identity),
+                         Ownership("xuid:2535400000000001", "Alice", "shared"))
+        self.assertEqual(self.ownership.pending_bots(), ())
+
+    def test_a_transport_spawn_failure_keeps_the_pending_intent_for_startup(self):
+        original = self.control.request
+
+        def no_answer(operation, **parameters):
+            if operation == "spawn":
+                raise RuntimeControlError("unavailable", "connection lost before an answer")
+            return original(operation, **parameters)
+
+        with patch.object(self.control, "request", side_effect=no_answer):
+            result = self.service.execute(["Miner", "spawn"], self.player())
+        self.assertEqual(result.code, "unavailable")
+        self.assertFalse(self.ownership.has_entries("bots"))
+        self.assertEqual(len(self.ownership.pending_bots()), 1)
+
+    def test_a_structured_spawn_failure_drops_the_pending_intent(self):
+        original = self.control.request
+
+        def refused(operation, **parameters):
+            if operation == "spawn":
+                raise RuntimeControlError("invalid_request", "the runtime refused the spawn")
+            return original(operation, **parameters)
+
+        with patch.object(self.control, "request", side_effect=refused):
+            result = self.service.execute(["Miner", "spawn"], self.player())
+        self.assertEqual(result.code, "invalid_argument")
+        self.assertEqual(self.ownership.pending_bots(), ())
+        self.assertNotIn("Miner", self.control.bots)
+
     def test_spawn_uses_a_private_default_and_records_a_uuid_only_invoker(self):
         self.ownership = OwnershipStore(bots_default="private")
         self.service = PlainCommandService(self.control, self.world, ownership=self.ownership)
@@ -930,6 +992,13 @@ class OwnershipRecordingTests(unittest.TestCase):
     def test_console_spawn_records_nothing(self):
         self.service.execute(["Alice", "spawn"], Principal("console"))
         identity = self.control.bots["Alice"]["identityId"]
+        self.assertIsNone(self.ownership.get("bots", identity))
+
+    def test_console_spawn_drops_a_stale_pending_intent_for_the_name(self):
+        self.ownership.record_pending_bot("Alice", self.player())
+        self.service.execute(["Alice", "spawn"], Principal("console"))
+        identity = self.control.bots["Alice"]["identityId"]
+        self.assertEqual(self.ownership.pending_bots(), ())
         self.assertIsNone(self.ownership.get("bots", identity))
 
     def test_forget_removes_the_recorded_entry(self):
@@ -1265,7 +1334,14 @@ class PerControllerLimitTests(unittest.TestCase):
         alice = self.player()
         for error in (OwnershipUnsaved(), ValueError("Ownership must not be a symlink")):
             self.control.calls.clear()
-            with patch.object(self.ownership, "_change", side_effect=error):
+            original = self.ownership._commit
+
+            def fail_finalize(entries, pending, error=error, original=original):
+                if not pending:
+                    raise error
+                return original(entries, pending)
+
+            with patch.object(self.ownership, "_commit", side_effect=fail_finalize):
                 result = self.service.execute(["Alpha", "spawn"], alice)
             self.assertFalse(result.accepted)
             self.assertIn(str(error), result.message)
@@ -1286,7 +1362,14 @@ class PerControllerLimitTests(unittest.TestCase):
                 raise RuntimeControlError("disconnect_failed", "Failed to close session")
             return request(operation, **parameters)
 
-        with (patch.object(self.ownership, "_change", side_effect=OwnershipUnsaved()),
+        original = self.ownership._commit
+
+        def fail_finalize(entries, pending):
+            if not pending:
+                raise OwnershipUnsaved()
+            return original(entries, pending)
+
+        with (patch.object(self.ownership, "_commit", side_effect=fail_finalize),
               patch.object(self.control, "request", side_effect=refuse),
               self.assertLogs("endbot_core.commands", level="ERROR")):
             result = self.service.execute(["Alpha", "spawn"], self.player())

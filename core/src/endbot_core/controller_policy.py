@@ -7,8 +7,6 @@ enrollment and revocations together; operator configuration is never rewritten.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -16,6 +14,7 @@ from pathlib import Path
 from uuid import UUID
 
 from endbot_core.enrollment import Binding, _is_xuid
+from endbot_core.fsutil import atomic_write_text
 
 
 def controller_name(value: str) -> str:
@@ -98,17 +97,7 @@ class ControllerPolicy:
             "deniedXuids": list(state.denied_xuids),
             "deniedUuids": list(state.denied_uuids),
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".controller-policy-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(document, stream, indent=2)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_write_text(self.path, json.dumps(document, indent=2) + "\n")
         self.state = state
 
     def denied(self, xuid: str, player_uuid: str) -> bool:

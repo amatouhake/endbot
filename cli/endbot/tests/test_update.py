@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -49,6 +50,26 @@ def make_sums(archive: Path, digest: str | None = None, name: str | None = None)
     return sums
 
 
+def make_app_version(root: Path, version: str) -> Path:
+    """Create a fake installed version with both platform interpreters (rollback validation tests)."""
+
+    app = root / "app" / version
+    (app / "python" / "bin").mkdir(parents=True)
+    (app / "python" / "python.exe").write_bytes(b"fake python")
+    (app / "python" / "bin" / "python3").write_bytes(b"fake python")
+    return app
+
+
+def file_bytes(root: Path) -> dict[str, bytes]:
+    """Every regular file under ``root``, keyed by its POSIX relative path."""
+
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
 class FakeDoctor:
     """Queued fake for the new version's doctor; records (python, instance) calls."""
 
@@ -72,6 +93,24 @@ class RecordingAcquire:
         simulate_bds_download(Path(server))
 
 
+class MutatingAcquire(RecordingAcquire):
+    """A fake acquisition that really changes existing files and adds one, like a BDS replacement."""
+
+    def __call__(self, python: Path, server: Path) -> None:
+        super().__call__(python, server)
+        server = Path(server)
+        (server / "version.txt").write_text("26.99.1", encoding="utf-8")
+        (server / "bedrock_server").write_bytes(b"new-bds-binary")
+        (server / "new-bds.dll").write_bytes(b"added by the new BDS")
+        (server / "behavior_packs" / "vanilla" / "contents.json").write_text('{"new": true}\n', encoding="utf-8")
+
+
+class FailingAcquire(MutatingAcquire):
+    def __call__(self, python: Path, server: Path) -> None:
+        super().__call__(python, server)
+        raise RuntimeError("download interrupted")
+
+
 class UpdateTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()
@@ -85,7 +124,7 @@ class UpdateTestCase(unittest.TestCase):
             "[server]\npath = 'server'\n[controllers]\ngamertags = []\n[runtime]\ncontrol-port = 19142\n",
             encoding="utf-8",
         )
-        (self.root / "app" / "0.1.0").mkdir(parents=True)
+        make_app_version(self.root, "0.1.0")
         (self.root / "app" / "0.1.0" / "keep.txt").write_text("old app\n", encoding="utf-8")
         self.paths.app_current.write_text("0.1.0\n", encoding="utf-8")
         self.archive = make_bundle_zip(self.root / "endbot-0.2.0-test.zip", "0.2.0")
@@ -118,7 +157,11 @@ class ExtractSwitchTests(UpdateTestCase):
         self.assertEqual(self.paths.endbot_toml.read_bytes(), old_endbot_toml)
         self.assertEqual(state_file.read_text(encoding="utf-8"), "token\n")
         self.assertFalse((self.root / "server" / "endstone.toml").exists())
-        self.assertEqual(doctor.calls, [(self.root / "app" / "0.2.0" / "python" / "python.exe", self.root)])
+        staged_python = self.root / "app" / ".staging-0.2.0" / "python" / "python.exe"
+        self.assertEqual(doctor.calls, [(staged_python, self.root)])
+        self.assertFalse((self.root / "app" / ".staging-0.2.0").exists())
+        history = json.loads((self.root / "app" / "history.json").read_text(encoding="utf-8"))
+        self.assertEqual(history, ["0.1.0", "0.2.0"])
         self.assertIn("app/current now names 0.2.0", out)
         self.assertIn("--rollback", out)
 
@@ -149,6 +192,8 @@ class ExtractSwitchTests(UpdateTestCase):
         self.assertEqual(code, 1)
         self.assertIn("python", err)
         self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
+        self.assertFalse((self.root / "app" / "0.3.0").exists())
+        self.assertTrue((self.root / "app" / ".staging-0.3.0").is_dir())
 
     def test_bundle_without_launcher_is_refused(self) -> None:
         broken = make_bundle_zip(self.root / "endbot-0.3.0-test.zip", "0.3.0", launcher=None)
@@ -222,7 +267,9 @@ class DoctorGateTests(UpdateTestCase):
         self.assertEqual(code, 1)
         self.assertIn("keeping app/current", out)
         self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
-        self.assertTrue((self.root / "app" / "0.2.0").is_dir())  # kept for inspection
+        self.assertFalse((self.root / "app" / "0.2.0").exists())
+        self.assertTrue((self.root / "app" / ".staging-0.2.0").is_dir())  # kept for inspection
+        self.assertIn(".staging-0.2.0", out)
 
     def test_first_start_tolerable_failures_do_not_block(self) -> None:
         # The instance has never started: state/secrets has no keys or token yet.
@@ -263,7 +310,7 @@ class BdsChangeTests(UpdateTestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(
             acquire.calls,
-            [(self.root / "app" / "0.2.0" / "python" / "python.exe", self.root / "server")],
+            [(self.root / "app" / ".staging-0.2.0" / "python" / "python.exe", self.root / "server")],
         )
         self.assertEqual(len(doctor.calls), 2)
         backups = [entry for entry in self.paths.backups.iterdir() if entry.is_dir()]
@@ -273,6 +320,9 @@ class BdsChangeTests(UpdateTestCase):
         self.assertFalse((backups[0] / "worlds").exists())
         self.assertIn("re-running the new version's doctor", out)
         self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.2.0\n")
+        self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
+        history = json.loads((self.root / "app" / "history.json").read_text(encoding="utf-8"))
+        self.assertEqual(history, ["0.1.0", "0.2.0"])
 
     def test_bds_change_with_backup_worlds_copies_worlds(self) -> None:
         doctor = FakeDoctor((1, ["FAIL bds-version: mismatch"]), (0, ["PASS bds-version: ok"]))
@@ -281,46 +331,144 @@ class BdsChangeTests(UpdateTestCase):
         backups = [entry for entry in self.paths.backups.iterdir() if entry.is_dir()]
         self.assertTrue((backups[0] / "worlds" / "world" / "level.dat").is_file())
 
-    def test_still_failing_doctor_after_bds_change_keeps_the_old_version(self) -> None:
+    def test_still_failing_doctor_after_bds_change_restores_the_old_bds(self) -> None:
+        before = file_bytes(self.root / "server")
         doctor = FakeDoctor(
             (1, ["FAIL bds-version: mismatch"]),
             (1, ["FAIL bds-version: still mismatched"]),
         )
-        code, out, _err = self.run_update(doctor=doctor, acquire=RecordingAcquire())
+        code, out, _err = self.run_update(doctor=doctor, acquire=MutatingAcquire())
         self.assertEqual(code, 1)
         self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
         self.assertIn("keeping app/current", out)
+        self.assertIn("BDS was restored to the old version", out)
+        self.assertEqual(file_bytes(self.root / "server"), before)
+        self.assertFalse((self.root / "server" / "new-bds.dll").exists())
+        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.65")
+        self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
+        self.assertFalse((self.root / "app" / "0.2.0").exists())
+        self.assertTrue((self.root / "app" / ".staging-0.2.0").is_dir())
+
+    def test_acquisition_raising_restores_the_old_bds(self) -> None:
+        before = file_bytes(self.root / "server")
+        doctor = FakeDoctor((1, ["FAIL bds-version: mismatch"]))
+        code, out, err = self.run_update(doctor=doctor, acquire=FailingAcquire())
+        self.assertEqual(code, 1)
+        self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
+        self.assertIn("download interrupted", err)
+        self.assertIn("BDS was restored to the old version", out)
+        self.assertEqual(file_bytes(self.root / "server"), before)
+        self.assertFalse((self.root / "server" / "new-bds.dll").exists())
+        self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
+        self.assertFalse((self.root / "app" / "0.2.0").exists())
+        self.assertTrue((self.root / "app" / ".staging-0.2.0").is_dir())
+
+    def test_the_restore_never_touches_worlds_or_logs(self) -> None:
+        class TouchingAcquire(MutatingAcquire):
+            def __call__(self, python: Path, server: Path) -> None:
+                super().__call__(python, server)
+                server = Path(server)
+                (server / "worlds" / "world" / "written-during-acquisition.tmp").write_bytes(b"world")
+                (server / "logs").mkdir(exist_ok=True)
+                (server / "logs" / "acquisition.log").write_text("new log\n", encoding="utf-8")
+
+        log = self.root / "server" / "logs" / "acquisition.log"
+        log.parent.mkdir()
+        log.write_text("old log\n", encoding="utf-8")
+        doctor = FakeDoctor((1, ["FAIL bds-version: mismatch"]), (1, ["FAIL bds-version: still mismatched"]))
+        code, _out, _err = self.run_update(doctor=doctor, acquire=TouchingAcquire())
+        self.assertEqual(code, 1)
+        self.assertTrue((self.root / "server" / "worlds" / "world" / "written-during-acquisition.tmp").is_file())
+        self.assertEqual(log.read_text(encoding="utf-8"), "new log\n")
+        self.assertFalse((self.root / "server" / "new-bds.dll").exists())
+        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.65")
+
+    def test_recheck_raising_restores_the_old_bds(self) -> None:
+        before = file_bytes(self.root / "server")
+        calls = 0
+
+        def doctor(_python: Path, _root: Path) -> tuple[int, list[str]]:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return 1, ["FAIL bds-version: mismatch"]
+            raise RuntimeError("doctor crashed")
+
+        code, out, err = self.run_update(doctor=doctor, acquire=MutatingAcquire())
+        self.assertEqual(code, 1)
+        self.assertIn("doctor crashed", err)
+        self.assertIn("BDS was restored to the old version", out)
+        self.assertEqual(file_bytes(self.root / "server"), before)
+        self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
+        self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
 
 
 class RollbackTests(UpdateTestCase):
-    def test_rollback_switches_to_the_most_recent_previous_version(self) -> None:
-        (self.root / "app" / "0.2.0").mkdir()
-        (self.root / "app" / "0.2.0" / "keep.txt").write_text("new app\n", encoding="utf-8")
-        os.utime(self.root / "app" / "0.1.0", (1_000_000_000, 1_000_000_000))
-        os.utime(self.root / "app" / "0.2.0", (2_000_000_000, 2_000_000_000))
-        self.paths.app_current.write_text("0.2.0\n", encoding="utf-8")
+    def rollback(self) -> tuple[int, str, str]:
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = run_rollback(self.paths)
-        self.assertEqual(code, 0, stderr.getvalue())
+            code = run_rollback(self.paths, windows=True)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def install(self, version: str, mtime: int | None = None) -> Path:
+        app = make_app_version(self.root, version)
+        if mtime is not None:
+            os.utime(app, (mtime, mtime))
+        return app
+
+    def test_rollback_without_history_falls_back_to_verified_mtime_and_ignores_staging(self) -> None:
+        self.install("0.2.0", 2_000_000_000)
+        staging = self.install(".staging-0.9.0", 2_000_000_100)
+        broken = self.root / "app" / "0.8.0"
+        broken.mkdir()
+        os.utime(broken, (2_000_000_200, 2_000_000_200))
+        os.utime(self.root / "app" / "0.1.0", (1_000_000_000, 1_000_000_000))
+        self.paths.app_current.write_text("0.2.0\n", encoding="utf-8")
+        code, out, err = self.rollback()
+        self.assertEqual(code, 0, err)
         self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
-        self.assertIn("app/current now names 0.1.0", stdout.getvalue())
+        self.assertIn("history was unavailable", out)
+        self.assertIn("app/current now names 0.1.0", out)
+        self.assertTrue(staging.is_dir())
+        history = json.loads((self.root / "app" / "history.json").read_text(encoding="utf-8"))
+        self.assertEqual(history, ["0.2.0", "0.1.0"])
+
+    def test_rollback_skips_a_newer_directory_that_is_not_in_history(self) -> None:
+        self.install("0.2.0", 2_000_000_000)
+        self.install("0.3.0", 2_000_000_100)
+        os.utime(self.root / "app" / "0.1.0", (1_000_000_000, 1_000_000_000))
+        (self.root / "app" / "history.json").write_text('["0.1.0", "0.2.0"]\n', encoding="utf-8")
+        self.paths.app_current.write_text("0.2.0\n", encoding="utf-8")
+        code, out, err = self.rollback()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
+        self.assertNotIn("0.3.0", out)
+        history = json.loads((self.root / "app" / "history.json").read_text(encoding="utf-8"))
+        self.assertEqual(history, ["0.1.0", "0.2.0", "0.1.0"])
+
+    def test_rollback_skips_a_history_entry_whose_interpreter_is_missing(self) -> None:
+        self.install("0.2.0")
+        (self.root / "app" / "0.2.0" / "python" / "python.exe").unlink()
+        self.install("0.3.0")
+        (self.root / "app" / "history.json").write_text(
+            '["0.1.0", "0.2.0", "0.3.0"]\n', encoding="utf-8"
+        )
+        self.paths.app_current.write_text("0.3.0\n", encoding="utf-8")
+        code, _out, err = self.rollback()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
 
     def test_rollback_without_a_previous_version_refuses(self) -> None:
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = run_rollback(self.paths)
+        code, _out, err = self.rollback()
         self.assertEqual(code, 1)
-        self.assertIn("no previous version", stderr.getvalue())
+        self.assertIn("no previous version", err)
 
     def test_rollback_refuses_while_a_supervisor_runs(self) -> None:
         self.paths.state_run.mkdir(parents=True)
         (self.paths.state_run / "supervisor.pid").write_text(str(os.getpid()), encoding="utf-8")
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = run_rollback(self.paths)
+        code, _out, err = self.rollback()
         self.assertEqual(code, 1)
-        self.assertIn("supervisor", stderr.getvalue())
+        self.assertIn("supervisor", err)
 
 
 class RefusalTests(UpdateTestCase):

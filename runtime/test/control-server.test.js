@@ -120,6 +120,7 @@ test('UUID-pinned group requests cannot mutate a replacement profile or create a
   t.after(() => server.close())
   const capabilities = await request(server.port, { version: 1, id: 'caps', token, method: 'capabilities' })
   assert.equal(capabilities.result.identityPinnedRequests, true)
+  assert.equal(capabilities.result.controllerLease, true)
   for (const method of ['stop', 'spawn']) {
     const response = await request(server.port, { version: 1, id: method, token, method,
       params: { name: 'Alice', expectedIdentityId: 'old-uuid' } })
@@ -133,6 +134,22 @@ test('UUID-pinned group requests cannot mutate a replacement profile or create a
     params: { name: 'Alice', expectedIdentityId: 'current-uuid' } })
   assert.equal(accepted.ok, true)
   assert.deepEqual(calls, [['stop', 'Alice']])
+})
+
+test('heartbeat renews the controller lease through authenticated control', async t => {
+  const calls = []
+  const token = 'h'.repeat(43)
+  const server = new ControlServer({ token, port: 0, lifecycle: {
+    heartbeat: () => { calls.push('heartbeat'); return { leaseTicks: 200 } }
+  } })
+  await server.listen()
+  t.after(() => server.close())
+  const denied = await request(server.port, { version: 1, id: 'denied', token: 'wrong', method: 'heartbeat' })
+  assert.equal(denied.ok, false)
+  const response = await request(server.port, { version: 1, id: 'heartbeat', token, method: 'heartbeat' })
+  assert.equal(response.ok, true)
+  assert.deepEqual(response.result, { leaseTicks: 200 })
+  assert.deepEqual(calls, ['heartbeat'])
 })
 
 test('mining requests require the control token for both start and stop', async t => {

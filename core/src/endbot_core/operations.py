@@ -23,6 +23,8 @@ CAPABILITIES = REGISTRY["capabilities"]
 HOST_REQUESTS = REGISTRY["hostRequests"]
 # Event kinds keyed by category.action; delivery, watches and triggers are BOT-022 steps 3 to 5.
 EVENTS = REGISTRY["events"]
+# Every continuing-input channel, in the runtime's stop order.
+INPUT_CHANNELS = tuple(REGISTRY["inputChannels"])
 # Root command words that would shadow a Bot of the same name (interface guide D3).
 RESERVED_BOT_NAMES = frozenset(REGISTRY["reservedBotNames"])
 ALIASES = {"teleport": "tp"}

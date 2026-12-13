@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import { InputState } from '../src/actions.js'
+import { ControllerLease, InputState } from '../src/actions.js'
 import { EMPTY_ITEM } from '../src/packets.js'
 import { BedrockSession } from '../src/protocol-session.js'
 
@@ -1434,6 +1434,20 @@ test('a dismount BDS never confirms stops counting as riding, and @nearest skips
 test('drop all before BDS sent the inventory is an error, not an empty success', async t => {
   const { session } = await entitySession(t, [])
   assert.throws(() => session.drop({ selector: 'all' }), /not synchronized/)
+})
+
+test('an expired controller lease stops a continuous mining loop as failed', async t => {
+  const { session, inputs } = await entitySession(t, [])
+  const lease = new ControllerLease()
+  lease.heartbeat()
+  inputs.controllerLease = lease
+  inputs.controllerLeaseRevision = lease.revision
+  inputs.controllerLeaseTicks = 199
+  session.serverAuthoritativeMining = true
+  session.startMiningLoop()
+  assert.equal(session.miningStatus().state, 'waiting')
+  await until(() => session.miningStatus()?.state === 'failed')
+  assert.equal(session.miningStatus().reason, 'controller timed out')
 })
 
 test('mining accepts a block up to six blocks from the eyes, the reach the plugin targets within', async t => {

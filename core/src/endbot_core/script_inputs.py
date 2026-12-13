@@ -9,6 +9,7 @@ import threading
 from contextlib import contextmanager
 
 from endbot_core.control import RuntimeControlError
+from endbot_core.operations import INPUT_CHANNELS
 
 
 class OwnedInputs:
@@ -71,18 +72,51 @@ class OwnedInputs:
         if self.on_change is not None:
             self.on_change()
 
+    @staticmethod
+    def _is_stopping(entry) -> bool:
+        return len(entry) > 3 and entry[3] is True
+
+    @staticmethod
+    def _mark_stopping(entry):
+        return (entry[0], entry[1], entry[2], True)
+
+    @classmethod
+    def _owned_item(cls, identity, channel, entry):
+        item = {"identityId": identity, "channel": channel, "name": entry[1], "loopId": entry[2]}
+        if cls._is_stopping(entry):
+            item["stopping"] = True
+        return item
+
     def owned(self, run_id):
-        """The channels ``run_id`` owns: dicts of identityId, channel, name and loopId."""
+        """The channels ``run_id`` owns: dicts of identityId, channel, name, loopId and stopping."""
         return [
-            {"identityId": identity, "channel": channel, "name": entry[1], "loopId": entry[2]}
+            self._owned_item(identity, channel, entry)
             for (identity, channel), entry in tuple(self._owners.items())
             if entry[0] == run_id
         ]
 
+    def stopping(self):
+        """Stopping entries grouped by their owning run id."""
+        grouped = {}
+        for (identity, channel), entry in tuple(self._owners.items()):
+            if self._is_stopping(entry):
+                grouped.setdefault(entry[0], []).append(self._owned_item(identity, channel, entry))
+        return grouped
+
+    def has_stopping(self) -> bool:
+        """Whether a retry is needed; a concurrent mutation only makes the next poll retry it."""
+        try:
+            return any(self._is_stopping(entry) for entry in self._owners.values())
+        except RuntimeError:
+            return True
+
     def adopt(self, run_id, channels):
         """Own ``channels`` (as ``owned`` lists them) for ``run_id``, so ``cleanup`` stops them."""
         for item in channels:
-            self._owners[(item["identityId"], item["channel"])] = (run_id, item.get("name"), item.get("loopId"))
+            entry = (run_id, item.get("name"), item.get("loopId"))
+            self._owners[(item["identityId"], item["channel"])] = (
+                self._mark_stopping(entry) if item.get("stopping") is True else entry
+            )
 
     def _record(self, method, params, result, scope, *, uncertain=False):
         if not isinstance(result, dict):
@@ -104,10 +138,10 @@ class OwnedInputs:
         elif method == "mine" and params.get("mode") != "continue":
             channels = ["mine"]
             if params.get("mode") != "stop" and not uncertain:
-                for cleared in ("move", "attack", "use"):
+                for cleared in ("move", "attack", "use", "interact"):
                     self._owners.pop((identity, cleared), None)
         elif method in {"stop", "despawn", "reconnect", "forget", "rename"}:
-            channels = ["move", "jump", "attack", "use", "sprint", "sneak", "mine"]
+            channels = list(INPUT_CHANNELS)
         owner = scope[0] if scope else None
         if (
             method in {"stop", "despawn", "reconnect", "forget", "rename"}
@@ -132,34 +166,83 @@ class OwnedInputs:
                     (result.get("mining") or {}).get("loopId"),
                 )
 
+    @staticmethod
+    def _stop_request(identity, channel, entry):
+        params = {"name": entry[1], "expectedIdentityId": identity}
+        method = "action"
+        if channel == "move":
+            method, params["direction"] = "move", "stop"
+        elif channel == "mine":
+            method, params["mode"] = "mine", "stop"
+            if entry[2]:
+                params["loopId"] = entry[2]
+        elif channel in {"sprint", "sneak"}:
+            method, params["flag"], params["value"] = "flag", channel, False
+        else:
+            params.update(action=channel, mode="stop")
+        return method, params
+
     def cleanup(self, run_id):
         failures = []
         for (identity, channel), entry in tuple(self._owners.items()):
             if entry[0] != run_id:
                 continue
-            self._owners.pop((identity, channel), None)
-            params = {"name": entry[1], "expectedIdentityId": identity}
-            method = "action"
-            if channel == "move":
-                method, params["direction"] = "move", "stop"
-            elif channel == "mine":
-                method, params["mode"] = "mine", "stop"
-                if entry[2]:
-                    params["loopId"] = entry[2]
-            elif channel in {"sprint", "sneak"}:
-                method, params["flag"], params["value"] = "flag", channel, False
-            else:
-                params.update(action=channel, mode="stop")
+            key = (identity, channel)
+            method, params = self._stop_request(identity, channel, entry)
             try:
                 self.control.request(method, **params)
             except (RuntimeError, ValueError) as error:
                 failures.append(str(error))
+                self._owners[key] = self._mark_stopping(entry)
                 if isinstance(error, RuntimeControlError) and error.code == "unavailable":
                     # One bounded transport failure is enough; do not block ordinary
                     # commands behind a timeout for every member/channel in the run.
-                    for key, owned in tuple(self._owners.items()):
+                    for remaining, owned in tuple(self._owners.items()):
                         if owned[0] == run_id:
-                            self._owners.pop(key, None)
+                            self._owners[remaining] = self._mark_stopping(owned)
                     break
+            else:
+                if self._owners.get(key) == entry:
+                    self._owners.pop(key, None)
         self._changed()
         return failures
+
+    def retry_stopping(self, limit: int = 8) -> int:
+        """Retry a bounded number of failed stops; return how many entries were dropped.
+
+        This mutates ownership and therefore runs on the ordered command worker. Entries
+        stay stopping after a temporary failure. A Bot the runtime no longer knows, or
+        no longer has online, has no inputs left to stop, so its entry is finished too.
+        """
+        retried = 0
+        dropped = 0
+        changed = False
+        for (identity, channel), entry in tuple(self._owners.items()):
+            if retried >= limit:
+                break
+            if not self._is_stopping(entry):
+                continue
+            retried += 1
+            key = (identity, channel)
+            method, params = self._stop_request(identity, channel, entry)
+            try:
+                self.control.request(method, **params)
+            except RuntimeControlError as error:
+                if error.code in {"not_found", "not_online", "offline"} and self._owners.get(key) == entry:
+                    self._owners.pop(key, None)
+                    dropped += 1
+                    changed = True
+                elif error.code == "unavailable":
+                    # Retries share the ordered worker with ordinary commands; one
+                    # transport timeout is enough evidence to wait for the next poll.
+                    break
+            except (RuntimeError, ValueError):
+                pass
+            else:
+                if self._owners.get(key) == entry:
+                    self._owners.pop(key, None)
+                    dropped += 1
+                    changed = True
+        if changed:
+            self._changed()
+        return dropped

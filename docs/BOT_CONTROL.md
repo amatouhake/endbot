@@ -23,8 +23,8 @@ budget counts BDS-completed targets. Single-block mining ends when BDS sends a c
 waits for server updates instead of predicting instant destruction or loot.
 
 Single-block `destroy` and coordinates keep the 10-minute safety timeout: 12000 input ticks (about ten minutes at 20
-TPS). An expiring runtime lease also ends mining if the plugin/control worker stops responding (200 input ticks,
-about ten seconds).
+TPS). Continuous mining keeps its own 200-tick renewal lease. Once endbotd has armed the runtime controller lease,
+every continuing input ends 200 input ticks (about ten seconds) after endbotd stops renewing it.
 
 Start and stop are logged on the server console at info level. Any other ending is recorded at warning level with the
 same message the starting controller receives, also for controllers who are offline. The log entry of a job notice

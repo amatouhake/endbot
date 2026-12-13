@@ -1249,7 +1249,11 @@ class LifecycleTests(unittest.TestCase):
         with patch.object(self.raw, "request", side_effect=RuntimeControlError("unavailable", "offline")) as request:
             self.assertEqual(self.inputs.cleanup("run1"), ["offline"])
             self.assertEqual(request.call_count, 1)
-        self.assertEqual(self.inputs.cleanup("run1"), [])
+        owned = self.inputs.owned("run1")
+        self.assertEqual({item["channel"] for item in owned}, {"move", "jump"})
+        self.assertTrue(all(item["stopping"] is True for item in owned))
+        self.assertEqual(self.inputs.retry_stopping(), 2)
+        self.assertEqual(self.inputs.owned("run1"), [])
 
     def test_parameter_form_rejects_recreated_group_and_declared_bot_requests_pin_uuid(self):
         old = self.service.groups.create("miners")

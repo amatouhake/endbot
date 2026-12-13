@@ -1,0 +1,225 @@
+"""Retryable script-input stops and the endbotd controller heartbeat."""
+
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from endbot_core import command_runner
+from endbot_core.command_runner import AsyncCommandRunner
+from endbot_core.control import RuntimeControlError
+from endbot_core.script_inputs import OwnedInputs
+
+IDENTITY = "11111111-1111-4111-8111-111111111111"
+OTHER = "22222222-2222-4222-8222-222222222222"
+THIRD = "33333333-3333-4333-8333-333333333333"
+
+
+class Control:
+    def __init__(self, events=None, capability=False):
+        self.events = events
+        self.capability = capability
+        self.heartbeat_error = None
+        self.calls = []
+
+    def request(self, method, **params):
+        self.calls.append((method, params, threading.get_ident()))
+        if self.events is not None and method in {"capabilities", "heartbeat"}:
+            self.events.append(method)
+        if method == "capabilities":
+            return {"controllerLease": True} if self.capability else {}
+        if method == "heartbeat":
+            if self.heartbeat_error is not None:
+                raise self.heartbeat_error
+            return {"leaseTicks": 200}
+        return {"identityId": params.get("expectedIdentityId", IDENTITY), "name": params.get("name", "Alice"),
+                "connectionState": "online"}
+
+
+class InlineBridge:
+    @staticmethod
+    def call(callback):
+        return callback()
+
+    @staticmethod
+    def post(callback):
+        callback()
+
+
+class PollService:
+    def __init__(self, control, events):
+        self.control = control
+        self.events = events
+
+    def poll_mining(self, authorize):
+        self.events.append("mining")
+
+    def poll_inputs(self, authorize):
+        self.events.append("inputs")
+
+
+class Sink:
+    def __init__(self):
+        self.lines = []
+
+    def write(self, level, line):
+        self.lines.append((level, line))
+
+
+class OwnedInputRetryTests(unittest.TestCase):
+    def test_cleanup_after_unavailable_keeps_stopping_entries_and_retry_stops_interact(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": None},
+            {"identityId": IDENTITY, "channel": "interact", "name": "Alice", "loopId": None},
+        ])
+        with patch.object(raw, "request", side_effect=RuntimeControlError("unavailable", "offline")) as request:
+            self.assertEqual(inputs.cleanup("run1"), ["offline"])
+            self.assertEqual(request.call_count, 1)
+        owned = inputs.owned("run1")
+        self.assertEqual({item["channel"] for item in owned}, {"move", "interact"})
+        self.assertTrue(all(item["stopping"] is True for item in owned))
+
+        self.assertEqual(inputs.retry_stopping(), 2)
+        self.assertEqual(inputs.owned("run1"), [])
+        stops = [(method, params) for method, params, _ in raw.calls]
+        self.assertEqual(stops, [
+            ("move", {"name": "Alice", "expectedIdentityId": IDENTITY, "direction": "stop"}),
+            ("action", {"name": "Alice", "expectedIdentityId": IDENTITY, "action": "interact", "mode": "stop"}),
+        ])
+
+    def test_a_retry_drops_an_unknown_or_offline_bot_but_keeps_a_temporary_failure(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": None, "stopping": True},
+            {"identityId": OTHER, "channel": "jump", "name": "Bob", "loopId": None, "stopping": True},
+            {"identityId": THIRD, "channel": "sneak", "name": "Carol", "loopId": None, "stopping": True},
+        ])
+        errors = iter([
+            RuntimeControlError("not_online", "Bot is not online"),
+            RuntimeControlError("offline", "Bot is intentionally offline"),
+            RuntimeControlError("unavailable", "runtime is not running"),
+        ])
+
+        def fail(method, **params):
+            raise next(errors)
+
+        with patch.object(raw, "request", side_effect=fail) as request:
+            self.assertEqual(inputs.retry_stopping(), 2)
+        self.assertEqual(request.call_count, 3)
+        self.assertEqual([item["channel"] for item in inputs.owned("run1")], ["sneak"])
+
+    def test_retry_stopping_is_bounded_to_eight_entries(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": f"00000000-0000-4000-8000-{index:012x}", "channel": "move",
+             "name": f"Bot{index}", "loopId": None, "stopping": True}
+            for index in range(9)
+        ])
+        self.assertEqual(inputs.retry_stopping(), 8)
+        self.assertEqual(len(raw.calls), 8)
+        self.assertEqual(len(inputs.owned("run1")), 1)
+
+
+class ControllerHeartbeatTests(unittest.TestCase):
+    def setUp(self):
+        # Every poll may send a heartbeat unless a test checks the once-a-second spacing itself.
+        patcher = patch.object(command_runner, "HEARTBEAT_SECONDS", 0.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_runner(self, control, events):
+        service = PollService(OwnedInputs(control), events)
+        sink = Sink()
+        runner = AsyncCommandRunner(service, InlineBridge(), lambda source: None, log_sink=sink)
+        self.addCleanup(runner.close)
+        return runner, sink
+
+    def poll(self, runner):
+        runner.poll()
+        runner._poll_future.result(2)
+
+    def test_heartbeat_is_sent_before_the_polls_only_when_the_capability_is_present(self):
+        events = []
+        control = Control(events, capability=True)
+        runner, _ = self.make_runner(control, events)
+        self.poll(runner)
+        self.poll(runner)
+        self.assertEqual(events, [
+            "capabilities", "heartbeat", "mining", "inputs",
+            "heartbeat", "mining", "inputs",
+        ])
+
+    def test_heartbeats_are_spaced_a_second_apart(self):
+        events = []
+        control = Control(events, capability=True)
+        runner, _ = self.make_runner(control, events)
+        with patch.object(command_runner, "HEARTBEAT_SECONDS", 60.0):
+            self.poll(runner)
+            self.poll(runner)
+        self.assertEqual(events.count("heartbeat"), 1)
+        self.assertEqual(events.count("mining"), 2)
+
+    def test_capabilities_are_asked_again_after_a_failure(self):
+        events = []
+        control = Control(events, capability=True)
+        control.heartbeat_error = RuntimeControlError("unavailable", "runtime is not running")
+        runner, _ = self.make_runner(control, events)
+        self.poll(runner)
+        control.heartbeat_error = None
+        self.poll(runner)
+        self.assertEqual(events.count("capabilities"), 2)
+
+    def test_no_capability_means_no_heartbeat(self):
+        events = []
+        control = Control(events, capability=False)
+        runner, _ = self.make_runner(control, events)
+        self.poll(runner)
+        self.assertEqual(events, ["capabilities", "mining", "inputs"])
+
+    def test_heartbeat_failure_neither_stops_the_poll_nor_logs_every_failure(self):
+        events = []
+        control = Control(events, capability=True)
+        control.heartbeat_error = RuntimeControlError("unavailable", "runtime is not running")
+        runner, sink = self.make_runner(control, events)
+        self.poll(runner)
+        self.poll(runner)
+        self.assertEqual(events.count("mining"), 2)
+        self.assertEqual(events.count("inputs"), 2)
+        self.assertEqual(len(sink.lines), 1)
+        self.assertIn("controller heartbeat failed", sink.lines[0][1])
+
+        control.heartbeat_error = None
+        self.poll(runner)
+        control.heartbeat_error = RuntimeControlError("unavailable", "runtime is not running")
+        self.poll(runner)
+        self.assertEqual(len(sink.lines), 2)
+
+    def test_a_poll_queues_a_stop_retry_on_the_ordered_worker_without_waiting_for_it(self):
+        events = []
+        raw = Control(events, capability=False)
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": None, "stopping": True}
+        ])
+        service = PollService(inputs, events)
+        runner = AsyncCommandRunner(service, InlineBridge(), lambda source: None)
+        self.addCleanup(runner.close)
+        self.poll(runner)
+        deadline = time.monotonic() + 2
+        while not any(method == "move" and params.get("direction") == "stop" for method, params, _ in raw.calls):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        stop = next(call for call in raw.calls if call[0] == "move")
+        self.assertNotEqual(stop[2], threading.get_ident())
+        deadline = time.monotonic() + 2
+        while inputs.owned("run1") and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(inputs.owned("run1"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

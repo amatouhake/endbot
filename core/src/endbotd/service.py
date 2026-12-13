@@ -156,6 +156,8 @@ class EndbotService:
         self.schedule = ScheduleTimer(self.occurrences, log=self._log)
         control = OwnedInputs(control)
         self._inputs = control
+        # Owner/name metadata for runs whose only remaining journal state is a failed stop.
+        self._run_records = {}
         journal_file = config.journal_file if config.journal_file.is_absolute() else config.base / config.journal_file
         self.journal = RunJournal(journal_file, self._log)
         # Read before anything can rewrite it; start() ends these runs.
@@ -347,10 +349,25 @@ class EndbotService:
     # -- run journal (docs/ENDBOTD.md P6) ------------------------------------
 
     def _journal_runs(self) -> list[dict]:
-        return [{"run": run.identity, "name": run.name, "channels": self._inputs.owned(run.identity),
-                 "owner": {"playerId": run.source.player_id, "xuid": run.source.xuid, "name": run.source.name,
-                           "language": run.source.language}}
-                for run in self.scripts.active()]
+        active = {run.identity: run for run in self.scripts.active()}
+        stopping = self._inputs.stopping()
+        self._run_records = {run_id: record for run_id, record in self._run_records.items()
+                             if run_id in active or run_id in stopping}
+        runs = []
+        for run in active.values():
+            owner = {"playerId": run.source.player_id, "xuid": run.source.xuid, "name": run.source.name,
+                     "language": run.source.language}
+            self._run_records[run.identity] = {"name": run.name, "owner": owner}
+            runs.append({"run": run.identity, "name": run.name, "channels": self._inputs.owned(run.identity),
+                         "owner": owner})
+        for run_id, channels in stopping.items():
+            if run_id in active or not channels:
+                continue
+            record = self._run_records.get(run_id)
+            if record is not None:
+                runs.append({"run": run_id, "name": record["name"], "channels": channels,
+                             "owner": dict(record["owner"])})
+        return runs
 
     def _record_runs(self) -> None:
         self.journal.write(self._journal_runs())
@@ -360,6 +377,7 @@ class EndbotService:
         runs, self._journaled = self._journaled, []
         for run in runs:
             name = strip_colors(run["name"]).translate(_CONTROLS)
+            self._run_records[run["run"]] = {"name": run["name"], "owner": dict(run["owner"])}
             self._inputs.adopt(run["run"], run["channels"])
             try:
                 failures = self._inputs.cleanup(run["run"])
@@ -372,7 +390,7 @@ class EndbotService:
                                      f"{'; '.join(failures)[:500]}")
             if run["owner"]["playerId"] or run["owner"]["xuid"]:
                 self._notices.append({**run, "name": name})
-        self.journal.write([])
+        self.journal.write([run for run in self._journal_runs() if run["channels"]])
 
     def _notify_restarted(self, records: list[dict]) -> None:
         notices, self._notices = self._notices, []

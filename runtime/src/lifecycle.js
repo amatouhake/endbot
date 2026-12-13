@@ -3,7 +3,7 @@
 
 import { EventEmitter } from 'node:events'
 
-import { InputState } from './actions.js'
+import { ControllerLease, InputState } from './actions.js'
 import { botChunkRadius } from './config.js'
 import { ProfileError, validateBotName } from './profile-store.js'
 
@@ -64,6 +64,7 @@ export class BotLifecycle extends EventEmitter {
     this.sessions = new Map()
     this.generations = new Map()
     this.transitions = new Map()
+    this.controllerLease = new ControllerLease()
     this.closing = false
   }
 
@@ -111,6 +112,10 @@ export class BotLifecycle extends EventEmitter {
     const profile = this.store.getByName(name)
     if (!profile) throw new ProfileError('not_found', `Bot ${name} does not exist`)
     return profile.identityId
+  }
+
+  heartbeat () {
+    return this.controllerLease.heartbeat()
   }
 
   async spawn (name) {
@@ -457,7 +462,7 @@ export class BotLifecycle extends EventEmitter {
     return {
       state,
       session: previous.session,
-      inputs: previous.inputs ?? new InputState(),
+      inputs: previous.inputs ?? new InputState(this.controllerLease),
       reconnectAttempt: previous.reconnectAttempt ?? 0,
       waitingForBdsSince: previous.waitingForBdsSince,
       nextReconnectAt: previous.nextReconnectAt ?? null,

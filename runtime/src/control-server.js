@@ -109,7 +109,8 @@ export class ControlServer {
     }
     switch (method) {
       case 'ping': return { runtime: 'endbot', protocolVersion: 1 }
-      case 'capabilities': return { identityPinnedRequests: true, groupInputBatch: true, profiles: true }
+      case 'capabilities': return { identityPinnedRequests: true, groupInputBatch: true, profiles: true, controllerLease: true }
+      case 'heartbeat': return this.lifecycle.heartbeat()
       case 'groupInputBatch': return this.#groupInputBatch(params)
       case 'shutdown': return { stopping: true }
       case 'list': return this.lifecycle.list()

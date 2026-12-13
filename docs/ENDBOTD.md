@@ -116,22 +116,23 @@ The check itself has two layers, described in [PERMISSIONS.md](PERMISSIONS.md#tw
 
 One executor serializes commands, script operations and cleanup, so players see one order. Mining loops are renewed
 by endbotd every 200 ms; their raycasts go over the link as one batched `world` call per poll
-(`resolve_mining_batch`). The runtime lease bounds orphaned mining when endbotd dies.
+(`resolve_mining_batch`). Each poll also renews the runtime's controller lease: once armed, every continuing input
+ends 10 seconds after endbotd stops renewing it.
 
 ### P6. What happens when something stops
 
 | Down | Effect | Recovery |
 |---|---|---|
 | runtime | Bot operations fail with a temporary-failure code | supervisor restarts it |
-| endbotd | in-game commands refused with a reason; runs and jobs end; mining stops at the runtime lease | supervisor restarts it; the plugin reconnects and sends a snapshot; endbotd ends what the journal lists (below) |
+| endbotd | in-game commands refused with a reason; runs and jobs end; every continuing input stops at the runtime controller lease | supervisor restarts it; the plugin reconnects and sends a snapshot; endbotd ends what the journal lists (below) |
 | plugin link (BDS restarting or crashed) | world calls fail with a temporary-failure code; no player principal is online; runs keep running and see those failures | the plugin reconnects with a new epoch |
 | BDS exits | the supervisor stops runtime and endbotd and exits with BDS's code; with `[web] enabled`, endbotd and the runtime keep running ([WEB.md P10](WEB.md#p10-endbotd-keeps-running-while-bds-is-stopped)) | — |
 
 **Run journal.** endbotd writes `state/run/endbotd-runs.json` atomically with each run's id, owner, script name and
-the input channels it owns (with UUID pins). After an unclean endbotd exit the next start stops those channels on the
-runtime, logs "Script <name> (<run>) ended: Endbot service restarted" for each and, when the owner is online,
-tells them in chat. Runs are never resumed: a Luau VM's state is not persisted, and replaying operations would act
-twice.
+the input channels it owns (with UUID pins). A stop that fails stays in the journal as `stopping` and is retried.
+After an unclean endbotd exit the next start stops those channels on the runtime, logs "Script <name> (<run>) ended:
+Endbot service restarted" for each and, when the owner is online, tells them in chat. Runs are never resumed: a
+Luau VM's state is not persisted, and replaying operations would act twice.
 
 ### P7. Stores live in `state/`, and both update directions carry them
 

@@ -12,6 +12,7 @@ from endbot_core.operations import (
     EVENTS,
     GROUPS,
     HOST_REQUESTS,
+    INPUT_CHANNELS,
     OPERATIONS,
     ROOT_OPERATIONS,
     Operation,
@@ -567,6 +568,9 @@ class RegistrySchemaTests(unittest.TestCase):
     def setUp(self):
         self.schema = json.loads((SOURCE / "operations.schema.json").read_text(encoding="utf-8"))
         self.types = set(self.schema["$defs"]["field"]["properties"]["type"]["enum"])
+
+    def test_the_input_channels_are_the_shared_stop_list(self):
+        self.assertEqual(INPUT_CHANNELS, ("move", "jump", "attack", "use", "interact", "sprint", "sneak", "mine"))
 
     def test_the_registry_follows_its_schema(self):
         check(operations.REGISTRY, self.schema, self.schema)

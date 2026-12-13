@@ -1113,6 +1113,7 @@ export class BedrockSession extends EventEmitter {
     const state = this.inputs.step()
     if ((this.activeItemUse?.mode === 'continuous' || this.activeItemUse?.holdTicks !== undefined) &&
         this.inputs.actionRevision('use') !== this.activeItemUse.revision) this.#releaseItemUse()
+    if (this.inputs.controllerLeaseExpired() && this.miningLoop) this.stopMining('controller timed out', 'failed')
     const previous = vector(this.position)
     const move = { x: 0, z: 0 }
     if (state.movement === 'forward') move.z = 1

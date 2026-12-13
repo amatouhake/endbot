@@ -1340,6 +1340,16 @@
       }
     }
   },
+  "inputChannels": [
+    "move",
+    "jump",
+    "attack",
+    "use",
+    "interact",
+    "sprint",
+    "sneak",
+    "mine"
+  ],
   "reservedBotNames": [
     "help",
     "list",

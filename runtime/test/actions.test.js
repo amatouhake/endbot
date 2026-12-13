@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { InputState } from '../src/actions.js'
+import { CONTROLLER_LEASE_TICKS, ControllerLease, InputState } from '../src/actions.js'
 
 test('timed use expires after exactly N input ticks without stopping other inputs', () => {
   const inputs = new InputState()
@@ -128,6 +128,84 @@ test('global stop clears movement actions sprint and sneak but not look', () => 
     movement: null, teleports: 0, sprint: false, sneak: false, look: { yaw: 90, pitch: -20 }, actions: {},
     ended: { move: { job: 1, reason: 'stopped' }, attack: { job: 2, reason: 'stopped' } }
   })
+})
+
+test('an unarmed controller lease never ends inputs', () => {
+  const lease = new ControllerLease()
+  const inputs = new InputState(lease)
+  inputs.setMovement('forward')
+  inputs.setAction('attack', 'continuous')
+  inputs.setFlag('sprint', true)
+  for (let tick = 0; tick < CONTROLLER_LEASE_TICKS * 2; tick++) inputs.step()
+  assert.equal(inputs.snapshot().movement, 'forward')
+  assert.equal(inputs.actionMode('attack'), 'continuous')
+  assert.equal(inputs.snapshot().sprint, true)
+})
+
+test('an armed controller lease ends every continuing input after 200 ticks without a heartbeat', () => {
+  const lease = new ControllerLease()
+  const inputs = new InputState(lease)
+  inputs.setMovement('forward')
+  inputs.setAction('jump', 'continuous')
+  inputs.setAction('attack', 'continuous', undefined, 72_000)
+  inputs.setAction('use', 'continuous')
+  inputs.setAction('interact', 'continuous', undefined, undefined, undefined, { type: 'minecraft:cow' })
+  inputs.setFlag('sprint', true)
+  inputs.setFlag('sneak', true)
+  lease.heartbeat()
+  for (let tick = 0; tick < CONTROLLER_LEASE_TICKS - 1; tick++) inputs.step()
+  assert.equal(inputs.snapshot().movement, 'forward')
+  assert.equal(inputs.actionMode('attack'), 'continuous')
+  assert.equal(inputs.actionMode('interact'), 'continuous')
+  const expired = inputs.step()
+  assert.deepEqual(expired.transitions, ['stop_sprint', 'stop_sneak'])
+  const snapshot = inputs.snapshot()
+  assert.equal(snapshot.movement, null)
+  assert.deepEqual(snapshot.actions, {})
+  assert.equal(snapshot.sprint, false)
+  assert.equal(snapshot.sneak, false)
+  for (const channel of ['move', 'jump', 'attack', 'use', 'interact']) {
+    assert.equal(snapshot.ended[channel].reason, 'controller timed out')
+  }
+})
+
+test('one expired controller lease covers every Bot input state', () => {
+  const lease = new ControllerLease()
+  const first = new InputState(lease)
+  const second = new InputState(lease)
+  first.setMovement('forward')
+  second.setMovement('left')
+  lease.heartbeat()
+  for (let tick = 0; tick < CONTROLLER_LEASE_TICKS; tick++) first.step()
+  assert.equal(first.snapshot().movement, null)
+  second.step()
+  assert.equal(second.snapshot().movement, null)
+  assert.equal(second.snapshot().ended.move.reason, 'controller timed out')
+  const later = new InputState(lease)
+  later.setMovement('forward')
+  later.step()
+  assert.equal(later.snapshot().movement, null)
+})
+
+test('heartbeats inside the controller lease keep inputs running without restarting stopped ones', () => {
+  const lease = new ControllerLease()
+  const inputs = new InputState(lease)
+  inputs.setMovement('forward')
+  inputs.setAction('attack', 'continuous', undefined, 72_000)
+  lease.heartbeat()
+  for (let renewal = 0; renewal < 3; renewal++) {
+    for (let tick = 0; tick < CONTROLLER_LEASE_TICKS - 1; tick++) inputs.step()
+    assert.equal(inputs.snapshot().movement, 'forward')
+    assert.equal(inputs.actionMode('attack'), 'continuous')
+    lease.heartbeat()
+  }
+  for (let tick = 0; tick < CONTROLLER_LEASE_TICKS; tick++) inputs.step()
+  assert.equal(inputs.snapshot().movement, null)
+  assert.equal(inputs.snapshot().ended.attack.reason, 'controller timed out')
+  lease.heartbeat()
+  inputs.step()
+  assert.equal(inputs.snapshot().movement, null)
+  assert.equal(inputs.actionMode('attack'), undefined)
 })
 
 test('every continuing input is a job whose end and reason stay visible', () => {

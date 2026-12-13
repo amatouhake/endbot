@@ -11,7 +11,7 @@ import os
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -140,7 +140,7 @@ class ControllerPolicy:
         if not _is_xuid(xuid) or player_uuid is None:
             raise ValueError("Only normally authenticated players with an XUID can become controllers")
         identity = str(UUID(player_uuid))
-        binding = Binding(name, xuid, identity, datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        binding = Binding(name, xuid, identity, datetime.now(UTC).isoformat(timespec="seconds"))
         self._save(
             replace(
                 state,

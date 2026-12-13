@@ -7,7 +7,7 @@ name = "endstone-endbot"
 version = "0.8.0"
 description = "Endstone control-plane plugin for Endbot"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{ name = "amatouhake and Endbot contributors" }]
 dependencies = ["endstone==0.11.16+endbot.1", "endbot-core==0.8.0"]

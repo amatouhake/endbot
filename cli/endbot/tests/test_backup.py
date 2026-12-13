@@ -6,14 +6,14 @@ import hashlib
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fakeinstance import build_bds_dir
 
 from endbot_cli.backup import collect_backup_entries, create_backup, describe_entries
 
-NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
 class BackupTests(unittest.TestCase):

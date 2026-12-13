@@ -10,12 +10,17 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 HAS_LIBRARIES = all(importlib.util.find_spec(name) for name in ("webauthn", "websockets", "cbor2"))
 if HAS_LIBRARIES:
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+    from endbot_core.link import Presence
+    from endbotd.authority import Authority
+    from endbotd.web_api import WebApi
+    from endbotd.web_auth import WebAuth
     from endbotd.web_link import (
         HTTP_OPEN_SECONDS,
         MAX_HTTP_CONNECTIONS,
@@ -27,10 +32,22 @@ if HAS_LIBRARIES:
         load_link_key,
         proof_message,
     )
+    from endbotd.web_store import LinkCodes, WebStore
     from websockets.sync.server import serve
 
 NONCE = "A" * 22
 GOOD = "good-token"
+XUID = "2535412345678901"
+PLAYER = "00000000-0000-4000-8000-0000000000a1"
+DAY = 86400.0
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1_000_000.0
+
+    def __call__(self):
+        return self.now
 
 
 def wait(event_or_condition, timeout=5.0):
@@ -48,7 +65,7 @@ class FakeAuth:
     def __init__(self):
         self.allowed = {GOOD}
 
-    def principal(self, token):
+    def principal(self, token, language="en", active=True):
         return object() if token in self.allowed else None
 
 
@@ -64,6 +81,11 @@ class FakeWeb:
         if path == "/boom":
             raise RuntimeError("boom")
         return {"status": 200, "body": {"echo": body}}
+
+
+class StatusRunner:
+    def call(self, argv, principal, command="bot", record=True):
+        return SimpleNamespace(code="ok", messages=[], data={"name": argv[0]})
 
 
 class FakeDurableObject:
@@ -438,6 +460,60 @@ class WebSocketTests(LinkCase):
 
         self.link.sessions_removed([hashlib.sha256(GOOD.encode()).hexdigest()])
         self.assertEqual(self.relay.next("close"), {"t": "close", "conn": "w1", "reason": "signed_out"})
+
+
+class IdleSessionLinkTests(LinkCase):
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.clock = Clock()
+        self.authority = Authority.from_config(Presence(), {"controller-policy-file": "policy.json"}, root)
+        self.authority.policy.add("Alice", xuid=XUID, player_uuid=PLAYER)
+        self.store = WebStore(root / "web", clock=self.clock)
+        self.auth = WebAuth(self.store, LinkCodes(clock=self.clock), "https://endbot.example", self.authority,
+                            clock=self.clock)
+        self.account = self.store.ensure_account(XUID, PLAYER, "Alice")
+        self.token = self.auth.issue_session(self.account, "passkey")
+        self.web.auth = self.auth
+        self.api = WebApi(self.auth, commands=None, scripts=SimpleNamespace(listing=lambda principal: []),
+                          control=None, bds_up=lambda: True, display_name=lambda: "Mine", runner=StatusRunner())
+
+    def handler(self, token, conn, message, push):
+        return self.api.handle(token, conn, message, push)
+
+    def message(self, conn="w1", identifier=7, **body):
+        self.relay.send({"t": "msg", "conn": conn, "id": identifier, "body": {"v": WEB_PROTOCOL, "id": 3, **body}})
+
+    def seen(self):
+        session = self.auth.session(self.token, active=False)
+        return session["lastSeen"] if session is not None else None
+
+    def test_automatic_bot_reads_over_the_link_do_not_count_as_activity(self):
+        self.up()
+        created = self.seen()
+        self.clock.now += 3601
+        self.relay.ws("w1", session=self.token)
+        self.message(type="query", what="bot", name="Steve")
+        self.assertEqual(self.relay.next("msg")["body"]["code"], "ok")
+        self.assertEqual(self.seen(), created)
+        self.message(type="script.list")
+        self.assertEqual(self.relay.next("msg")["body"]["code"], "ok")
+        self.assertEqual(self.seen(), self.clock.now)
+
+    def test_automatic_bot_reads_over_the_link_do_not_hold_an_idle_session_open(self):
+        self.up()
+        self.relay.ws("w1", session=self.token)
+        for _ in range(3):
+            self.clock.now += 2 * DAY
+            self.message(type="query", what="bot", name="Steve")
+            self.assertEqual(self.relay.next("msg")["body"]["code"], "ok")
+        self.clock.now += DAY + 1
+        self.message(type="query", what="bot", name="Steve")
+        self.assertEqual(self.relay.next("msg")["body"]["code"], "signed_out")
+        self.assertEqual(self.relay.next("close")["reason"], "signed_out")
+        self.assertIsNone(self.auth.session(self.token, active=False))
 
 
 class KeepAliveTests(LinkCase):

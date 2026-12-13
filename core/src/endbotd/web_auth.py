@@ -360,9 +360,9 @@ class WebAuth:
         self.store.delete_session(session["hash"])
         self._on_sessions_removed([session["hash"]])
 
-    def _required_session(self, token: str | None) -> dict:
-        session = self.session(token)
-        if session is None or self.principal(token) is None:
+    def _required_session(self, token: str | None, *, active: bool = True) -> dict:
+        session = self.session(token, active=active)
+        if session is None or self.principal(token, active=active) is None:
             raise AuthError(401, "signed_out")
         return session
 
@@ -386,7 +386,7 @@ class WebAuth:
     # -- devices -----------------------------------------------------------------
 
     def _devices(self, body: dict, token: str | None) -> dict:
-        session = self._required_session(token)
+        session = self._required_session(token, active=False)
         return {"status": 200, "body": {
             "sessions": [{"id": entry["id"], "label": entry["label"], "via": entry["via"],
                           "created": entry["created"], "lastSeen": entry["lastSeen"],

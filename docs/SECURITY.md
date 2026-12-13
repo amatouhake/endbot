@@ -356,7 +356,8 @@ even for the operator's own XUID.
 Linking uses a code issued in game to that player:
 
 - 6 symbols, valid 5 minutes, one use;
-- code entry closes for 10 minutes after 10 wrong codes from one address, or after 60 server-wide.
+- code entry closes for 10 minutes after 10 wrong codes from one client bucket (a full IPv4 address or an IPv6 /64),
+  or after 60 server-wide.
 
 A new passkey always starts in the game or at the trusted site, never from a signed-in browser.
 

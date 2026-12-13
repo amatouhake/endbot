@@ -353,6 +353,13 @@ class SessionTests(WebAuthCase):
         self.auth.session(token)
         self.assertEqual(self.store.sessions(self.account()["id"])[0]["lastSeen"], self.clock.now)
 
+    def test_reading_devices_does_not_count_as_activity(self):
+        token = self.link()
+        created = self.store.sessions(self.account()["id"])[0]["lastSeen"]
+        self.clock.now += 3601
+        self.assertEqual(self.post("/auth/devices", token=token)["status"], 200)
+        self.assertEqual(self.store.sessions(self.account()["id"])[0]["lastSeen"], created)
+
     def test_logout_ends_the_session_and_clears_the_cookie(self):
         token = self.link()
         reply = self.post("/auth/logout", token=token)

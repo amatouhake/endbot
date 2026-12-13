@@ -337,7 +337,7 @@ class WebLink:
                 return
         if kind == "ws":
             # Authenticated when it opens and again per message (P5).
-            if self._web.auth is None or self._web.auth.principal(session) is None:
+            if self._web.auth is None or self._web.auth.principal(session, active=False) is None:
                 self.send_close(conn, "signed_out")
                 return
             connection.hash = _session_hash(session)
@@ -411,7 +411,7 @@ class WebLink:
         if connection.generation != self._generation:
             return
         request_id = body.get("id") if isinstance(body, dict) else None
-        if self._web.auth is None or self._web.auth.principal(connection.session) is None:
+        if self._web.auth is None or self._web.auth.principal(connection.session, active=False) is None:
             self.send(connection.conn, identifier, {"id": request_id, "type": "result", "code": "signed_out"})
             self.send_close(connection.conn, "signed_out")
             self._forget(connection.conn)

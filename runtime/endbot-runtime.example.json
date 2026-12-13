@@ -9,7 +9,6 @@
   "serverHost": "127.0.0.1",
   "serverPort": 19132,
   "gameVersion": "1.26.60",
-  "protocol": 2225,
   "connectTimeoutMs": 15000,
   "chunkRadius": 5,
   "localAuthIssuer": "endbot://local-bot",

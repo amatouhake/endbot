@@ -883,9 +883,14 @@ class LinkServer:
                     pass
             sock.close()
             return
-        handlers = {"presence": self._presence, "submit": self._submit, "events": self._events}
+        handlers: dict[str, Callable[[dict], object]] = {}
         connection = LinkConnection(sock, reader, handlers, on_close=self._closed)
         connection.epoch = epoch
+        handlers.update({
+            "presence": lambda body, connection=connection: self._presence(connection, body),
+            "submit": lambda body, connection=connection: self._submit(connection, body),
+            "events": self._events,
+        })
         with self._lock:
             if self._stopped:
                 sock.close()
@@ -928,11 +933,15 @@ class LinkServer:
         if self._on_link is not None:
             self._on_link(None, connection.epoch)
 
-    def _presence(self, body: dict) -> dict:
-        records = self.presence.apply(body)
+    def _presence(self, connection: LinkConnection, body: dict) -> dict:
+        with self._lock:
+            if self._link is not connection:
+                raise LinkError("unavailable", "the plugin link was replaced")
+            records = self.presence.apply(body)
+            epoch = connection.epoch
         if self._on_presence is not None:
             self._on_presence(body["kind"], records)
-        return {"epoch": self.presence.epoch}
+        return {"epoch": epoch}
 
     def _events(self, body: dict) -> dict:
         events = parse_events(body)
@@ -942,7 +951,16 @@ class LinkServer:
             self._on_events(events)
         return {}
 
-    def _submit(self, body: dict):
+    def _submit(self, connection: LinkConnection, body: dict):
+        wire = body.get("sender")
+        player_id = wire.get("playerId") if isinstance(wire, dict) else None
+        with self._lock:
+            if self._link is not connection:
+                raise LinkError("unavailable", "the plugin link was replaced")
+            if isinstance(player_id, str) and player_id:
+                record = self.presence.player(player_id) or {}
+            else:
+                record = {}
         root = body.get("root")
         if root not in ROOTS:
             raise LinkError("invalid", "unknown command root")
@@ -955,10 +973,10 @@ class LinkServer:
             raise LinkError("invalid", "operation must be an object")
         if guard is not None and not isinstance(guard, dict):
             raise LinkError("invalid", "guard must be an object")
-        return self._on_submit(Submission(root, self._sender(body.get("sender")),
+        return self._on_submit(Submission(root, self._sender(wire, record),
                                           None if argv is None else tuple(argv), operation, guard))
 
-    def _sender(self, wire: object) -> Principal:
+    def _sender(self, wire: object, record: dict | None = None) -> Principal:
         """Only the plugin's word on who typed it; revisions, names and XUIDs come from endbotd's own state."""
         if not isinstance(wire, dict) or wire.get("kind") not in {"player", "console"}:
             raise LinkError("invalid", "sender must be a player or the console")
@@ -969,7 +987,8 @@ class LinkServer:
         player_id = wire.get("playerId")
         if not isinstance(player_id, str) or not player_id:
             raise LinkError("invalid", "a player sender needs playerId")
-        record = self.presence.player(player_id) or {}
+        if record is None:
+            record = self.presence.player(player_id) or {}
         xuid = record.get("xuid")
         return Principal(
             "player", name=record.get("name"), xuid=xuid,

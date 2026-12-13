@@ -230,12 +230,8 @@ export class BotLifecycle extends EventEmitter {
     return this.#serialize(profile.identityId, async () => {
       if (wasOnline) {
         await this.#endCurrent(profile.identityId, 'rename reconnect', generation)
-        if (!this.#mayConnect(this.store.getById(profile.identityId), generation)) {
-          return this.#status(this.store.getById(profile.identityId))
-        }
-        await this.#replacementDelay()
-        if (!this.#mayConnect(this.store.getById(profile.identityId), generation)) {
-          return this.#status(this.store.getById(profile.identityId))
+        if (this.#mayConnect(this.store.getById(profile.identityId), generation)) {
+          await this.#replacementDelay()
         }
       }
       let renamed

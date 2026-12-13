@@ -466,6 +466,23 @@ class WebSocketTests(LinkCase):
         self.message(conn="again", type="query")
         self.assertEqual(self.relay.next("msg")["conn"], "again")
 
+    def test_a_duplicate_open_closes_both_and_frees_the_session_slot(self):
+        self.up()
+        self.relay.ws("w1")
+        self.message(type="query")
+        self.relay.next("msg")
+        self.relay.ws("w1")
+        self.assertEqual(self.relay.next("close"), {"t": "close", "conn": "w1", "reason": "duplicate_connection"})
+        self.assertTrue(wait(lambda: self.closed_conns == ["w1"]))
+        self.assertTrue(any(level == "warning" and "duplicate connection id" in message
+                            for level, message in self.logs), self.logs)
+        for index in range(MAX_SESSION_CONNECTIONS):
+            self.relay.ws(f"again{index}")
+        for index in range(MAX_SESSION_CONNECTIONS):
+            self.message(conn=f"again{index}", identifier=index + 1, type="query")
+        answered = {self.relay.next("msg")["conn"] for _ in range(MAX_SESSION_CONNECTIONS)}
+        self.assertEqual(answered, {f"again{index}" for index in range(MAX_SESSION_CONNECTIONS)})
+
     def test_a_session_may_send_twenty_requests_per_second(self):
         self.up()
         now = [100.0]

@@ -17,6 +17,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 
 from endbot_cli.allowlist import AllowlistError, add_gamertags, missing_gamertags, read_allowlist
@@ -27,6 +28,7 @@ from endbot_cli.config import DEFAULT_CONTROL_PORT, DEFAULT_LANGUAGE, DEFAULT_TR
 from endbot_cli.doctor import FAIL, WARN, DoctorContext, check_world, run_doctor
 from endbot_cli.fsutil import atomic_write_text
 from endbot_cli.instance import InstancePaths
+from endbot_cli.instance_lock import uses_instance_lock
 from endbot_cli.lock import LockData, LockError, compare_bds_versions, load_lock
 from endbot_cli.processes import ToolchainError, resolve_python
 from endbot_cli.properties import (
@@ -382,6 +384,21 @@ def report_doctor(paths: InstancePaths, installed_endstone_version: Callable[[],
     return fatal
 
 
+def _lock_setup_when_applying(function: Callable) -> Callable:
+    """Lock a mutating setup run; a dry-run stays lock-free so it really changes nothing."""
+
+    locked = uses_instance_lock("setup")(function)
+
+    @wraps(function)
+    def wrapper(paths: InstancePaths, *args, **kwargs):
+        if kwargs.get("apply"):
+            return locked(paths, *args, **kwargs)
+        return function(paths, *args, **kwargs)
+
+    return wrapper
+
+
+@_lock_setup_when_applying
 def run_setup(
     paths: InstancePaths,
     *,

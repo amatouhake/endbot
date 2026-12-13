@@ -190,6 +190,29 @@ class StartRefusalTests(CommandTestCase):
         self.assertIn("refusing to start", stderr)
         self.assertFalse(marker.exists())
 
+    def test_start_refuses_when_a_recorded_child_process_is_still_alive(self) -> None:
+        leftover = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+        def stop_leftover() -> None:
+            if leftover.poll() is None:
+                leftover.kill()
+            leftover.wait(timeout=30)
+
+        self.addCleanup(stop_leftover)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        (self.run_dir / "server.pid").write_text(f"{leftover.pid}\n", encoding="utf-8")
+        command, marker = self.marker_command()
+        code, _stdout, stderr = self.run_captured(
+            run_start,
+            self.paths,
+            **self.start_kwargs(runtime_command=command, server_command=command),
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("live process from the previous run", stderr)
+        self.assertTrue(any("leftover BDS process" in line for line in self.echo_lines), self.echo_lines)
+        self.assertTrue(any(str(leftover.pid) in line for line in self.echo_lines), self.echo_lines)
+        self.assertFalse(marker.exists())
+
     def test_start_refuses_when_the_lan_discovery_port_is_taken(self) -> None:
         text = self.paths.endbot_toml.read_text(encoding="utf-8")
         self.paths.endbot_toml.write_text(

@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fakeinstance import (
     LineFeed,
@@ -24,8 +27,23 @@ from fakeinstance import (
 )
 
 from endbot_cli.processes import process_alive
-from endbot_cli.runstate import append_console_line, request_stop
+from endbot_cli.runstate import (
+    ENDBOTD_PID,
+    RUNTIME_PID,
+    SERVER_PID,
+    SUPERVISOR_PID,
+    append_console_line,
+    request_stop,
+)
 from endbot_cli.supervisor import Supervisor, SupervisorOptions
+
+
+def dead_pid() -> int:
+    """Return the PID of a process that has already exited."""
+
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait(timeout=30)
+    return child.pid
 
 
 class SupervisorTestCase(unittest.TestCase):
@@ -122,6 +140,27 @@ class SupervisorTestCase(unittest.TestCase):
 
 
 class HappyPathTests(SupervisorTestCase):
+    def test_leftover_request_files_are_discarded_before_the_new_run(self) -> None:
+        self.run_dir.mkdir(parents=True)
+        request_stop(self.run_dir)
+        append_console_line(self.run_dir, "say stale")
+        self.start_supervisor()
+        self.wait_for("fake BDS ready")
+        self.assertFalse((self.run_dir / "stop.request").exists())
+        self.assertFalse((self.run_dir / "console.request").exists())
+        self.assertTrue(any("discarded stale stop.request and console.request" in line for line in self.echo_lines))
+        self.assertFalse(any("[console] say stale" in line for line in self.echo_lines))
+        request_stop(self.run_dir)
+        self.assertEqual(self.join(), 0)
+
+    def test_a_broken_terminal_does_not_prevent_a_signal_stop_request(self) -> None:
+        def broken_echo(_line: str) -> None:
+            raise OSError("terminal is closed")
+
+        supervisor = Supervisor(self.options(), stdin=None, echo=broken_echo)
+        supervisor.request_stop("interrupt (signal 1) received")
+        self.assertTrue(supervisor._stop_flag.is_set())
+
     def test_supervisor_has_no_controller_request_file_channel(self):
         # Step 5 (docs/ENDBOTD.md P8): the CLI asks endbotd directly; the supervisor forwards nothing.
         self.start_supervisor()
@@ -172,6 +211,96 @@ class HappyPathTests(SupervisorTestCase):
         self.assertTrue((log_dir / "runtime.log").is_file())
         self.assertTrue((log_dir / "server.log").is_file())
         self.assertIn("fake BDS ready", (log_dir / "server.log").read_text(encoding="utf-8"))
+
+
+class PreviousRunTests(SupervisorTestCase):
+    def running_leftover(self) -> subprocess.Popen:
+        leftover = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+
+        def stop_leftover() -> None:
+            if leftover.poll() is None:
+                leftover.kill()
+            leftover.wait(timeout=30)
+
+        self.addCleanup(stop_leftover)
+        return leftover
+
+    def test_a_live_recorded_child_pid_refuses_to_start(self) -> None:
+        leftover = self.running_leftover()
+        self.run_dir.mkdir(parents=True)
+        (self.run_dir / SERVER_PID).write_text(f"{leftover.pid}\n", encoding="utf-8")
+
+        code = Supervisor(self.options(), stdin=None, echo=self.echo_lines.append).run()
+        self.assertEqual(code, 1)
+        self.assertTrue(any("leftover BDS process" in line for line in self.echo_lines), self.echo_lines)
+        self.assertTrue(any(str(leftover.pid) in line for line in self.echo_lines), self.echo_lines)
+        self.assertTrue(any("taskkill" in line or "kill" in line for line in self.echo_lines), self.echo_lines)
+        self.assertFalse(self.starts_file.exists(), "no replacement child may start after the refusal")
+        self.assertTrue((self.run_dir / SERVER_PID).exists(), "the live process's PID file is evidence, not stale")
+
+    def test_the_same_basename_at_a_different_path_counts_as_pid_reuse(self) -> None:
+        leftover = self.running_leftover()
+        self.run_dir.mkdir(parents=True)
+        (self.run_dir / SERVER_PID).write_text(f"{leftover.pid}\n", encoding="utf-8")
+        different_path = self.root / "different" / Path(sys.executable).name
+        options = self.options(server_command=(str(different_path), "-m", "fake_server"))
+        supervisor = Supervisor(options, stdin=None, echo=self.echo_lines.append)
+        with patch(
+            "endbot_cli.supervisor._process_image_name",
+            return_value=os.path.realpath(sys.executable),
+        ):
+            self.assertFalse(supervisor.previous_processes_block_start())
+        self.assertFalse((self.run_dir / SERVER_PID).exists())
+
+    def test_an_unverifiable_live_process_is_named_with_its_recorded_command_path(self) -> None:
+        leftover = self.running_leftover()
+        self.run_dir.mkdir(parents=True)
+        (self.run_dir / SERVER_PID).write_text(f"{leftover.pid}\n", encoding="utf-8")
+        supervisor = Supervisor(self.options(), stdin=None, echo=self.echo_lines.append)
+        with patch("endbot_cli.supervisor._process_image_name", return_value=None):
+            self.assertTrue(supervisor.previous_processes_block_start())
+        self.assertTrue(any("identity could not be verified" in line for line in self.echo_lines), self.echo_lines)
+        self.assertTrue(any(sys.executable in line for line in self.echo_lines), self.echo_lines)
+        self.assertTrue((self.run_dir / SERVER_PID).exists())
+
+    def test_dead_recorded_pids_are_removed_before_starting(self) -> None:
+        self.run_dir.mkdir(parents=True)
+        for name in (SUPERVISOR_PID, RUNTIME_PID, ENDBOTD_PID, SERVER_PID):
+            (self.run_dir / name).write_text(f"{dead_pid()}\n", encoding="utf-8")
+        supervisor = Supervisor(self.options(), stdin=None, echo=self.echo_lines.append)
+        self.assertFalse(supervisor.previous_processes_block_start())
+        for name in (SUPERVISOR_PID, RUNTIME_PID, ENDBOTD_PID, SERVER_PID):
+            self.assertFalse((self.run_dir / name).exists(), name)
+
+
+class RestartWindowTests(SupervisorTestCase):
+    def supervisor_for_window(self) -> Supervisor:
+        supervisor = Supervisor(
+            self.options(restart_failure_window=10.0, restart_max_failures=5),
+            stdin=None,
+            echo=self.echo_lines.append,
+        )
+        supervisor._wait = lambda _seconds: True
+        return supervisor
+
+    def restart_at(self, supervisor: Supervisor, at: float) -> int | None:
+        with patch("endbot_cli.supervisor.time.monotonic", return_value=at):
+            return supervisor._restart(supervisor._runtime)
+
+    def test_failures_spaced_inside_the_sliding_window_eventually_hit_the_limit(self) -> None:
+        supervisor = self.supervisor_for_window()
+        for at in (0.0, 1.9, 3.8, 5.7):
+            self.assertEqual(self.restart_at(supervisor, at), 0)
+        self.assertEqual(self.restart_at(supervisor, 7.6), 1)
+        self.assertEqual(len(supervisor._runtime.failures), 5)
+        self.assertTrue(any("failure 5 of 5" in line for line in self.echo_lines))
+
+    def test_failures_older_than_the_window_are_dropped_individually(self) -> None:
+        supervisor = self.supervisor_for_window()
+        supervisor._runtime.failures.extend([0.0, 6.0])
+        self.assertEqual(self.restart_at(supervisor, 11.0), 0)
+        self.assertEqual(supervisor._runtime.failures, [6.0, 11.0])
+        self.assertTrue(any("failure 2 of 5" in line for line in self.echo_lines))
 
 
 class SupervisionPolicyTests(SupervisorTestCase):

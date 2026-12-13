@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shutil
 import subprocess
 import threading
 import time
@@ -42,7 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from endbot_cli.control_client import RuntimeControlClient, RuntimeControlError
-from endbot_cli.processes import kill_process_tree, spawn_child
+from endbot_cli.processes import kill_process_tree, process_alive, spawn_child
 from endbot_cli.runstate import (
     CONSOLE_REQUEST,
     ENDBOTD_PID,
@@ -53,6 +54,7 @@ from endbot_cli.runstate import (
     SUPERVISOR_PID,
     consume_console_lines,
     make_log_dir,
+    read_pid_file,
     stop_requested,
     write_last_exit,
     write_pid_file,
@@ -141,6 +143,80 @@ def _default_echo(line: str) -> None:
     print(line, flush=True)
 
 
+def _safe_echo(echo: Callable[[str], None]) -> Callable[[str], None]:
+    """A broken terminal after SIGHUP must not interrupt the graceful stop sequence."""
+
+    def write(line: str) -> None:
+        try:
+            echo(line)
+        except (OSError, ValueError):
+            pass
+
+    return write
+
+
+def _windows_process_image_name(pid: int) -> str | None:
+    """Return the full process image path on Windows, or None when it cannot be queried."""
+
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    process_handle = ctypes.c_void_p(handle)
+    try:
+        size = ctypes.c_ulong(1024)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(process_handle, 0, buffer, ctypes.byref(size)):
+            return None
+        return buffer.value or None
+    finally:
+        kernel32.CloseHandle(process_handle)
+
+
+def _process_image_name(pid: int) -> str | None:
+    """Best-effort full process image path, or None when the platform does not expose it."""
+
+    if os.name == "nt":
+        return _windows_process_image_name(pid)
+    try:
+        name = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return None
+    return name.removesuffix(" (deleted)") or None
+
+
+def _started_executable_name(executable: str) -> str:
+    """Resolve PATH and symlink aliases to the started executable's full path."""
+
+    if not executable:
+        return ""
+    path = Path(executable)
+    if path.parent == Path("."):
+        found = shutil.which(executable)
+        if found is not None:
+            path = Path(found)
+    return os.path.realpath(path)
+
+
+def _matches_started_image(pid: int, command: tuple[str, ...]) -> bool | None:
+    """Compare full executable paths; None means the live process identity cannot be verified."""
+
+    if not command or not command[0]:
+        return None
+    expected = _started_executable_name(command[0])
+    actual = _process_image_name(pid)
+    if actual is None:
+        return None
+    actual_path = os.path.normcase(os.path.realpath(actual))
+    expected_path = os.path.normcase(os.path.realpath(expected))
+    return actual_path == expected_path
+
+
 class Supervisor:
     """Runs the three children until a stop condition; ``run()`` returns the exit code."""
 
@@ -155,7 +231,7 @@ class Supervisor:
     ) -> None:
         self.options = options
         self._stdin = stdin
-        self._echo = echo or _default_echo
+        self._echo = _safe_echo(echo or _default_echo)
         self._pre_server_check = pre_server_check or (lambda: None)
         self._pre_restart_check = pre_restart_check or (lambda: None)
         self._bds_stopped = False
@@ -175,17 +251,91 @@ class Supervisor:
     def request_stop(self, reason: str = "stop requested") -> None:
         """Trigger the graceful stop sequence (Ctrl+C handler lands here)."""
 
-        if not self._stop_flag.is_set():
-            self._echo(f"[supervisor] {reason}; stopping")
+        first_request = not self._stop_flag.is_set()
         self._stop_flag.set()
+        if first_request:
+            self._echo(f"[supervisor] {reason}; stopping")
 
     def _stop_wanted(self) -> bool:
         return self._stop_flag.is_set() or stop_requested(self.options.run_dir)
+
+    def discard_stale_requests(self) -> bool:
+        """Drop request files left by a killed supervisor before this run looks at them."""
+
+        discarded = []
+        for name in (STOP_REQUEST, CONSOLE_REQUEST):
+            try:
+                (self.options.run_dir / name).unlink()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                self._echo(f"[supervisor] FAIL: cannot remove stale {name} from a previous run: {error}")
+                return False
+            discarded.append(name)
+        if discarded:
+            self._echo(f"[supervisor] discarded stale {' and '.join(discarded)} from a previous run")
+        return True
+
+    def previous_processes_block_start(self) -> bool:
+        """Refuse to start over live leftovers; remove PID files whose processes are gone."""
+
+        options = self.options
+        checks = (
+            (SUPERVISOR_PID, "supervisor", None),
+            (RUNTIME_PID, "runtime", options.runtime_command),
+            (ENDBOTD_PID, "endbotd", options.endbotd_command),
+            (SERVER_PID, "BDS", options.server_command),
+        )
+        leftovers: list[tuple[str, int, str | None]] = []
+        for filename, label, command in checks:
+            path = options.run_dir / filename
+            pid = read_pid_file(path)
+            if pid is None:
+                if path.exists():
+                    self._remove_pid_files(filename)
+                continue
+            if not process_alive(pid):
+                self._remove_pid_files(filename)
+                continue
+            unverified_command = None
+            if command is not None:
+                matches = _matches_started_image(pid, command)
+                if matches is False:
+                    self._remove_pid_files(filename)
+                    continue
+                if matches is None and command and command[0]:
+                    unverified_command = command[0]
+            leftovers.append((label, pid, unverified_command))
+        for label, pid, unverified_command in leftovers:
+            if label == "supervisor":
+                hint = "run `endbot stop` and wait for it to exit"
+            elif os.name == "nt":
+                hint = f"stop it and its children with `taskkill /PID {pid} /T /F`"
+            else:
+                hint = f"stop it with `kill {pid}` (escalate with `kill -9 {pid}` if it does not exit)"
+            if unverified_command is not None:
+                self._echo(
+                    f"[supervisor] FAIL: a leftover {label} process from the previous run may still be running "
+                    f"(pid {pid}), but its identity could not be verified; the recorded command path is "
+                    f"`{unverified_command}`. Check the process before stopping anything; {hint}"
+                )
+            else:
+                self._echo(
+                    f"[supervisor] FAIL: a leftover {label} process from the previous run is still running "
+                    f"(pid {pid}); {hint}"
+                )
+        if leftovers:
+            self._echo("[supervisor] refusing to start while a process from the previous run is alive")
+        return bool(leftovers)
 
     # -- entry point --------------------------------------------------------
 
     def run(self) -> int:
         options = self.options
+        if not self.discard_stale_requests():
+            return 1
+        if self.previous_processes_block_start():
+            return 1
         options.run_dir.mkdir(parents=True, exist_ok=True)
         self._log_dir = make_log_dir(options.run_dir, options.keep_log_starts)
         self._exit_record = {
@@ -356,8 +506,11 @@ class Supervisor:
         if child.process is not None:
             self._exit_record[child.exit_key] = child.process.poll()
         now = time.monotonic()
-        if child.failures and now - child.failures[0] > options.restart_failure_window:
-            child.failures.clear()
+        child.failures = [
+            failed_at
+            for failed_at in child.failures
+            if now - failed_at <= options.restart_failure_window
+        ]
         child.failures.append(now)
         self._echo(f"[supervisor] {child.label} is down (failure {len(child.failures)} of "
                    f"{options.restart_max_failures})")

@@ -14,6 +14,7 @@ How the processes work inside is in [ARCHITECTURE.md](ARCHITECTURE.md#operator-c
 
 - [Start and stop](#start-and-stop)
   - [Start](#start)
+  - [Running under systemd](#running-under-systemd)
   - [Stop](#stop)
   - [Send a line to the BDS console](#send-a-line-to-the-bds-console)
   - [When a process exits](#when-a-process-exits)
@@ -74,15 +75,48 @@ What it does, in order:
 4. Runs the doctor checks (without `--live`) and refuses on any FAIL. Two exceptions are printed as WARN instead:
    - a missing control token or owner key on the very first start (the runtime creates them during this start);
    - a FAIL of the `web` or `web-trusted-site` check: that part of the web stays off and the server starts anyway.
-5. Checks the network ports:
+5. Discards a `stop.request` or `console.request` left behind by a previous, abnormally ended run, then checks the
+   recorded process IDs. Dead IDs are removed; if one still names a live process, start refuses and names the process,
+   its PID, and how to stop it.
+6. Checks the network ports:
    - with `nethernet-signalling = 'lan'`, refuses when another program holds UDP 7551;
    - on Linux, waits up to 75 s for TCP `server-port` to leave TIME-WAIT ("waiting for TCP <port> ...") and refuses
      if another program really holds it. Windows skips this wait.
-6. Starts the runtime, then endbotd, then Endstone/BDS, each after the previous one reports ready.
-7. Bots that were online when the server last stopped reconnect.
+7. Starts the runtime, then endbotd, then Endstone/BDS, each after the previous one reports ready.
+8. Bots that were online when the server last stopped reconnect.
+
+`state/run/instance.lock` serializes `endbot start`, `endbot update` (including rollback) and a mutating
+`endbot setup --apply` on one instance. It is an operating-system lock, not just the presence of the file, so it is
+released even when the command process dies; the file itself may remain. A second command fails fast and, when the
+holder could be recorded, says which command and PID holds the lock.
 
 The `bds-version` doctor check fails when `<server>/version.txt` is not the locked BDS version. Start then refuses
 and points at `endbot update`; it never lets Endstone update BDS on its own.
+
+### Running under systemd
+
+A minimal service unit for an installation in `/opt/endbot` (adjust the paths for the host):
+
+```ini
+[Unit]
+Description=Endbot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/endbot
+ExecStart=/opt/endbot/endbot start
+KillMode=mixed
+TimeoutStopSec=120
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`TimeoutStopSec` must cover the worst-case graceful stop (BDS, then endbotd, then the runtime); 120 s covers the
+documented timeouts. `Restart=on-failure` restarts an unclean supervisor exit but not a clean stop.
 
 ### Stop
 
@@ -92,7 +126,7 @@ endbot stop --timeout <seconds>
 ```
 
 `endbot stop` asks the running supervisor to stop and waits for it to exit (default 120 s). Ctrl+C in the
-`endbot start` terminal runs the same stop sequence.
+`endbot start` terminal runs the same stop sequence; so do SIGTERM and SIGHUP on POSIX, and Ctrl+Break on Windows.
 
 The stop sequence:
 

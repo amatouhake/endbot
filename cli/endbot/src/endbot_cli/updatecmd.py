@@ -52,6 +52,7 @@ from endbot_cli.commands import first_start_tolerable
 from endbot_cli.config import ConfigError, load_config
 from endbot_cli.fsutil import atomic_write_text
 from endbot_cli.instance import LAUNCHER_NAMES, InstancePaths
+from endbot_cli.instance_lock import uses_instance_lock
 from endbot_cli.runstate import RUNNING, STALE, clean_supervisor_pid, inspect_supervisor
 from endbot_cli.stores import StoreError, StoreLayout
 from endbot_cli.stores import migrate as migrate_stores
@@ -449,6 +450,7 @@ def _check_refusals(paths: InstancePaths) -> int | None:
     return None
 
 
+@uses_instance_lock("update")
 def run_update(
     paths: InstancePaths,
     archive: Path,
@@ -878,6 +880,7 @@ def _recheck(
     return blocking_failures(results, paths)
 
 
+@uses_instance_lock("update --rollback", label="update")
 def run_rollback(
     paths: InstancePaths,
     windows: bool | None = None,

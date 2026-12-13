@@ -13,7 +13,7 @@ is fixed by [web technology](DIRECTION.md#web-technology); permissions are [PERM
 link terminates in endbotd ([ENDBOTD.md](ENDBOTD.md)).
 
 The operator bundle installs `endbot-core[web]` in its private Python environment. For a manual deployment, install
-the web extra into the environment that runs endbotd (Python 3.11 or later). From a matching wheel, for example:
+the web extra into the environment that runs endbotd (Python 3.12 or later). From a matching wheel, for example:
 
 ```sh
 python -m pip install "endbot-core[web] @ file:///absolute/path/to/endbot_core-0.8.0-py3-none-any.whl"

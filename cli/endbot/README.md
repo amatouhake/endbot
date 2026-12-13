@@ -179,8 +179,8 @@ ruff check cli/endbot
 python -m build --wheel --outdir dist/cli cli/endbot
 ```
 
-Runtime dependencies are `cryptography` (key pair checks), `tomlkit` (editing
-`endstone.toml` and writing `endbot.toml`), and `tomli` on Python 3.10 only.
+Runtime dependencies are `cryptography` (key pair checks) and `tomlkit` (editing
+`endstone.toml` and writing `endbot.toml`).
 The package intentionally does not depend on `endstone` so doctor keeps
 working when Endstone is broken: BDS acquisition is isolated in
 `endbot_cli/bds.py`, which drives the pinned Endstone bootstrap through

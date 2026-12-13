@@ -13,7 +13,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -162,7 +162,7 @@ class ControllerEnrollment:
             gamertag=gamertag,
             xuid=xuid,
             uuid=str(UUID(player_uuid)),
-            bound_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            bound_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
         updated = dict(self._bindings)
         updated[key] = binding

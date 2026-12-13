@@ -5,7 +5,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-from endbot_core import command_runner
 from endbot_core.command_runner import AsyncCommandRunner
 from endbot_core.control import RuntimeControlError
 from endbot_core.script_inputs import OwnedInputs
@@ -20,6 +19,7 @@ class Control:
         self.events = events
         self.capability = capability
         self.heartbeat_error = None
+        self.successful_heartbeats = 0
         self.calls = []
 
     def request(self, method, **params):
@@ -31,6 +31,7 @@ class Control:
         if method == "heartbeat":
             if self.heartbeat_error is not None:
                 raise self.heartbeat_error
+            self.successful_heartbeats += 1
             return {"leaseTicks": 200}
         return {"identityId": params.get("expectedIdentityId", IDENTITY), "name": params.get("name", "Alice"),
                 "connectionState": "online"}
@@ -125,60 +126,63 @@ class OwnedInputRetryTests(unittest.TestCase):
 
 
 class ControllerHeartbeatTests(unittest.TestCase):
-    def setUp(self):
-        # Every poll may send a heartbeat unless a test checks the once-a-second spacing itself.
-        patcher = patch.object(command_runner, "HEARTBEAT_SECONDS", 0.0)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def make_runner(self, control, events):
-        service = PollService(OwnedInputs(control), events)
+    def make_runner(self, control, events, heartbeat_seconds=0.01, service=None):
+        service = service or PollService(OwnedInputs(control), events)
         sink = Sink()
-        runner = AsyncCommandRunner(service, InlineBridge(), lambda source: None, log_sink=sink)
+        runner = AsyncCommandRunner(service, InlineBridge(), lambda source: None, log_sink=sink,
+                                    heartbeat_seconds=heartbeat_seconds)
         self.addCleanup(runner.close)
         return runner, sink
+
+    def wait_for(self, predicate, timeout=2.0):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.005)
 
     def poll(self, runner):
         runner.poll()
         runner._poll_future.result(2)
 
-    def test_heartbeat_is_sent_before_the_polls_only_when_the_capability_is_present(self):
+    def test_heartbeat_is_sent_only_when_the_capability_is_present(self):
         events = []
         control = Control(events, capability=True)
         runner, _ = self.make_runner(control, events)
         self.poll(runner)
-        self.poll(runner)
-        self.assertEqual(events, [
-            "capabilities", "heartbeat", "mining", "inputs",
-            "heartbeat", "mining", "inputs",
-        ])
+        self.wait_for(lambda: events.count("heartbeat") >= 2)
+        lease_events = [event for event in events if event in {"capabilities", "heartbeat"}]
+        self.assertEqual(lease_events[:2], ["capabilities", "heartbeat"])
+        self.assertIn("mining", events)
+        self.assertIn("inputs", events)
 
-    def test_heartbeats_are_spaced_a_second_apart(self):
+    def test_heartbeats_are_spaced_by_their_own_interval(self):
         events = []
         control = Control(events, capability=True)
-        runner, _ = self.make_runner(control, events)
-        with patch.object(command_runner, "HEARTBEAT_SECONDS", 60.0):
-            self.poll(runner)
-            self.poll(runner)
+        self.make_runner(control, events, heartbeat_seconds=0.05)
+        self.wait_for(lambda: events.count("heartbeat") == 1)
+        time.sleep(0.02)
         self.assertEqual(events.count("heartbeat"), 1)
-        self.assertEqual(events.count("mining"), 2)
+        self.wait_for(lambda: events.count("heartbeat") >= 2)
 
     def test_capabilities_are_asked_again_after_a_failure(self):
         events = []
         control = Control(events, capability=True)
         control.heartbeat_error = RuntimeControlError("unavailable", "runtime is not running")
-        runner, _ = self.make_runner(control, events)
-        self.poll(runner)
+        _, sink = self.make_runner(control, events)
+        self.wait_for(lambda: len(sink.lines) == 1)
+        capabilities = events.count("capabilities")
         control.heartbeat_error = None
-        self.poll(runner)
-        self.assertEqual(events.count("capabilities"), 2)
+        self.wait_for(lambda: events.count("capabilities") > capabilities)
+        self.wait_for(lambda: control.successful_heartbeats >= 1)
 
     def test_no_capability_means_no_heartbeat(self):
         events = []
         control = Control(events, capability=False)
-        runner, _ = self.make_runner(control, events)
-        self.poll(runner)
-        self.assertEqual(events, ["capabilities", "mining", "inputs"])
+        self.make_runner(control, events)
+        self.wait_for(lambda: events.count("capabilities") == 1)
+        time.sleep(0.04)
+        self.assertEqual(events.count("capabilities"), 1)
+        self.assertNotIn("heartbeat", events)
 
     def test_heartbeat_failure_neither_stops_the_poll_nor_logs_every_failure(self):
         events = []
@@ -187,16 +191,43 @@ class ControllerHeartbeatTests(unittest.TestCase):
         runner, sink = self.make_runner(control, events)
         self.poll(runner)
         self.poll(runner)
+        self.wait_for(lambda: len(sink.lines) == 1)
         self.assertEqual(events.count("mining"), 2)
         self.assertEqual(events.count("inputs"), 2)
-        self.assertEqual(len(sink.lines), 1)
         self.assertIn("controller heartbeat failed", sink.lines[0][1])
+        time.sleep(0.04)
+        self.assertEqual(len(sink.lines), 1)
 
         control.heartbeat_error = None
-        self.poll(runner)
+        self.wait_for(lambda: control.successful_heartbeats >= 1)
         control.heartbeat_error = RuntimeControlError("unavailable", "runtime is not running")
-        self.poll(runner)
-        self.assertEqual(len(sink.lines), 2)
+        self.wait_for(lambda: len(sink.lines) == 2)
+
+    def test_heartbeats_continue_while_a_poll_is_blocked(self):
+        events = []
+        control = Control(events, capability=True)
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockedPollService(PollService):
+            def poll_mining(self, authorize):
+                entered.set()
+                release.wait(2)
+                super().poll_mining(authorize)
+
+        service = BlockedPollService(OwnedInputs(control), events)
+        runner, _ = self.make_runner(control, events, service=service)
+        self.wait_for(lambda: events.count("heartbeat") >= 1)
+        runner.poll()
+        self.assertTrue(entered.wait(2))
+        try:
+            heartbeats = events.count("heartbeat")
+            self.wait_for(lambda: events.count("heartbeat") >= heartbeats + 2)
+            self.assertNotIn("mining", events)
+        finally:
+            release.set()
+        runner._poll_future.result(2)
+        self.assertIn("mining", events)
 
     def test_a_poll_queues_a_stop_retry_on_the_ordered_worker_without_waiting_for_it(self):
         events = []

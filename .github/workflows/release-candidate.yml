@@ -103,6 +103,8 @@ jobs:
         env:
           CANDIDATE_VERSION: ${{ inputs.version }}
         run: |
+          # Member times from the release commit, so the same source gives the same archive.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           python scripts/build_bundle.py \
             --version "$CANDIDATE_VERSION" \
             --platform linux-x86_64 \
@@ -220,6 +222,8 @@ jobs:
         env:
           CANDIDATE_VERSION: ${{ inputs.version }}
         run: |
+          # Member times from the release commit, so the same source gives the same archive.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           python scripts/build_bundle.py \
             --version "$CANDIDATE_VERSION" \
             --platform windows-x86_64 \

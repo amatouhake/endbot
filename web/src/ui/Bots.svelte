@@ -50,7 +50,8 @@
 
   async function read(name: string): Promise<void> {
     const answer = await connection.request("query", { what: "bot", name });
-    if (selected !== name) return;
+    // Busy only means other requests of this tab are in flight: keep what is shown, the next read comes soon.
+    if (selected !== name || answer.code === "busy") return;
     detail = answer.code === "ok" ? answer.data ?? null : null;
     detailProblem = answer.code === "ok" ? "" : answer.messages?.[0] ?? refusalText(answer.code);
   }
@@ -61,11 +62,17 @@
     detail = null;
     detailProblem = "";
     if (!name || !active || !isOnline || locked) return;
-    void read(name);
-    const timer = setInterval(() => {
-      if (!document.hidden) void read(name);
-    }, READ_EVERY_MS);
-    return () => clearInterval(timer);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (!document.hidden) await read(name).catch(() => {});
+      if (!stopped) timer = setTimeout(() => void poll(), READ_EVERY_MS);
+    };
+    void poll();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   });
 
   async function spawnBot(): Promise<void> {

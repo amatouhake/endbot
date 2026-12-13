@@ -185,21 +185,25 @@ Because every request rechecks the grant revision, a revoke takes effect even if
 
 ### P7. Rate limits at both ends
 
-- **Worker / Durable Object (coarse, in memory):** per client IP (`CF-Connecting-IP`, hashed, never stored) token
-  count of 10 per minute for `/auth/*`, 30 per minute for WebSocket upgrades, a separate one for endbotd's own `/link`,
+- **Worker / Durable Object (coarse, in memory):** per client bucket (a full IPv4 address or an IPv6 /64 from
+  `CF-Connecting-IP`, hashed, never stored), token count of 10 per minute for `/auth/*`, 30 per minute for WebSocket
+  upgrades, a separate one for endbotd's own `/link`,
   and 60 per minute for the sign-in page's `/api/display`; at most 64 browser connections and 16 unauthenticated ones
   relayed at a time. Counters are not persisted. They keep floods off the link; they are not the
   security control. (Until the 0.7.0 release pass, upgrades shared the `/auth/*` count: signing out and in twice in a
   minute then refused the page's own socket.) A page whose socket is refused asks `/auth/devices` once; while the
   session is still good, or that request is rate limited too, it says why it is waiting (the rate limit, the session's
   socket cap, or not known) and tries again every 15 s instead of showing the sign-in page.
-- **endbotd (authoritative):** wrong link codes: 10 per 10 minutes from one client address (the relay's hashed
-  bucket) close code entry for that address for 10 minutes, so one address cannot stop everyone linking; 60 per 10
-  minutes server-wide, whatever the bucket (the relay is not trusted to report it), close it for everyone for 10
+- **endbotd (authoritative):** wrong link codes: 10 per 10 minutes from one client bucket (the relay's hashed
+  address bucket) close code entry for that bucket for 10 minutes, so one client cannot stop everyone linking; 60
+  per 10 minutes server-wide, whatever the bucket (the relay is not trusted to report it), close it for everyone for 10
   minutes and the console logs it (a 30-bit code with 5-minute life is then far out of reach); a link code is used
-  only once there is room for its ceremony; at most 256 HTTP requests from the relay wait unanswered, for at most 30 s; at most 100
-  outstanding challenges; per session 4 connections and 20 requests per second; script saves are bounded by the
-  existing size limits. Existing per-controller limits (runs, Bots, triggers) apply unchanged.
+  only once there is room for its ceremony; registration ceremonies have their own pool of 20 and answer `busy` when
+  full; login ceremonies are capped at 100 server-wide and 8 per bucket, with the oldest ceremony of that bucket
+  evicted at the bucket cap and the globally oldest at the server cap rather than answering `busy`; at most 256 HTTP
+  requests from the relay wait unanswered, for at most 30 s; per session 4 connections and 20 requests per second;
+  script saves are bounded by the existing size limits. Existing per-controller limits (runs, Bots, triggers) apply
+  unchanged.
 
 ### P8. What Cloudflare stores
 
@@ -361,7 +365,8 @@ the site enabled it can vouch again at the next sign-in. To keep someone out, re
 the site stop vouching. `endbot web revoke` prints this when the site is enabled.
 
 **Rate limits** (P7 applies too): `/auth/site/*` shares the Worker's `/auth/*` buckets; endbotd holds at most 100
-pending nonces and each nonce allows one verification, so junk POSTs without a started flow cost one lookup and lock
+pending nonces server-wide and 8 per bucket, evicting the oldest of that bucket or the globally oldest rather than
+answering `busy`. Each nonce allows one verification, so junk POSTs without a started flow cost one lookup and lock
 nobody out. Verification failures after a nonce match are logged to the console (rate-limited log lines), naming the
 reason but never the assertion.
 

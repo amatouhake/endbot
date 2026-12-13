@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -19,7 +20,7 @@ if HAS_LIBRARIES:
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
     from endbotd.web_auth import WebAuth
-    from endbotd.web_site import SiteConfig, SiteConfigError, TrustedSite
+    from endbotd.web_site import MAX_NONCES, MAX_NONCES_PER_BUCKET, SiteConfig, SiteConfigError, TrustedSite
     from soft_authenticator import SoftAuthenticator
 
 ORIGIN = "https://endbot.example"
@@ -61,9 +62,9 @@ class SiteCase(unittest.TestCase):
                             {"k1": self.key.public_key()})
         self.site = TrustedSite(config, self.auth, self.store, self.authority, log=log, clock=self.clock)
 
-    def begin(self):
+    def begin(self, bucket=None):
         """Start a flow; return the browser's cookie and the nonce the site receives."""
-        reply = self.site.start()
+        reply = self.site.start(bucket=bucket)
         self.assertEqual(reply["status"], 303)
         query = reply["location"].split("?", 1)[1]
         return reply["siteCookie"], query.split("&")[0].split("=", 1)[1]
@@ -196,12 +197,50 @@ class ClaimTests(SiteCase):
             self.refused(self.finish(assertion, bad), "site_expired")
         self.assertEqual(self.finish(assertion, cookie)["location"], "/")
 
-    def test_pending_nonces_are_bounded(self):
-        for _ in range(100):
-            self.assertEqual(self.site.start()["status"], 303)
-        self.assertEqual(self.site.start()["status"], 429)
-        self.clock.now += 121
-        self.assertEqual(self.site.start()["status"], 303)
+    def test_the_ninth_nonce_from_one_bucket_evicts_only_that_buckets_oldest(self):
+        started = []
+        for _ in range(MAX_NONCES_PER_BUCKET):
+            reply = self.site.start(bucket="bucket-a")
+            self.assertEqual(reply["status"], 303)
+            started.append(reply)
+        other = self.site.start(bucket="bucket-b")
+        self.assertEqual(self.site.start(bucket="bucket-a")["status"], 303)
+        self.assertEqual(self.finish("not a jws", started[0]["siteCookie"])["location"], "/?site_error=site_expired")
+        self.assertEqual(self.finish("not a jws", other["siteCookie"])["location"], "/?site_error=site_refused")
+
+    def test_a_full_global_nonce_pool_evicts_the_oldest_instead_of_answering_busy(self):
+        started = []
+        for index in range(MAX_NONCES):
+            reply = self.site.start(bucket=f"bucket-{index % 13}")
+            self.assertEqual(reply["status"], 303)
+            started.append(reply)
+        self.assertEqual(self.site.start(bucket="bucket-new")["status"], 303)
+        self.assertEqual(len(self.site._pending), MAX_NONCES)
+        self.assertEqual(self.finish("not a jws", started[0]["siteCookie"])["location"], "/?site_error=site_expired")
+        self.assertEqual(self.finish("not a jws", started[1]["siteCookie"])["location"], "/?site_error=site_refused")
+
+    def test_concurrent_start_and_finish_is_thread_safe(self):
+        workers = 32
+        barrier = threading.Barrier(workers)
+        errors = []
+
+        def work(index):
+            try:
+                barrier.wait(timeout=5)
+                reply = self.site.start(bucket=f"concurrent-{index}")
+                self.assertEqual(reply["status"], 303)
+                outcome = self.finish("not a jws", reply["siteCookie"])
+                self.assertEqual(outcome["location"], "/?site_error=site_refused")
+            except Exception as error:  # noqa: BLE001 - collected so every thread is joined before the assertion
+                errors.append(error)
+
+        threads = [threading.Thread(target=work, args=(index,)) for index in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
 
 
 class SignatureTests(SiteCase):
@@ -323,11 +362,11 @@ class LinkModeTests(SiteCase):
     mode = "link"
 
     def test_a_busy_or_failing_ceremony_is_a_redirect_not_a_crash(self):
-        from endbotd.web_auth import MAX_CEREMONIES
+        from endbotd.web_auth import MAX_LINK_CEREMONIES
 
         cookie, nonce = self.begin()
-        for _ in range(MAX_CEREMONIES):
-            self.auth.handle("/auth/login/options", {})
+        for _ in range(MAX_LINK_CEREMONIES):
+            self.auth.registration_options(LinkIdentity(XUID, PLAYER, "Alice"), via="site")
         self.assertEqual(self.finish(self.sign(self.claims(nonce)), cookie)["location"], "/?site_error=busy")
         self.clock.now += 121
         cookie, nonce = self.begin()
@@ -459,8 +498,9 @@ class ServiceRoutingTests(ConfigTests):
     def test_the_routes_reach_the_site(self):
         web = self.service(self.section())
         self.assertEqual(web.http("/auth/info", {})["body"]["site"], {"name": "Alice's site", "mode": "link"})
-        started = web.http("/auth/site/start", {})
+        started = web.http("/auth/site/start", {}, ip_bucket="bucket-a")
         self.assertEqual(started["status"], 303)
+        self.assertEqual(web.site._pending[started["siteCookie"]][2], "bucket-a")
         reply = web.http("/auth/site/return", {"assertion": "x"}, request_origin=ISSUER,
                          site_cookie=started["siteCookie"])
         self.assertEqual(reply["location"], "/?site_error=site_refused")

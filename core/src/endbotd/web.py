@@ -114,7 +114,7 @@ class WebService:
             if self.site is None:
                 return {"status": 404, "body": {"code": "not_found"}}
             if path == "/auth/site/start":
-                return self.site.start()
+                return self.site.start(bucket=ip_bucket)
             if path == "/auth/site/return":
                 assertion = body.get("assertion") if isinstance(body, dict) else None
                 return self.site.finish(assertion, site_cookie, request_origin, token)

@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -13,7 +14,13 @@ from endbotd.web_store import LinkCodes, LinkIdentity, WebStore
 HAS_WEBAUTHN = importlib.util.find_spec("webauthn") is not None and importlib.util.find_spec("cbor2") is not None
 if HAS_WEBAUTHN:
     from cryptography.hazmat.primitives.asymmetric import ec
-    from endbotd.web_auth import MAX_CEREMONIES, MAX_PASSKEYS_PER_ACCOUNT, WebAuth
+    from endbotd.web_auth import (
+        MAX_CEREMONIES,
+        MAX_LINK_CEREMONIES,
+        MAX_LOGIN_CEREMONIES_PER_BUCKET,
+        MAX_PASSKEYS_PER_ACCOUNT,
+        WebAuth,
+    )
     from soft_authenticator import AT, UP, UV, SoftAuthenticator
 
 ORIGIN = "https://endbot.example"
@@ -22,6 +29,10 @@ XUID = "2535412345678901"
 PLAYER = "00000000-0000-4000-8000-0000000000a1"
 ALICE = LinkIdentity(XUID, PLAYER, "Alice")
 DAY = 86400.0
+
+
+def numbered_identity(index):
+    return LinkIdentity(str(2535400000000000 + index), f"00000000-0000-4000-8000-{index:012x}", f"Player{index}")
 
 
 class Clock:
@@ -50,8 +61,8 @@ class WebAuthCase(unittest.TestCase):
                             on_sessions_removed=self.removed.extend, on_passkey_added=self.added.append)
         self.device = SoftAuthenticator(ORIGIN, RP_ID)
 
-    def post(self, path, body=None, token=None):
-        return self.auth.handle(path, {} if body is None else body, token)
+    def post(self, path, body=None, token=None, bucket=None):
+        return self.auth.handle(path, {} if body is None else body, token, bucket=bucket)
 
     def link_options(self, device_identity=ALICE):
         reply = self.post("/auth/link/options", {"code": self.codes.issue(device_identity)})
@@ -176,22 +187,78 @@ class RegistrationTests(WebAuthCase):
                                                 "credential": self.device.register(started["options"])})
         self.assertEqual(reply["body"]["code"], "expired")
 
-    def test_outstanding_ceremonies_are_bounded(self):
-        for _ in range(MAX_CEREMONIES):
-            self.assertEqual(self.post("/auth/login/options")["status"], 200)
-        self.assertEqual(self.post("/auth/login/options")["status"], 429)
-        self.clock.now += 121
-        self.assertEqual(self.post("/auth/login/options")["status"], 200)
+    def test_the_ninth_login_ceremony_from_one_bucket_evicts_only_that_buckets_oldest(self):
+        first = self.post("/auth/login/options", bucket="bucket-a")["body"]["ceremony"]
+        for _ in range(MAX_LOGIN_CEREMONIES_PER_BUCKET - 1):
+            self.assertEqual(self.post("/auth/login/options", bucket="bucket-a")["status"], 200)
+        other = self.post("/auth/login/options", bucket="bucket-b")["body"]["ceremony"]
+        self.assertEqual(self.post("/auth/login/options", bucket="bucket-a")["status"], 200)
+        reply = self.post("/auth/login/verify", {"ceremony": first})
+        self.assertEqual(reply["body"]["code"], "expired")
+        reply = self.post("/auth/login/verify", {"ceremony": other})
+        self.assertEqual(reply["body"]["code"], "invalid_request")
 
-    def test_a_busy_server_does_not_burn_a_link_code(self):
-        code = self.codes.issue(ALICE)
-        for _ in range(MAX_CEREMONIES):
-            self.post("/auth/login/options")
+    def test_a_full_global_login_pool_evicts_the_oldest_instead_of_answering_busy(self):
+        ceremonies = []
+        for index in range(MAX_CEREMONIES):
+            reply = self.post("/auth/login/options", bucket=f"bucket-{index % 13}")
+            self.assertEqual(reply["status"], 200)
+            ceremonies.append(reply["body"]["ceremony"])
+        self.assertEqual(self.post("/auth/login/options", bucket="bucket-new")["status"], 200)
+        reply = self.post("/auth/login/verify", {"ceremony": ceremonies[0]})
+        self.assertEqual(reply["body"]["code"], "expired")
+        reply = self.post("/auth/login/verify", {"ceremony": ceremonies[1]})
+        self.assertEqual(reply["body"]["code"], "invalid_request")
+
+    def test_a_login_flood_never_evicts_a_link_ceremony(self):
+        started = self.link_options()
+        for index in range(MAX_CEREMONIES):
+            self.assertEqual(self.post("/auth/login/options", bucket=f"login-{index % 13}")["status"], 200)
+        reply = self.post("/auth/link/verify", {"ceremony": started["ceremony"],
+                                                "credential": self.device.register(started["options"])})
+        self.assertEqual(reply["status"], 200, reply)
+
+    def fill_link_pool(self):
+        for index in range(MAX_LINK_CEREMONIES):
+            identity = numbered_identity(index)
+            self.authority.policy.add(identity.gamertag, xuid=identity.xuid, player_uuid=identity.player_id)
+            reply = self.post("/auth/link/options", {"code": self.codes.issue(identity)}, bucket=f"link-{index}")
+            self.assertEqual(reply["status"], 200, reply)
+
+    def test_a_busy_link_pool_does_not_burn_a_link_code(self):
+        self.fill_link_pool()
+        identity = numbered_identity(MAX_LINK_CEREMONIES)
+        self.authority.policy.add(identity.gamertag, xuid=identity.xuid, player_uuid=identity.player_id)
+        code = self.codes.issue(identity)
         reply = self.post("/auth/link/options", {"code": code})
         self.assertEqual((reply["status"], reply["body"]["code"]), (429, "busy"))
-        self.assertIsNone(self.account())
+        self.assertIsNone(self.store.account_for_xuid(identity.xuid))
         self.clock.now += 121
         self.assertEqual(self.post("/auth/link/options", {"code": code})["status"], 200)
+
+    def test_concurrent_begin_and_finish_never_raise_or_lose_a_ceremony(self):
+        workers = 32
+        barrier = threading.Barrier(workers)
+        errors = []
+
+        def work(index):
+            try:
+                barrier.wait(timeout=5)
+                for round_number in range(10):
+                    challenge = bytes([index, round_number])
+                    key = self.auth._begin("login", challenge, bucket=f"concurrent-{index}")
+                    ceremony = self.auth._finish({"ceremony": key}, "login")
+                    self.assertEqual(ceremony.challenge, challenge)
+            except Exception as error:  # noqa: BLE001 - collected so every thread is joined before the assertion
+                errors.append(error)
+
+        threads = [threading.Thread(target=work, args=(index,)) for index in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
 
     def test_a_second_account_cannot_take_an_existing_credential(self):
         self.link()

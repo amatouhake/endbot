@@ -21,6 +21,7 @@ if HAS_LIBRARIES:
         MAX_HTTP_CONNECTIONS,
         MAX_SESSION_CONNECTIONS,
         MAX_SESSION_REQUESTS_PER_SECOND,
+        MAX_WS_OPERATIONS_IN_FLIGHT,
         WEB_PROTOCOL,
         LinkKeyError,
         WebLink,
@@ -155,10 +156,14 @@ class LinkCase(unittest.TestCase):
         self.web = FakeWeb()
         self.logs = []
         self.handled = []
+        self.holding = []
         self.closed_conns = []
 
     def handler(self, token, conn, message, push):
         self.handled.append((token, message))
+        if isinstance(message, dict) and message.get("type") == "hold" and hasattr(self, "hold_release"):
+            self.holding.append(conn)
+            self.hold_release.wait(30)
         if isinstance(message, dict) and message.get("type") == "push":
             push({"type": "event", "topic": "status"})
         return getattr(self, "handler_answer", {"type": "result", "code": "ok"})
@@ -314,6 +319,17 @@ class WebSocketTests(LinkCase):
     def message(self, conn="w1", identifier=7, **body):
         self.relay.send({"t": "msg", "conn": conn, "id": identifier, "body": {"v": WEB_PROTOCOL, "id": 3, **body}})
 
+    def fill_ws_pool(self):
+        for index in range(MAX_SESSION_CONNECTIONS):
+            self.relay.ws(f"w{index}")
+        identifier = 0
+        for index in range(MAX_SESSION_CONNECTIONS):
+            for _ in range(MAX_WS_OPERATIONS_IN_FLIGHT):
+                identifier += 1
+                self.message(conn=f"w{index}", identifier=identifier, type="hold")
+        total = MAX_SESSION_CONNECTIONS * MAX_WS_OPERATIONS_IN_FLIGHT
+        self.assertTrue(wait(lambda: len(self.holding) == total), self.holding)
+
     def test_a_signed_out_upgrade_is_closed(self):
         self.up()
         self.relay.ws("w1", session="nope")
@@ -328,6 +344,61 @@ class WebSocketTests(LinkCase):
         reply = self.relay.next("msg")
         self.assertEqual(reply["body"], {"id": 3, "type": "result", "code": "ok"})
         self.assertEqual(self.handled[0][0], GOOD)
+
+    def test_a_third_operation_in_flight_on_one_connection_is_busy(self):
+        self.hold_release = threading.Event()
+        self.up()
+        self.addCleanup(self.hold_release.set)
+        self.relay.ws("w1")
+        self.message(identifier=1, type="hold")
+        self.message(identifier=2, type="hold")
+        self.assertTrue(wait(lambda: len(self.holding) == MAX_WS_OPERATIONS_IN_FLIGHT), self.holding)
+        self.message(identifier=3, type="query")
+        reply = self.relay.next("msg")
+        self.assertEqual((reply["conn"], reply["id"]), ("w1", 3))
+        self.assertEqual(reply["body"], {"id": 3, "type": "result", "code": "busy"})
+        self.hold_release.set()
+        self.assertEqual({self.relay.next("msg")["id"] for _ in range(MAX_WS_OPERATIONS_IN_FLIGHT)}, {1, 2})
+
+    def test_http_requests_complete_while_websocket_operations_fill_their_pool(self):
+        self.hold_release = threading.Event()
+        self.up()
+        self.addCleanup(self.hold_release.set)
+        self.fill_ws_pool()
+        self.relay.http("h1", "/auth/login/options")
+        reply = self.relay.next("msg")
+        self.assertEqual((reply["conn"], reply["body"]["status"]), ("h1", 200))
+        self.assertEqual(self.relay.next("close")["conn"], "h1")
+        self.hold_release.set()
+        for _ in range(MAX_SESSION_CONNECTIONS * MAX_WS_OPERATIONS_IN_FLIGHT):
+            self.assertEqual(self.relay.next("msg")["body"]["code"], "ok")
+
+    def test_requests_queued_for_a_closed_connection_never_reach_the_handler(self):
+        self.hold_release = threading.Event()
+        self.web.auth.allowed.add("other")
+        self.up()
+        self.addCleanup(self.hold_release.set)
+        self.fill_ws_pool()
+        self.relay.ws("target", session="other")
+        self.message(conn="target", identifier=91, type="target")
+        self.message(conn="target", identifier=92, type="target")
+
+        def queued():
+            connection = self.link._connections.get("target")
+            return connection is not None and len(connection.operations) == MAX_WS_OPERATIONS_IN_FLIGHT
+
+        self.assertTrue(wait(queued))
+        self.relay.send({"t": "close", "conn": "target", "reason": "browser"})
+        self.assertTrue(wait(lambda: "target" in self.closed_conns))
+        self.hold_release.set()
+        self.relay.ws("probe", session="other")
+        self.message(conn="probe", identifier=93, type="query")
+        while True:
+            frame = self.relay.next("msg")
+            if frame["conn"] == "probe":
+                break
+        types = [message.get("type") for _, message in self.handled if isinstance(message, dict)]
+        self.assertNotIn("target", types)
 
     def test_the_session_is_checked_again_for_every_message(self):
         self.up()

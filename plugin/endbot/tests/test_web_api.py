@@ -3,12 +3,17 @@
 import importlib.util
 import json
 import tempfile
+import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from endbot_core.command_runner import AsyncCommandRunner
+from endbot_core.commands import CommandResult
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import Event
 from endbot_core.groups import GroupCommandService, GroupStore
@@ -173,6 +178,44 @@ class WebApiTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(self.api.handle(self.token, "c1", message, print)["code"], "unsupported")
         self.assertEqual(self.api.handle(self.token, "c1", 5, print)["code"], "invalid_request")
+
+    def test_a_web_call_that_times_out_before_starting_never_executes(self):
+        blocking = threading.Event()
+        release = threading.Event()
+        executed = []
+
+        class Service:
+            def execute(self, arguments, source):
+                executed.append(arguments)
+                if arguments == ["slow"]:
+                    blocking.set()
+                    release.wait(30)
+                return CommandResult(True, ())
+
+        class Bridge:
+            @staticmethod
+            def call(callback):
+                return callback()
+
+            @staticmethod
+            def post(callback):
+                callback()
+
+        runner = AsyncCommandRunner(Service(), Bridge(), lambda source: None)
+        self.addCleanup(runner.close)
+        self.addCleanup(release.set)
+        principal = Principal("web")
+        self.assertTrue(runner.submit(["slow"], principal))
+        self.assertTrue(blocking.wait(1))
+        with self.assertRaises(FutureTimeoutError):
+            runner.call(["late"], principal, timeout=0.05)
+        release.set()
+        self.assertTrue(runner.submit(["after"], principal))
+        deadline = time.monotonic() + 2
+        while ["after"] not in executed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertIn(["after"], executed)
+        self.assertNotIn(["late"], executed)
 
     def test_the_log_shows_only_this_players_events(self):
         self.log_event(text="mine")

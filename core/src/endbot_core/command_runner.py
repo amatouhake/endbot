@@ -148,7 +148,11 @@ class AsyncCommandRunner:
                 return CommandResult(True, (reply(tr(principal.language, "command service is unavailable")),),
                                      accepted=False, code="unavailable")
             future = self._executor.submit(work)
-        return future.result(timeout)
+        try:
+            return future.result(timeout)
+        except FutureTimeoutError:
+            future.cancel()
+            raise
 
     def submit(self, arguments: list[str], principal: Principal, *, command: str = "bot") -> bool:
         """Queue one command; the adapter captured ``principal`` on the server thread."""

@@ -15,7 +15,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -47,6 +47,7 @@ TOO_MANY = 429
 MAX_SESSION_CONNECTIONS = 4
 MAX_SESSION_REQUESTS_PER_SECOND = 20
 MAX_REQUEST_WORKERS = 8
+MAX_WS_OPERATIONS_IN_FLIGHT = 2
 # The relay is not trusted (P1): an HTTP open that never sends its request is dropped after this long, and no more
 # than this many wait at once.
 HTTP_OPEN_SECONDS = 30.0
@@ -114,6 +115,7 @@ class _Connection:
     answered: bool = False
     # Which link this connection came from: a conn id means something only for the life of its link.
     generation: int = 0
+    operations: set[Future] = field(default_factory=set)
 
 
 @dataclass
@@ -168,7 +170,8 @@ class WebLink:
         self._rates: dict[str, _RateWindow] = {}
         self._generation = 0
         self._proved = False
-        self._workers: ThreadPoolExecutor | None = None
+        self._http_workers: ThreadPoolExecutor | None = None
+        self._ws_workers: ThreadPoolExecutor | None = None
         self.connected = threading.Event()
         # For `endbot doctor` (step 4): why the link is down.
         self.problem: str | None = None
@@ -176,7 +179,8 @@ class WebLink:
     # -- lifecycle ---------------------------------------------------------------
 
     def start(self) -> WebLink:
-        self._workers = ThreadPoolExecutor(max_workers=MAX_REQUEST_WORKERS, thread_name_prefix="endbotd-web")
+        self._http_workers = ThreadPoolExecutor(max_workers=MAX_REQUEST_WORKERS, thread_name_prefix="endbotd-web-http")
+        self._ws_workers = ThreadPoolExecutor(max_workers=MAX_REQUEST_WORKERS, thread_name_prefix="endbotd-web-ws")
         self._thread = threading.Thread(target=self._run, name="endbotd-web-link", daemon=True)
         self._thread.start()
         return self
@@ -191,8 +195,10 @@ class WebLink:
                 pass
         if self._thread is not None:
             self._thread.join(timeout=5)
-        if self._workers is not None:
-            self._workers.shutdown(wait=False, cancel_futures=True)
+        if self._http_workers is not None:
+            self._http_workers.shutdown(wait=False, cancel_futures=True)
+        if self._ws_workers is not None:
+            self._ws_workers.shutdown(wait=False, cancel_futures=True)
 
     @property
     def _url(self) -> str:
@@ -274,7 +280,10 @@ class WebLink:
                 self._socket = None
                 self.connected.clear()
                 with self._lock:
-                    conns = [entry.conn for entry in self._connections.values() if entry.kind == "ws"]
+                    entries = list(self._connections.values())
+                    for entry in entries:
+                        self._cancel_operations(entry)
+                    conns = [entry.conn for entry in entries if entry.kind == "ws"]
                     self._connections.clear()
                     self._rates.clear()
                 for conn in conns:
@@ -370,13 +379,42 @@ class WebLink:
                 self.send_close(conn, "done")
                 self._forget(conn)
                 return
-            self._workers.submit(self._http, connection, identifier, body)
+            with self._lock:
+                if self._connections.get(connection.conn) is connection:
+                    self._submit(self._http_workers, self._http, connection, identifier, body)
             return
+        request_id = body.get("id") if isinstance(body, dict) else None
         if not self._within_rate(connection.hash):
-            self.send(conn, identifier, {"id": body.get("id") if isinstance(body, dict) else None,
-                                         "type": "result", "code": "rate_limited"})
+            self.send(conn, identifier, {"id": request_id, "type": "result", "code": "rate_limited"})
             return
-        self._workers.submit(self._ws, connection, identifier, body)
+        with self._lock:
+            active = (connection.generation == self._generation
+                      and self._connections.get(connection.conn) is connection)
+            busy = active and len(connection.operations) >= MAX_WS_OPERATIONS_IN_FLIGHT
+            if active and not busy:
+                self._submit(self._ws_workers, self._ws, connection, identifier, body)
+        if busy:
+            self.send(conn, identifier, {"id": request_id, "type": "result", "code": "busy"})
+
+    def _submit(self, executor: ThreadPoolExecutor, operation: Callable[[_Connection, int, object], None],
+                connection: _Connection, identifier: int, body: object) -> None:
+        future = executor.submit(operation, connection, identifier, body)
+        connection.operations.add(future)
+        future.add_done_callback(lambda done: self._operation_done(connection, done))
+
+    def _operation_done(self, connection: _Connection, future: Future) -> None:
+        with self._lock:
+            connection.operations.discard(future)
+
+    @staticmethod
+    def _cancel_operations(connection: _Connection) -> None:
+        for future in tuple(connection.operations):
+            future.cancel()
+
+    def _current(self, connection: _Connection) -> bool:
+        with self._lock:
+            return (connection.generation == self._generation
+                    and self._connections.get(connection.conn) is connection)
 
     def _within_rate(self, session_hash: str) -> bool:
         with self._lock:
@@ -391,6 +429,8 @@ class WebLink:
             return window.count <= MAX_SESSION_REQUESTS_PER_SECOND
 
     def _http(self, connection: _Connection, identifier: int, body: object) -> None:
+        if not self._current(connection):
+            return
         try:
             result = self._web.http(connection.path, body, connection.session, request_origin=connection.origin,
                                     site_cookie=connection.site_cookie, ip_bucket=connection.ip_bucket)
@@ -408,7 +448,7 @@ class WebLink:
             if connection.generation == self._generation:
                 self.send(connection.conn, 0, message)
 
-        if connection.generation != self._generation:
+        if not self._current(connection):
             return
         request_id = body.get("id") if isinstance(body, dict) else None
         if self._web.auth is None or self._web.auth.principal(connection.session) is None:
@@ -434,6 +474,8 @@ class WebLink:
     def _forget(self, conn: object) -> None:
         with self._lock:
             connection = self._connections.pop(conn, None) if isinstance(conn, str) else None
+            if connection is not None:
+                self._cancel_operations(connection)
             if connection is not None and connection.hash is not None:
                 window = self._rates.get(connection.hash)
                 if window is not None:

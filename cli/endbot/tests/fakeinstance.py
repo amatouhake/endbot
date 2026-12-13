@@ -7,6 +7,7 @@ is synthetic and lives in a test-owned temporary directory.
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -164,6 +165,10 @@ def build_instance(root: Path, lock: LockData) -> InstancePaths:
     paths.owner_public_key.write_bytes(public_pem)
     paths.control_token.write_text(CONTROL_TOKEN, encoding="utf-8")
     paths.endbotd_token.write_text(ENDBOTD_TOKEN, encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(paths.state_secrets, 0o700)
+        for secret in paths.state_secrets.iterdir():
+            os.chmod(secret, 0o600)
     write_endstone_toml(server)
     return paths
 

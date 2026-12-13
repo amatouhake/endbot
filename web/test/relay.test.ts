@@ -468,6 +468,18 @@ describe("browser WebSockets", () => {
     expect((await upgrade("/ws", { Origin: ORIGIN })).status).toBe(503);
   });
 
+  it("names connections with their prefix and a unique UUID", async () => {
+    const link = await provenLink();
+    await browser();
+    const first = await link.next((message) => message.t === "open");
+    await browser();
+    const second = await link.next((message) => message.t === "open");
+    const connId = /^w[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    expect(first.conn).toMatch(connId);
+    expect(second.conn).toMatch(connId);
+    expect(second.conn).not.toBe(first.conn);
+  });
+
   it("opens through the link and relays both ways", async () => {
     const link = await provenLink();
     const socket = await browser();

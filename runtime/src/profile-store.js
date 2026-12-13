@@ -25,7 +25,14 @@ export function validateBotName (name) {
   return name
 }
 
+// A profile from a newer Endbot is not damaged, only unreadable here (after a rollback, say): loading must stop
+// rather than quarantine it, or every Bot would vanish until it is renamed back by hand.
+class NewerProfileError extends Error {}
+
 function validateProfile (value) {
+  if (value && Number.isSafeInteger(value.schemaVersion) && value.schemaVersion > PROFILE_VERSION) {
+    throw new NewerProfileError(`Endbot profile schema ${value.schemaVersion} is newer than this runtime supports (${PROFILE_VERSION})`)
+  }
   if (!value || value.schemaVersion !== PROFILE_VERSION) throw new Error('Unsupported Endbot profile schema')
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.identityId)) {
     throw new Error('Endbot profile identityId is not a UUID v4')
@@ -46,6 +53,12 @@ function parseProfileFile (filename) {
   const metadata = fs.lstatSync(filename)
   if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error('Endbot profile path must be a regular file')
   return validateProfile(JSON.parse(fs.readFileSync(filename, 'utf8')))
+}
+
+function readValidProfileFile (directory, entryName) {
+  const profile = parseProfileFile(path.join(directory, entryName))
+  if (`${profile.identityId}.json` !== entryName) throw new Error(`Profile filename does not match identity: ${entryName}`)
+  return profile
 }
 
 function serializeProfile (profile) {
@@ -79,27 +92,81 @@ function atomicReplace (filename, contents) {
 }
 
 export class ProfileStore {
-  constructor (directory) {
+  constructor (directory, options = {}) {
+    const log = typeof options === 'function' ? options : options?.log
     this.directory = path.resolve(directory)
     this.byId = new Map()
     this.byName = new Map()
+    this.log = typeof log === 'function' ? log : null
     this.load()
+  }
+
+  #warn (message) {
+    if (!this.log) return
+    try { this.log(message) } catch {}
+  }
+
+  #quarantine (entryName, error) {
+    const reason = String(error?.message ?? error)
+    const timestamp = new Date().toISOString().replace(/:/g, '-')
+    let quarantinedName = `${entryName}.invalid-${timestamp}`
+    for (let suffix = 2; fs.existsSync(path.join(this.directory, quarantinedName)); suffix++) {
+      quarantinedName = `${entryName}.invalid-${timestamp}-${suffix}`
+    }
+    try {
+      fs.renameSync(path.join(this.directory, entryName), path.join(this.directory, quarantinedName))
+    } catch (renameError) {
+      this.#warn(`Invalid Endbot profile entry ${entryName}: ${reason}; quarantine failed: ${String(renameError?.message ?? renameError)}`)
+      return
+    }
+    this.#warn(`Invalid Endbot profile entry ${entryName}: ${reason}; quarantined as ${quarantinedName}`)
+  }
+
+  #findPersistedName (name, exceptEntryName) {
+    const normalized = name.toLowerCase()
+    for (const entry of fs.readdirSync(this.directory, { withFileTypes: true })) {
+      if (!entry.name.endsWith('.json') || entry.name === exceptEntryName) continue
+      let profile
+      try {
+        profile = readValidProfileFile(this.directory, entry.name)
+      } catch {
+        continue
+      }
+      if (profile.name.toLowerCase() === normalized) return { profile, entryName: entry.name }
+    }
+    return undefined
   }
 
   load () {
     fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 })
-    this.byId.clear()
-    this.byName.clear()
+    const byId = new Map()
+    const byName = new Map()
+    const identityFiles = new Map()
+    const nameFiles = new Map()
     for (const entry of fs.readdirSync(this.directory, { withFileTypes: true })) {
       if (!entry.name.endsWith('.json')) continue
-      if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(`Invalid profile entry: ${entry.name}`)
-      const profile = parseProfileFile(path.join(this.directory, entry.name))
-      if (`${profile.identityId}.json` !== entry.name) throw new Error(`Profile filename does not match identity: ${entry.name}`)
+      let profile
+      try {
+        profile = readValidProfileFile(this.directory, entry.name)
+      } catch (error) {
+        if (error instanceof NewerProfileError) throw new Error(`${entry.name}: ${error.message}; use the Endbot version that wrote it`)
+        this.#quarantine(entry.name, error)
+        continue
+      }
       const normalized = profile.name.toLowerCase()
-      if (this.byId.has(profile.identityId) || this.byName.has(normalized)) throw new Error('Duplicate Endbot profile identity or name')
-      this.byId.set(profile.identityId, profile)
-      this.byName.set(normalized, profile.identityId)
+      if (byId.has(profile.identityId)) {
+        throw new Error(`Duplicate Endbot profile identity ${profile.identityId}: ${identityFiles.get(profile.identityId)} and ${entry.name}`)
+      }
+      if (byName.has(normalized)) {
+        throw new Error(`Duplicate Endbot profile name ${profile.name}: ${nameFiles.get(normalized)} and ${entry.name}`)
+      }
+      byId.set(profile.identityId, profile)
+      byName.set(normalized, profile.identityId)
+      identityFiles.set(profile.identityId, entry.name)
+      nameFiles.set(normalized, entry.name)
     }
+    this.byId = byId
+    this.byName = byName
   }
 
   list () {
@@ -122,7 +189,8 @@ export class ProfileStore {
       name,
       desiredOnline: false
     })
-    const filename = path.join(this.directory, `${candidate.identityId}.json`)
+    const entryName = `${candidate.identityId}.json`
+    const filename = path.join(this.directory, entryName)
     const persisted = loadOrCreatePersistentArtifact(
       filename,
       () => serializeProfile(candidate),
@@ -131,12 +199,12 @@ export class ProfileStore {
     ).value
     // A single controller owns name mutation. Re-check protects accidental
     // concurrent controller startup from admitting an ambiguous name.
-    this.load()
-    const winner = this.getByName(name)
-    if (!winner || winner.identityId !== persisted.identityId) {
+    if (this.#findPersistedName(name, entryName)) {
       throw new ProfileError('name_conflict', `A Bot named ${name} was created concurrently`)
     }
-    return winner
+    this.byId.set(persisted.identityId, persisted)
+    this.byName.set(persisted.name.toLowerCase(), persisted.identityId)
+    return persisted
   }
 
   update (identityId, changes) {

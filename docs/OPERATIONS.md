@@ -624,17 +624,24 @@ The archive is the platform bundle from a release: `.zip` on Windows, `.tar.gz` 
 update refuses while a supervisor runs.
 
 1. Verifies the archive against `--sums`, or against `SHA256SUMS` beside the archive when present. A mismatch refuses.
-2. Extracts only `app/<new version>/` and the launcher. `state/`, `endbot.toml`, the server directory and the current
-   application are never touched.
-3. Runs the new version's doctor against the existing instance.
+2. Extracts only the new application into `app/.staging-<new version>/` and the launcher into a temporary directory.
+   `state/`, `endbot.toml`, the server directory and the current application are never touched.
+3. Runs the new version's doctor against the existing instance, with the staged interpreter.
 4. If the new version locks a different BDS (a `bds-version` FAIL), prints what Endstone will overwrite, takes a
-   [backup](#backups), runs the new version's Endstone acquisition and runs its doctor again. There is no separate
-   confirmation step, so back up `worlds/` first or pass `--backup-worlds`.
-5. On any other doctor FAIL, keeps the old version current and reports the FAIL.
-6. Moves the stores if needed ([store layout moves](#store-layout-moves)), switches `app/current` to the new version
-   and replaces the launcher. The previous version stays in `app/`.
+   [backup](#backups), snapshots the whole server directory except `worlds/` and top-level logs into
+   `backups/update-snapshot-<time>/`, runs the new version's Endstone acquisition and runs its doctor again. If
+   acquisition or that doctor fails, the non-world, non-log server files are restored exactly from the snapshot and
+   the old version stays current; the snapshot is deleted after a successful restore. If the restore itself fails, the
+   snapshot stays in place and the command prints manual recovery steps. There is no separate confirmation step, so
+   back up `worlds/` first or pass `--backup-worlds`.
+5. On any other doctor FAIL, keeps the old version current and reports the FAIL. The refused files stay only in
+   `app/.staging-<new version>/` for inspection; they never look like an installed `app/<version>/`.
+6. Once the doctor accepts the new version, renames the staging directory to `app/<new version>/`, moves the stores
+   if needed ([store layout moves](#store-layout-moves)), switches `app/current`, records the switch in
+   `app/history.json` and replaces the launcher. The previous version stays in `app/`.
 
-`--force` replaces an `app/<version>/` that an earlier, refused attempt already extracted.
+`--force` replaces an existing `app/<version>/`. An incomplete `.staging` directory from an earlier attempt is
+replaced automatically when the update is retried.
 
 ### Roll back
 
@@ -642,9 +649,13 @@ update refuses while a supervisor runs.
 endbot update --rollback
 ```
 
-Switches `app/current` back to the most recently modified previous version directory in `app/`, after writing the
-stores back to the old layout ([store layout moves](#store-layout-moves)). It does not edit `endbot.toml`; see the
-[version notes](#version-notes) for keys an older version refuses.
+Switches `app/current` back to the most recent `app/history.json` entry that is not current and whose directory still
+contains its Python interpreter, after writing the stores back to the old layout
+([store layout moves](#store-layout-moves)). The rollback itself is appended to the history. Hidden staging
+directories are never candidates. If `app/history.json` is unavailable (for example on an instance updated before it
+existed), the command says so and falls back to the most recently modified non-hidden version directory that contains
+its interpreter. It does not edit `endbot.toml`; see the [version notes](#version-notes) for keys an older version
+refuses.
 
 ### The web after an update or rollback
 
@@ -838,6 +849,7 @@ setup) or anywhere else (adopted server).
 ├─ endbot / endbot.cmd       launcher: runs the endbot CLI from app/<current>/python
 ├─ app/
 │  ├─ current                text file naming the active <version>
+│  ├─ history.json           verified version switches, newest last, used by rollback
 │  └─ <version>/             one directory per installed version
 │     ├─ python/             private CPython 3.12 with patched Endstone, the plugin and the endbot CLI
 │     ├─ node/               private Node.js
@@ -893,7 +905,10 @@ overwrite into `backups/<UTC timestamp>/`, with a `manifest.json` listing every 
 - the vanilla `behavior_packs/`, `resource_packs/` and `definitions/`.
 
 Worlds are not copied unless you pass `--backup-worlds`. Store moves keep their own copies under
-`backups/stores-update-<time>/` and `backups/stores-rollback-<time>/`.
+`backups/stores-update-<time>/` and `backups/stores-rollback-<time>/`. Separately, a BDS-changing update makes a
+temporary whole-server failure snapshot in `backups/update-snapshot-<time>/` (without `worlds/` or top-level logs),
+uses it only to undo a failed acquisition or post-acquisition doctor, and deletes it when the update succeeds or the
+restore succeeds.
 
 ### NetherNet signalling
 

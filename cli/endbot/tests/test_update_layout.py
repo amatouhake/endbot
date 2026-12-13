@@ -76,6 +76,13 @@ class ReleaseLayoutTests(unittest.TestCase):
         self.assertEqual((target / "python" / "python.exe").read_bytes(), b"python")
         self.assertTrue((launchers / "endbot.cmd").is_file())
 
+    def test_dot_directories_do_not_count_as_bundle_versions(self) -> None:
+        archive = windows_zip(self.root / f"{ROOT}-windows-x86_64.zip")
+        with zipfile.ZipFile(archive, "a") as bundle:
+            bundle.writestr(f"{ROOT}/app/.staging-0.2.0/python/python.exe", b"staged")
+        members = read_members(archive)
+        self.assertEqual(inspect_bundle(members, archive).version, VERSION)
+
     def test_linux_bundle_symlinks_and_modes_are_accepted(self) -> None:
         archive = linux_tar(self.root / f"{ROOT}-linux-x86_64.tar.gz")
         members = read_members(archive)

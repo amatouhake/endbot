@@ -4,15 +4,17 @@ A platform bundle archive (``.zip`` on Windows, ``.tar.gz`` on Linux) produced
 by the release pipeline holds one ``endbot-<version>/`` directory with
 ``app/<newversion>/`` (the private Python with patched Endstone + plugin + CLI,
 the private Node.js, and the runtime) plus the ``endbot`` / ``endbot.cmd``
-launcher. Update extracts only
-those, never touching ``state/``, ``endbot.toml``, the server directory, or the
-current application, runs the NEW version's doctor against the instance with
-the new interpreter, and switches ``app/current`` (a text file) atomically only
-when that doctor is clean. A ``bds-version`` FAIL is handled specially: the
-backup (docs/OPERATIONS.md, "Backups") runs first, then the new version's Endstone acquisition step
-moves the server to the new lock. Any other doctor FAIL keeps the old version
-current. ``--rollback`` switches ``app/current`` back to the most recent
-previous version directory still present in ``app/``.
+launcher. Update extracts only those into ``app/.staging-<version>/``. Extraction never touches
+``state/``, ``endbot.toml``, the server directory, or the current application. The NEW version's doctor
+runs against the instance with the staged interpreter, and the staging directory is renamed to
+``app/<version>/`` only when that doctor accepts it.
+It then switches ``app/current`` (a text file) atomically. A ``bds-version``
+FAIL is handled specially: the backup (docs/OPERATIONS.md, "Backups") and a
+complete pre-acquisition server snapshot (except worlds and top-level logs) run first,
+then the new version's Endstone acquisition step moves the server to the new
+lock. If acquisition or the repeated doctor fails, the snapshot restores the
+old BDS before the command fails. ``--rollback`` follows ``app/history.json``
+back to the most recent verified previous version.
 
 Both directions carry the Group and script stores (docs/ENDBOTD.md P7, see
 :mod:`endbot_cli.stores`) right before ``app/current`` switches: an update
@@ -29,6 +31,7 @@ has happened: a missing token or a refused deploy is a warning, not a failed upd
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import posixpath
 import re
@@ -40,6 +43,7 @@ import tempfile
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from endbot_cli.backup import create_backup
@@ -57,6 +61,9 @@ from endbot_cli.terminal import has_terminal
 SUMS_NAME = "SHA256SUMS"
 APP_PREFIX = "app"
 CURRENT_NAME = "current"
+HISTORY_NAME = "history.json"
+STAGING_PREFIX = ".staging-"
+SNAPSHOT_PREFIX = "update-snapshot-"
 DOCTOR_LINE = re.compile(r"^(PASS|WARN|FAIL|SKIP) ([a-z0-9-]+): ")
 _SUMS_LINE = re.compile(r"^([0-9a-fA-F]{64})[ \t]+\*?(.+)$")
 
@@ -191,8 +198,12 @@ def inspect_bundle(members: Sequence[BundleMember], archive: Path) -> BundleInfo
     """Return the single ``app/<version>/`` and the launcher names in the bundle."""
 
     versions = sorted(
-        # app/current is a file in real bundles; only directories holding content name versions.
-        {member.parts[1] for member in members if member.parts[0] == APP_PREFIX and len(member.parts) >= 3}
+        # app/current is a file in real bundles; only non-hidden directories holding content name versions.
+        {
+            member.parts[1]
+            for member in members
+            if member.parts[0] == APP_PREFIX and len(member.parts) >= 3 and not member.parts[1].startswith(".")
+        }
     )
     if len(versions) != 1:
         raise UpdateError(
@@ -519,7 +530,9 @@ def _run_update(
     info = inspect_bundle(members, archive)
 
     current = _read_current(paths)
-    target = paths.root / "app" / info.version
+    app_root = paths.root / "app"
+    target = app_root / info.version
+    staging = app_root / f"{STAGING_PREFIX}{info.version}"
     if info.version == current:
         raise UpdateError(
             f"app/{info.version} is the active version (app/current); refusing to replace the application in use "
@@ -529,63 +542,118 @@ def _run_update(
         raise UpdateError(f"{target} already exists; re-run with `endbot update --force` to replace it")
     if target.exists():
         shutil.rmtree(target)
+    if staging.exists():
+        _print(f"update: removing incomplete staging directory {staging} from an earlier attempt")
+        _remove_tree_entry(staging)
 
-    (paths.root / "app").mkdir(parents=True, exist_ok=True)
+    app_root.mkdir(parents=True, exist_ok=True)
     launcher_dir = Path(tempfile.mkdtemp(prefix="endbot-update-launcher-"))
+    snapshot: Path | None = None
+    bds_server: Path | None = None
+    renamed = False
+    current_written = False
     try:
-        _print(f"update: extracting app/{info.version}/ from {archive.name} into {target}")
-        extract_bundle(archive, members, info, app_target=target, launcher_dir=launcher_dir)
-        new_python = target / _python_name(windows)
-        if not new_python.is_file():
-            raise UpdateError(
-                f"{archive}: {_python_name(windows)} is missing from app/{info.version}/; "
-                f"not a platform bundle — {target} is kept for inspection"
-            )
+        try:
+            _print(f"update: extracting app/{info.version}/ from {archive.name} into {staging}")
+            extract_bundle(archive, members, info, app_target=staging, launcher_dir=launcher_dir)
+            staged_python = staging / _python_name(windows)
+            if not staged_python.is_file():
+                raise UpdateError(
+                    f"{archive}: {_python_name(windows)} is missing from app/{info.version}/; "
+                    "not a platform bundle"
+                )
 
-        _print(f"update: running app/{info.version}'s doctor against {paths.root} ({new_python})")
-        returncode, lines = doctor(new_python, paths.root)
-        for line in lines:
-            _print(line)
-        if returncode not in (0, 1):
-            raise UpdateError(
-                f"the new version's doctor exited with {returncode}; keeping app/current = "
-                f"{current or '(unset)'} ({target} is kept for inspection)"
-            )
-        results = parse_doctor_lines(lines)
-        if returncode == 1 and not any(status == "FAIL" for status, _name, _message in results):
-            raise UpdateError(
-                "the new version's doctor failed in an unrecognized output format; "
-                f"keeping app/current = {current or '(unset)'} ({target} is kept for inspection)"
-            )
-        blocking = blocking_failures(results, paths)
-        if blocking and all(name == "bds-version" for _status, name, _message in blocking):
-            _bds_change(paths, new_python, backup_worlds=backup_worlds, acquire=acquire)
-            blocking = _recheck(paths, new_python, doctor)
-        if blocking:
+            _print(f"update: running app/{info.version}'s doctor against {paths.root} ({staged_python})")
+            returncode, lines = doctor(staged_python, paths.root)
+            for line in lines:
+                _print(line)
+            if returncode not in (0, 1):
+                raise UpdateError(
+                    f"the new version's doctor exited with {returncode}; keeping app/current = "
+                    f"{current or '(unset)'}"
+                )
+            results = parse_doctor_lines(lines)
+            if returncode == 1 and not any(status == "FAIL" for status, _name, _message in results):
+                raise UpdateError(
+                    "the new version's doctor failed in an unrecognized output format; "
+                    f"keeping app/current = {current or '(unset)'}"
+                )
+            blocking = blocking_failures(results, paths)
+            if blocking and all(name == "bds-version" for _status, name, _message in blocking):
+                snapshot, bds_server = _bds_change(
+                    paths, staged_python, backup_worlds=backup_worlds, acquire=acquire, current=current
+                )
+                try:
+                    blocking = _recheck(paths, staged_python, doctor)
+                except BaseException as error:
+                    restored = _restore_bds_snapshot(bds_server, snapshot, current)
+                    if isinstance(error, Exception):
+                        detail = (
+                            f"BDS was restored to the old version; app/current still names {current or '(unset)'}"
+                            if restored
+                            else "the BDS restore failed; see the snapshot path and manual recovery steps above"
+                        )
+                        raise UpdateError(
+                            f"the new version's doctor could not be re-run after the BDS change: {error}; {detail}"
+                        ) from error
+                    raise
+            if blocking:
+                _print(
+                    "update: FAIL: the new version's doctor reports problems; "
+                    f"keeping app/current = {current or '(unset)'}"
+                )
+                for status, name, message in blocking:
+                    _print(f"update:   {status} {name}: {message}")
+                if snapshot is not None and bds_server is not None:
+                    _print("update: restoring the pre-update server snapshot")
+                    _restore_bds_snapshot(bds_server, snapshot, current)
+                _print(f"update: the refused version remains in {staging} for inspection")
+                _print("update: fix the problems and re-run")
+                return 1
+
+            # The staged doctor and the store migration resolve the instance and server, never their own
+            # directory name, so accepting the doctor is the first safe point to publish app/<version>/.
+            try:
+                staging.rename(target)
+            except OSError as error:
+                raise UpdateError(
+                    f"cannot move the accepted staging directory {staging} into place: {error}"
+                ) from error
+            renamed = True
+            new_python = target / _python_name(windows)
+
+            for message in migrate_stores(_store_layout(paths)):
+                _print(f"update: {message}")
+            previous = current or "(none)"
+            atomic_write_text(paths.app_current, f"{info.version}\n")
+            current_written = True
+            _record_version_switch(paths, current, info.version)
+            for name in info.launchers:
+                source = launcher_dir / name
+                destination = paths.root / name
+                shutil.copyfile(source, destination)
+                if os.name != "nt" and not name.lower().endswith(".cmd"):
+                    os.chmod(destination, 0o755)
+            if snapshot is not None:
+                _delete_snapshot(snapshot)
+            _print(f"update: app/current now names {info.version} (previous {previous} is kept in app/)")
+            _print(f"update: launcher {', '.join(info.launchers)} replaced from the archive")
+            _redeploy_web(paths, info.version, new_python, web_token, web_deploy)
+            _print(_next_steps(windows))
             _print(
-                f"update: FAIL: the new version's doctor reports problems; keeping app/current = {current or '(unset)'}"
+                "update: note: `endbot update --rollback` switches app/current back to the previous verified version"
             )
-            for status, name, message in blocking:
-                _print(f"update:   {status} {name}: {message}")
-            _print(f"update: fix the problems and re-run (or remove {target})")
-            return 1
-
-        for message in migrate_stores(_store_layout(paths)):
-            _print(f"update: {message}")
-        previous = current or "(none)"
-        atomic_write_text(paths.app_current, f"{info.version}\n")
-        for name in info.launchers:
-            source = launcher_dir / name
-            destination = paths.root / name
-            shutil.copyfile(source, destination)
-            if os.name != "nt" and not name.lower().endswith(".cmd"):
-                os.chmod(destination, 0o755)
-        _print(f"update: app/current now names {info.version} (previous {previous} is kept in app/)")
-        _print(f"update: launcher {', '.join(info.launchers)} replaced from the archive")
-        _redeploy_web(paths, info.version, new_python, web_token, web_deploy)
-        _print(_next_steps(windows))
-        _print("update: note: `endbot update --rollback` switches app/current back to the most recent previous version")
-        return 0
+            return 0
+        except BaseException:
+            if renamed and not current_written and target.exists():
+                try:
+                    target.rename(staging)
+                    renamed = False
+                except OSError as error:
+                    _print(f"update: WARN: {target} could not be moved back to staging after the failure: {error}")
+            if not renamed and staging.exists():
+                _print(f"update: the incomplete or refused version remains in {staging} for inspection")
+            raise
     finally:
         shutil.rmtree(launcher_dir, ignore_errors=True)
 
@@ -599,14 +667,161 @@ def _read_current(paths: InstancePaths) -> str | None:
         raise UpdateError(f"{paths.app_current} cannot be read: {error}; fix the file permissions") from error
 
 
+# ---------------------------------------------------------------------------
+# BDS snapshots and version history
+
+
+def _server_snapshot_excluded(path: Path) -> bool:
+    """Top-level server entries the failure snapshot deliberately never copies or restores."""
+
+    name = path.name.lower()
+    return name == "worlds" or name in {"log", "logs"} or path.suffix.lower() == ".log"
+
+
+def _copy_tree_entry(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_symlink():
+        os.symlink(os.readlink(source), target, target_is_directory=source.is_dir())
+    elif source.is_dir():
+        shutil.copytree(source, target, symlinks=True)
+    else:
+        shutil.copy2(source, target)
+
+
+def _remove_tree_entry(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def _unique_snapshot_directory(backups_root: Path, stamp: str) -> Path:
+    candidate = backups_root / f"{SNAPSHOT_PREFIX}{stamp}"
+    counter = 2
+    while candidate.exists():
+        candidate = backups_root / f"{SNAPSHOT_PREFIX}{stamp}-{counter}"
+        counter += 1
+    return candidate
+
+
+def _ensure_snapshot_outside_server(server: Path, backups_root: Path) -> None:
+    """Refuse a layout where every instance-local snapshot would also be inside the server tree."""
+
+    try:
+        backups_root.resolve().relative_to(server.resolve())
+    except ValueError:
+        return
+    except OSError as error:
+        raise UpdateError(f"cannot check the BDS snapshot location: {error}") from error
+    raise UpdateError(
+        f"cannot safely update BDS: the snapshot directory {backups_root} would be inside the server directory "
+        f"{server}; move the instance or the server so they are separate, then re-run the update"
+    )
+
+
+def _snapshot_server(server: Path, backups_root: Path) -> Path:
+    """Copy every non-excluded top-level entry of ``server`` into a temporary sibling snapshot."""
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%SZ")
+    snapshot = _unique_snapshot_directory(backups_root, stamp)
+    snapshot.mkdir(parents=True)
+    if server.is_dir():
+        for entry in sorted(server.iterdir(), key=lambda item: item.name):
+            if _server_snapshot_excluded(entry):
+                continue
+            _copy_tree_entry(entry, snapshot / entry.name)
+    return snapshot
+
+
+def _restore_server_snapshot(server: Path, snapshot: Path) -> None:
+    """Make every non-excluded top-level entry of ``server`` exactly match ``snapshot``."""
+
+    snapshot_entries = {entry.name for entry in snapshot.iterdir()}
+    server.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(server.iterdir(), key=lambda item: item.name):
+        if _server_snapshot_excluded(entry):
+            continue
+        if entry.name not in snapshot_entries:
+            _remove_tree_entry(entry)
+    for entry in sorted(snapshot.iterdir(), key=lambda item: item.name):
+        target = server / entry.name
+        if target.exists() or target.is_symlink():
+            _remove_tree_entry(target)
+        _copy_tree_entry(entry, target)
+
+
+def _delete_snapshot(snapshot: Path) -> None:
+    try:
+        shutil.rmtree(snapshot)
+    except OSError as error:
+        _print(f"update: WARN: the BDS snapshot {snapshot} could not be deleted: {error}")
+
+
+def _restore_bds_snapshot(server: Path, snapshot: Path, current: str | None) -> bool:
+    """Restore a failed BDS change; False means the operator must finish it by hand."""
+
+    try:
+        _restore_server_snapshot(server, snapshot)
+    except Exception as error:  # noqa: BLE001 - any restore failure must end in the manual-recovery message
+        _print(f"update: FAIL: the pre-update BDS snapshot could not be restored: {error}")
+        _print(
+            "update: manual recovery: the snapshot is kept at "
+            f"{snapshot}; with Endbot stopped, remove every top-level entry in {server} except worlds/, log/, "
+            "logs/, and *.log, then copy every entry from the snapshot into the server directory"
+        )
+        return False
+    _delete_snapshot(snapshot)
+    _print(f"update: BDS was restored to the old version; app/current still names {current or '(unset)'}")
+    return True
+
+
+def _read_version_history(app_root: Path) -> list[str] | None:
+    """The recorded version switches, or None when no usable history is available."""
+
+    path = app_root / HISTORY_NAME
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, list) or any(not isinstance(version, str) for version in document):
+        return None
+    return list(document)
+
+
+def _record_version_switch(paths: InstancePaths, current: str | None, version: str) -> None:
+    """Append a successful ``app/current`` switch, seeding the outgoing version when needed."""
+
+    history = _read_version_history(paths.root / "app") or []
+    # Instances from before history.json still know which version was current immediately before this switch.
+    if current and (not history or history[-1] != current):
+        history.append(current)
+    history.append(version)
+    try:
+        atomic_write_text(paths.root / "app" / HISTORY_NAME, json.dumps(history) + "\n")
+    except OSError as error:
+        _print(
+            f"update: WARN: app/current switched, but {paths.root / 'app' / HISTORY_NAME} could not be updated: "
+            f"{error}; rollback may have to use directory timestamps"
+        )
+
+
+def _valid_history_version(version: str) -> bool:
+    return bool(version) and not version.startswith(".") and "/" not in version and "\\" not in version
+
+
+def _version_has_interpreter(directory: Path, python_name: str) -> bool:
+    return directory.is_dir() and (directory / python_name).is_file()
+
+
 def _bds_change(
     paths: InstancePaths,
     new_python: Path,
     *,
     backup_worlds: bool,
     acquire: Callable[[Path, Path], None],
-) -> None:
-    """Backup, then the new version's Endstone acquisition step (docs/OPERATIONS.md, "Update")."""
+    current: str | None,
+) -> tuple[Path, Path]:
+    """Backup and snapshot, then run acquisition; restore the snapshot when acquisition raises."""
 
     config = load_config(paths.endbot_toml)
     server = config.server.resolve(paths.root)
@@ -615,13 +830,28 @@ def _bds_change(
         "update: Endstone will overwrite the server executable and the vanilla behavior_packs/, resource_packs/, "
         "definitions/ entries it ships; worlds, server.properties values, allowlist.json, and permissions.json are kept"
     )
+    _ensure_snapshot_outside_server(server, paths.backups)
     result = create_backup(server, paths.backups, worlds=backup_worlds, reason="endbot update (BDS version change)")
     _print(
         f"update: backed up {len(result.files)} files into {result.directory} "
         "(manifest.json lists every file's SHA-256)"
     )
+    snapshot = _snapshot_server(server, paths.backups)
+    _print(f"update: snapshotted the pre-update server into {snapshot} (worlds and logs excluded)")
     _print(f"update: running the new version's Endstone acquisition step for {server}")
-    acquire(new_python, server)
+    try:
+        acquire(new_python, server)
+    except BaseException as error:
+        restored = _restore_bds_snapshot(server, snapshot, current)
+        if isinstance(error, Exception):
+            detail = (
+                f"BDS was restored to the old version; app/current still names {current or '(unset)'}"
+                if restored
+                else "the BDS restore failed; see the snapshot path and manual recovery steps above"
+            )
+            raise UpdateError(f"the new version's Endstone acquisition step failed: {error}; {detail}") from error
+        raise
+    return snapshot, server
 
 
 def _recheck(
@@ -655,7 +885,7 @@ def run_rollback(
     web_token: Callable[[], str | None] = read_web_token,
     web_deploy: Callable[[Path, Path, str], int] = run_web_deploy_subprocess,
 ) -> int:
-    """Switch ``app/current`` back to the most recent previous version present."""
+    """Switch ``app/current`` back to the most recent verified previous version."""
 
     refusal = _check_refusals(paths)
     if refusal is not None:
@@ -669,10 +899,42 @@ def run_rollback(
     app_root = paths.root / "app"
     if not app_root.is_dir():
         return _fail(f"FAIL update: {app_root} does not exist; there is no previous version to roll back to")
-    candidates = [entry for entry in app_root.iterdir() if entry.is_dir() and entry.name != current]
-    if not candidates:
-        return _fail(f"FAIL update: no previous version directory is present in {app_root} (only {current})")
-    previous = max(candidates, key=lambda entry: (entry.stat().st_mtime, entry.name))
+
+    on_windows = _on_windows(windows)
+    python_name = _python_name(on_windows)
+    history = _read_version_history(app_root)
+    previous: Path | None = None
+    if history is not None:
+        for version in reversed(history):
+            if version == current or not _valid_history_version(version):
+                continue
+            candidate = app_root / version
+            if _version_has_interpreter(candidate, python_name):
+                previous = candidate
+                break
+        if previous is None:
+            return _fail(
+                "FAIL update: no previous version recorded in app/history.json still exists with its Python interpreter"
+            )
+    else:
+        _print(
+            "update: note: version history was unavailable (app/history.json); choosing among verified "
+            "version directories by modification time"
+        )
+        candidates = [
+            entry
+            for entry in app_root.iterdir()
+            if entry.is_dir()
+            and entry.name != current
+            and not entry.name.startswith(".")
+            and _version_has_interpreter(entry, python_name)
+        ]
+        if not candidates:
+            return _fail(
+                f"FAIL update: no previous version directory with {_python_name(on_windows)} is present in {app_root}"
+            )
+        previous = max(candidates, key=lambda entry: (entry.stat().st_mtime, entry.name))
+
     # Carry Group and script changes back first; the previous version may predate state/ (P7).
     try:
         for message in rollback_stores(_store_layout(paths)):
@@ -680,8 +942,9 @@ def run_rollback(
     except (StoreError, ConfigError) as error:
         return _fail(f"FAIL update: {error}; app/current still names {current}")
     atomic_write_text(paths.app_current, f"{previous.name}\n")
+    _record_version_switch(paths, current, previous.name)
     _print(f"update: app/current now names {previous.name} (was {current}; {current} is kept in app/)")
-    _redeploy_web(paths, previous.name, previous / _python_name(_on_windows(windows)), web_token, web_deploy)
-    _print(_next_steps(_on_windows(windows)))
+    _redeploy_web(paths, previous.name, previous / python_name, web_token, web_deploy)
+    _print(_next_steps(on_windows))
     _print("update: note: doctor refuses to start when the server's BDS does not match the rolled-back version's lock")
     return 0

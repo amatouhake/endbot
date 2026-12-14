@@ -1471,7 +1471,26 @@ class BotCommandService:
                 reserved=limits.reserved_player_slots,
             )
 
-    def _undo_spawn(self, control, created: dict, sender) -> None:
+    def _settle_pending_spawn(self, control, name: str, spawn_error: BaseException) -> None:
+        """Resolve what a failed spawn answer proves; leave transport uncertainty for start-up reconciliation."""
+        # A structured runtime error means the spawn dispatch completed. A connection or protocol failure does not:
+        # the runtime may still be about to create the profile, so only start-up can resolve that uncertainty safely.
+        definitive = (isinstance(spawn_error, RuntimeControlError)
+                      and spawn_error.code not in {"unavailable", "protocol"})
+        try:
+            profile = control.request("status", name=name)
+        except RuntimeControlError as error:
+            if definitive and error.code == "not_found":
+                self.ownership.drop_pending_bot(name)
+            return
+        except (RuntimeError, ValueError, OSError):
+            return
+        try:
+            self.ownership.finalize_pending_bot(name, profile["identityId"])
+        except (RuntimeError, ValueError, OSError):
+            pass  # The still-pending intent is retried by the next spawn or at endbotd start.
+
+    def _undo_spawn(self, control, created: dict, sender) -> bool:
         """Remove a Bot this spawn has just created; one that cannot be removed stays its creator's."""
         name, identity = created["name"], created["identityId"]
         self.ownership.hold("bots", identity, sender)
@@ -1480,8 +1499,9 @@ class BotCommandService:
             control.request("forget", name=name)
         except (RuntimeError, ValueError, OSError) as error:
             LOGGER.error("Endbot could not remove the new Bot %s, whose owner is not saved: %s", name, error)
-            return
+            return False
         self.ownership.forget("bots", identity)
+        return True
 
     def check_controller_limit(self, sender) -> None:
         """Refuse a new Bot when its owner already owns the per-controller limit.
@@ -2224,6 +2244,10 @@ class BotCommandService:
             except RuntimeControlError as error:
                 if error.code != "not_found":
                     raise
+            # A retry may be the first moment a previously lost spawn answer can be resolved.
+            if (existing is not None and self.ownership is not None
+                    and self.ownership.finalize_pending_bot(command.name, existing["identityId"])):
+                self.owner_check(command, sender, existing["identityId"])
             if existing is None:
                 _assert_not_reserved(command.name)  # Existing profiles keep their name.
                 self.check_controller_limit(sender)
@@ -2234,14 +2258,32 @@ class BotCommandService:
             if placement is not None:
                 placement = self.world.resolve_spawn_placement(placement, sender)
             self.world.assert_name_available(command.name, existing.get("identityId") if existing else None)
-            result = control.request("spawn", name=command.name)
+            pending = False
+            if existing is None and self.ownership is not None:
+                # The runtime has not chosen the identity yet, so the first write is an intent keyed
+                # by the new Bot's name. A crash before finalization is resolved at endbotd start.
+                pending = self.ownership.record_pending_bot(command.name, sender)
+            try:
+                result = control.request("spawn", name=command.name)
+            except BaseException as error:
+                if pending:
+                    self._settle_pending_spawn(control, command.name, error)
+                raise
             if result.get("created") and self.ownership is not None:
                 try:
-                    self.ownership.record("bots", result["identityId"], sender)
+                    if pending:
+                        self.ownership.finalize_pending_bot(command.name, result["identityId"])
                 except (OSError, ValueError):
-                    # Without its owner the new Bot would be shared, whatever the default says.
-                    self._undo_spawn(control, result, sender)
+                    # Without its owner the new Bot would be shared, whatever the default says. If it
+                    # cannot be removed either, its still-pending intent attaches it again at start-up.
+                    if self._undo_spawn(control, result, sender) and pending:
+                        self.ownership.drop_pending_bot(command.name)
                     raise
+            elif pending:
+                self.ownership.drop_pending_bot(command.name)
+            if result.get("created") and not pending and self.ownership is not None:
+                # A console create supersedes a stale intent for the name: it must not claim this Bot later.
+                self.ownership.drop_pending_bot(command.name)
             if result.get("alreadyOnline"):
                 state = result.get("connectionState")
                 if state == "connecting":

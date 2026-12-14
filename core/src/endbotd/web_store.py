@@ -11,14 +11,14 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import secrets
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+
+from endbot_core.fsutil import atomic_write_text
 
 VERSION = 1
 ACCOUNTS, PASSKEYS, SESSIONS = "accounts", "passkeys", "sessions"
@@ -61,21 +61,7 @@ def _load(path: Path, key: str) -> list[dict]:
 def _save(path: Path, key: str, entries: list[dict]) -> None:
     if path.is_symlink():
         raise WebStoreError(f"{path.name} must not be a symlink")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump({"version": VERSION, key: entries}, stream, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    except BaseException:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    atomic_write_text(path, json.dumps({"version": VERSION, key: entries}, indent=2) + "\n", dir_mode=0o700)
 
 
 class WebStore:

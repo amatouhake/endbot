@@ -74,7 +74,7 @@ class GrantRevisionsTests(unittest.TestCase):
         revisions = GrantRevisions(self.path)
         revisions.bump([UUID])
         with (
-            patch("endbot_core.grant_revisions.os.replace", side_effect=OSError("disk failure")),
+            patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk failure")),
             self.assertRaises(OSError),
         ):
             revisions.bump([UUID])

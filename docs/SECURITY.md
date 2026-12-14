@@ -152,6 +152,9 @@ endbotd keeps owners ([PERMISSIONS.md](PERMISSIONS.md#ownership)) in `state/owne
 - A player's new Bot or Group is owned by that player, with the `[permissions]` default visibility. One a script run
   creates is owned by the run's invoker.
 - Console creations and everything created before ownership are unowned and shared.
+- Creation orders the ownership write so a crash cannot leave a player's new item unowned. endbotd resolves pending
+  Bot creates and removes entries whose item no longer exists at start-up; it never claims or deletes an item that
+  already had no entry.
 
 Every command that names a Bot, whether typed, from a form, from a script or from the web, passes one check before it
 reaches the runtime:

@@ -215,7 +215,7 @@ class ControllerRolesTests(unittest.TestCase):
         roles = ControllerRoles(self.path)
         roles.set(XUID, "controller")
         with (
-            patch("endbot_core.controller_roles.os.replace", side_effect=OSError("disk failure")),
+            patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk failure")),
             self.assertRaises(OSError),
         ):
             roles.set(XUID, "scripter")

@@ -372,7 +372,7 @@ class LinkModeTests(SiteCase):
         cookie, nonce = self.begin()
         claims = self.claims(nonce, iat=NOW + 121, exp=NOW + 150)
         self.store.delete_account(XUID)  # So the failing step is the write that creates it.
-        with patch("endbotd.web_store.os.replace", side_effect=OSError("disk full")):
+        with patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk full")):
             self.assertEqual(self.finish(self.sign(claims), cookie)["location"], "/?site_error=unavailable")
 
     def test_link_mode_registers_a_passkey_before_any_session(self):

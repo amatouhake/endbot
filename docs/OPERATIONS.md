@@ -322,15 +322,16 @@ Revocations are sticky:
 
 ### Policy files
 
-endbotd is the only writer of these files and writes each one atomically. Keep them with the private instance state,
-include them in backups, and never edit them while the server runs.
+endbotd is the only writer of these files and writes each one atomically, flushing the file and, on POSIX, its
+directory before reporting the write complete. Keep them with the private instance state, include them in backups,
+and never edit them while the server runs.
 
 | File | Contents | Missing | Corrupt |
 | --- | --- | --- | --- |
 | `state/controller-policy.json` | Runtime grants and revocations | No overrides | endbotd does not start |
 | `state/grant-revisions.json` | A revision per revoked identity; work captured under an earlier revision stays refused after a regrant, also across restarts | Every revision is 0 | endbotd does not start; with Endbot stopped, deleting it is a safe reset |
 | `state/controller-roles.json` | Role per XUID; a grant with no entry (for example from before 0.5.0) is a scripter | Every controller is a scripter | endbotd does not start |
-| `state/ownership.json` | Owner and visibility per Bot and Group | Everything is unowned and shared | endbotd does not start |
+| `state/ownership.json` | Owner and visibility per Bot and Group, plus transient pending Bot-create intents | Everything is unowned and shared | endbotd does not start |
 
 The `grant-revisions` file is read only when endbotd starts. Versions that predate it ignore it.
 
@@ -507,7 +508,9 @@ chat = false
 
 - Existing items keep their visibility.
 - The owner is recorded in `state/ownership.json`. An item with no entry there is unowned and shared, and Bots and
-  Groups created from the console stay unowned.
+  Groups created from the console stay unowned. Creation orders the ownership write so a crash cannot leave a player's
+  new item unowned; at the next start endbotd resolves interrupted Bot creates and removes entries whose item is gone,
+  without claiming or deleting items that already had no entry.
 - Someone else's private Bot or Group is refused (a private Group resolves as not found).
 - `forget`, `rename` and `visibility` on a Bot stay with its owner and the console, even when it is shared.
 
@@ -888,7 +891,7 @@ setup) or anywhere else (adopted server).
 │  ├─ controller-policy.json runtime grants and revocations
 │  ├─ grant-revisions.json   grant revision per revoked identity
 │  ├─ controller-roles.json  role per XUID
-│  ├─ ownership.json         owner and visibility per Bot and Group
+│  ├─ ownership.json         owners/visibility, pending Bot-create intents
 │  ├─ groups.json            Groups
 │  ├─ scripts.json           stored scripts
 │  ├─ triggers.json          triggers (from the first trigger)

@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import re
-import tempfile
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
+
+from endbot_core.fsutil import atomic_write_text
 
 FILE_NAME = "triggers.json"
 SCHEMA_VERSION = 1
@@ -442,14 +442,4 @@ class TriggerStore:
             "schemaVersion": SCHEMA_VERSION,
             "triggers": [_trigger_json(triggers[key]) for key in sorted(triggers)],
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".triggers-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
-                json.dump(document, stream, indent=2, ensure_ascii=False)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_write_text(self.path, json.dumps(document, indent=2, ensure_ascii=False) + "\n", newline="\n")

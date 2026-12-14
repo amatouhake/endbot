@@ -8,20 +8,22 @@ ignores it: after a rollback, private Bots and Groups are shared again.
 
 The store only records owners and visibility and answers who may see or own an item;
 its callers refuse operations (S4, S12). The console creates Bots and Groups that stay
-unowned. A change that cannot be saved is not made, except that ``forget``
-always drops its entry and ``hold`` keeps one in memory.
+unowned. Because the runtime chooses a new Bot's identity, a create first persists a
+``pending`` intent by Bot name and finalizes it with that identity in one write; endbotd
+resolves any leftover intent at start-up. A change that cannot be saved is not made, except
+that ``forget`` always drops its entry and ``hold`` keeps one in memory.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
+from endbot_core.fsutil import atomic_write_text
 from endbot_core.i18n import LocalizedError, Text, tr
 
 LOGGER = logging.getLogger(__name__)
@@ -32,6 +34,7 @@ KINDS = ("bots", "groups")
 OWNER_PREFIXES = ("xuid:", "player:")
 MAX_OWNER_LENGTH = 128
 MAX_OWNER_NAME_LENGTH = 64
+_BOT_NAME = re.compile(r"[A-Za-z0-9_]{1,16}\Z")
 
 
 def owner_key(principal) -> str | None:
@@ -126,6 +129,16 @@ class Ownership:
     visibility: str
 
 
+@dataclass(frozen=True)
+class PendingOwnership:
+    """A Bot creator's ownership intent while the runtime has not yet answered with the Bot identity."""
+
+    name: str
+    owner: str
+    owner_name: str | None
+    visibility: str
+
+
 def _entry(value) -> Ownership:
     if not isinstance(value, dict):
         raise TypeError("Ownership entry must be an object")
@@ -143,17 +156,36 @@ def _entry(value) -> Ownership:
     return Ownership(owner, owner_name, visibility)
 
 
-def load_ownership(path: Path) -> dict[str, dict[str, Ownership]]:
-    """Read ``ownership.json``; a missing file is empty, a symlink or bad file is refused."""
+def _pending_entry(value) -> PendingOwnership:
+    if not isinstance(value, dict):
+        raise TypeError("Pending ownership entry must be an object")
+    if set(value) - {"name", "owner", "ownerName", "visibility"}:
+        raise ValueError("Unknown pending ownership entry field")
+    name = value.get("name")
+    if not isinstance(name, str) or not _BOT_NAME.fullmatch(name):
+        raise ValueError("Bot names must contain 1-16 letters, digits, or underscores")
+    owner = value.get("owner")
+    if not _is_owner(owner):
+        raise ValueError("Pending ownership owner must start with xuid: or player:")
+    owner_name = value.get("ownerName")
+    if not _is_owner_name(owner_name):
+        raise ValueError("Pending ownership ownerName must be a string of at most 64 characters or null")
+    visibility = value.get("visibility")
+    if visibility not in VISIBILITIES:
+        raise ValueError("Pending ownership visibility must be shared or private")
+    return PendingOwnership(name, owner, owner_name, visibility)
+
+
+def _load_ownership(path: Path) -> tuple[dict[str, dict[str, Ownership]], dict[str, PendingOwnership]]:
     try:
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError("Ownership must be a regular file")
         document = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {kind: {} for kind in KINDS}
+        return {kind: {} for kind in KINDS}, {}
     if not isinstance(document, dict) or document.get("version") != 1:
         raise ValueError("Unsupported ownership version")
-    if set(document) - {"version", *KINDS}:
+    if set(document) - {"version", *KINDS, "pending"}:
         raise ValueError("Unknown ownership field")
     entries: dict[str, dict[str, Ownership]] = {}
     for kind in KINDS:
@@ -167,7 +199,21 @@ def load_ownership(path: Path) -> dict[str, dict[str, Ownership]]:
                 raise ValueError("Duplicate ownership identity")
             parsed[identity] = _entry(value)
         entries[kind] = parsed
-    return entries
+    table = document.get("pending", {})
+    if not isinstance(table, dict):
+        raise TypeError("Pending ownership must be an object")
+    pending: dict[str, PendingOwnership] = {}
+    for key, value in table.items():
+        entry = _pending_entry(value)
+        if key != entry.name.casefold():
+            raise ValueError("Pending ownership key must be the casefolded Bot name")
+        pending[key] = entry
+    return entries, pending
+
+
+def load_ownership(path: Path) -> dict[str, dict[str, Ownership]]:
+    """Read the owned items in ``ownership.json``; a missing file is empty, a bad file is refused."""
+    return _load_ownership(path)[0]
 
 
 class OwnershipStore:
@@ -180,8 +226,8 @@ class OwnershipStore:
                 raise ValueError(f"Ownership {kind}-default must be shared or private")
         self.path = Path(path) if path is not None else None
         self._defaults = {"bots": bots_default, "groups": groups_default}
-        self._entries = (load_ownership(self.path) if self.path is not None
-                         else {kind: {} for kind in KINDS})
+        self._entries, self._pending = (_load_ownership(self.path) if self.path is not None
+                                        else ({kind: {} for kind in KINDS}, {}))
 
     def get(self, kind: str, identity: str) -> Ownership | None:
         return self._entries[_kind(kind)].get(_identity(identity))
@@ -191,8 +237,12 @@ class OwnershipStore:
         return bool(self._entries[_kind(kind)])
 
     def count(self, kind: str, owner: str | None) -> int:
-        """How many entries of ``kind`` this owner key owns; the console (None) owns none."""
-        return sum(1 for entry in self._entries[_kind(kind)].values() if entry.owner == owner)
+        """How many entries of ``kind`` this owner key owns; pending Bot intents count until resolved."""
+        kind = _kind(kind)
+        total = sum(1 for entry in self._entries[kind].values() if entry.owner == owner)
+        if kind == "bots":
+            total += sum(1 for entry in self._pending.values() if entry.owner == owner)
+        return total
 
     def record(self, kind: str, identity: str, principal) -> None:
         """Record ``principal`` as the owner unless it is the console or an entry already exists."""
@@ -200,6 +250,60 @@ class OwnershipStore:
         entry = self._new_entry(kind, identity, principal)
         if entry is not None:
             self._change(kind, identity, entry)
+
+    def pending_bots(self) -> tuple[PendingOwnership, ...]:
+        """The Bot ownership intents awaiting a runtime identity, in name order."""
+        return tuple(self._pending[key] for key in sorted(self._pending))
+
+    def record_pending_bot(self, name: str, principal) -> bool:
+        """Persist ``principal``'s intent to own a new Bot ``name``; False means the console records nothing."""
+        if not isinstance(name, str) or not _BOT_NAME.fullmatch(name):
+            raise ValueError("Bot names must contain 1-16 letters, digits, or underscores")
+        owner = owner_key(principal)
+        if owner is None:
+            return False
+        key = name.casefold()
+        existing = self._pending.get(key)
+        if existing is not None:
+            if existing.owner == owner:
+                return True
+            raise ValueError("A pending ownership intent already exists for this Bot name")
+        owner_name = getattr(principal, "name", None)
+        if not isinstance(owner_name, str) or len(owner_name) > MAX_OWNER_NAME_LENGTH:
+            owner_name = None
+        pending = {**self._pending, key: PendingOwnership(name, owner, owner_name, self._defaults["bots"])}
+        self._commit(self._entries, pending)
+        return True
+
+    def finalize_pending_bot(self, name: str, identity: str) -> bool:
+        """Attach a pending intent to the Bot identity the runtime returned, in the same ownership write."""
+        if not isinstance(name, str) or not _BOT_NAME.fullmatch(name):
+            raise ValueError("Bot names must contain 1-16 letters, digits, or underscores")
+        identity = _identity(identity)
+        key = name.casefold()
+        pending_entry = self._pending.get(key)
+        if pending_entry is None:
+            return False
+        table = dict(self._entries["bots"])
+        if identity not in table:
+            table[identity] = Ownership(pending_entry.owner, pending_entry.owner_name, pending_entry.visibility)
+        entries = {**self._entries, "bots": table}
+        pending = {pending_key: value for pending_key, value in self._pending.items() if pending_key != key}
+        self._commit(entries, pending)
+        return True
+
+    def drop_pending_bot(self, name: str) -> None:
+        """Drop a pending intent whose Bot was not created; a failed write is retried at the next start."""
+        key = name.casefold() if isinstance(name, str) else ""
+        if key not in self._pending:
+            return
+        pending = {pending_key: value for pending_key, value in self._pending.items() if pending_key != key}
+        try:
+            self._commit(self._entries, pending)
+        except (OSError, ValueError) as error:
+            if not isinstance(error, OwnershipUnsaved):
+                LOGGER.error("Endbot ownership.json could not be written: %s", error)
+            self._pending = pending
 
     def hold(self, kind: str, identity: str, principal) -> None:
         """As ``record``, in memory only: for a new item whose ``record`` failed, until it has been removed again.
@@ -259,6 +363,17 @@ class OwnershipStore:
                 LOGGER.error("Endbot ownership.json could not be written: %s", error)
             self._entries = self._changed(kind, identity, None)
 
+    def forget_missing(self, kind: str, identities) -> tuple[str, ...]:
+        """Drop entries of ``kind`` whose identities are absent, returning those removed."""
+        kind = _kind(kind)
+        existing = {_identity(identity) for identity in identities}
+        missing = tuple(sorted(identity for identity in self._entries[kind] if identity not in existing))
+        if not missing:
+            return ()
+        table = {key: value for key, value in self._entries[kind].items() if key in existing}
+        self._commit({**self._entries, kind: table}, self._pending)
+        return missing
+
     def visible_to(self, kind: str, identity: str, principal) -> bool:
         """Whether ``principal`` may see the item (4b uses it; S4, S12)."""
         entry = self.get(kind, identity)
@@ -297,16 +412,19 @@ class OwnershipStore:
         return {**self._entries, kind: table}
 
     def _change(self, kind: str, identity: str, entry: Ownership | None) -> None:
-        entries = self._changed(kind, identity, entry)
+        self._commit(self._changed(kind, identity, entry), self._pending)
+
+    def _commit(self, entries: dict[str, dict[str, Ownership]], pending: dict[str, PendingOwnership]) -> None:
         if self.path is not None:
             try:
-                self._save(entries)
+                self._save(entries, pending)
             except OSError as error:
                 LOGGER.error("Endbot ownership.json could not be written: %s", error)
                 raise OwnershipUnsaved from error
         self._entries = entries
+        self._pending = pending
 
-    def _save(self, entries: dict[str, dict[str, Ownership]]) -> None:
+    def _save(self, entries: dict[str, dict[str, Ownership]], pending: dict[str, PendingOwnership]) -> None:
         if self.path.is_symlink():
             raise ValueError("Ownership must not be a symlink")
         document = {"version": 1}
@@ -315,14 +433,14 @@ class OwnershipStore:
                 identity: {"owner": entry.owner, "ownerName": entry.owner_name, "visibility": entry.visibility}
                 for identity, entry in sorted(entries[kind].items())
             }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".ownership-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(document, stream, indent=2)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        if pending:
+            document["pending"] = {
+                key: {
+                    "name": entry.name,
+                    "owner": entry.owner,
+                    "ownerName": entry.owner_name,
+                    "visibility": entry.visibility,
+                }
+                for key, entry in sorted(pending.items())
+            }
+        atomic_write_text(self.path, json.dumps(document, indent=2) + "\n")

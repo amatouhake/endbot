@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -24,6 +22,7 @@ from endbot_core.commands import (
     strip_colors,
 )
 from endbot_core.control import RuntimeControlError, bot_profiles
+from endbot_core.fsutil import atomic_write_text
 from endbot_core.group_forms import GroupListView, GroupView, ResultView
 from endbot_core.group_results import PAGE_SIZE, MemberResult, ResultStore
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
@@ -125,24 +124,17 @@ class GroupStore:
         document = {"version": 1, "groups": [
             {"identityId": group.identity, "name": group.name, "members": list(group.members)} for group in groups
         ]}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".groups-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(document, stream, indent=2)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_write_text(self.path, json.dumps(document, indent=2) + "\n")
         self.groups = groups
 
-    def create(self, name: str) -> Group:
+    def create(self, name: str, identity: str | None = None) -> Group:
         group_name(name)
         if any(group.name.casefold() == name.casefold() for group in self.groups):
             raise LocalizedError("Group {name} already exists", name=name)
-        group = Group(str(uuid4()), name)
+        identity = str(uuid4()) if identity is None else str(UUID(identity))
+        if any(group.identity == identity for group in self.groups):
+            raise ValueError("Group identity already exists")
+        group = Group(identity, name)
         self._save((*self.groups, group))
         return group
 
@@ -205,11 +197,11 @@ class _VisibleGroups:
             raise LocalizedError("Group {name} does not exist", name=GROUP_TARGET.fullmatch(target)[1])
         return group, members, indexed
 
-    def create(self, name: str) -> Group:
+    def create(self, name: str, identity: str | None = None) -> Group:
         # Names are server-wide; a hidden Group holding this one is not confirmed to exist (S4).
         if any(group.name.casefold() == name.casefold() and not self._visible(group) for group in self._store.groups):
             raise LocalizedError("Group name {name} is not available", name=name)
-        return self._store.create(name)
+        return self._store.create(name, identity=identity)
 
     def delete(self, name: str) -> None:
         self._store.delete(self.get(name).name)
@@ -389,16 +381,6 @@ class GroupCommandService(BotCommandService):
         return CommandResult(True, (reply(localize_error(error, lang), target, ERROR),), accepted=False,
                              code=error_code(error))
 
-    def _undo_create(self, group, sender) -> None:
-        """Remove a Group this command has just created; one that cannot be removed stays its creator's."""
-        self.ownership.hold("groups", group.identity, sender)
-        try:
-            self.groups.delete(group.name)
-        except (OSError, ValueError) as error:
-            LOGGER.error("Endbot could not remove the new Group %s, whose owner is not saved: %s", group.name, error)
-            return
-        self.ownership.forget("groups", group.identity)
-
     def _group_visibility(self, sender, reference, visibility, lang):
         """`visibility #group shared|private`: the owner or the console; an unowned Group is refused (4c)."""
         group = self._store(sender).get(group_reference(reference))
@@ -501,14 +483,17 @@ class GroupCommandService(BotCommandService):
             if operation in {"create", "delete", "list"} and len(tail) == 1:
                 name = group_reference(tail[0])
                 if operation == "create":
-                    group = self._store(sender).create(name)
+                    # Ownership reaches disk first: a crash before the Group write leaves at most a
+                    # dangling entry, which start-up reconciliation removes, never an unowned Group.
+                    identity = str(uuid4())
                     if self.ownership is not None:
-                        try:
-                            self.ownership.record("groups", group.identity, sender)
-                        except (OSError, ValueError):
-                            # Without its owner the new Group would be shared, whatever the default says.
-                            self._undo_create(group, sender)
-                            raise
+                        self.ownership.record("groups", identity, sender)
+                    try:
+                        group = self._store(sender).create(name, identity=identity)
+                    except (OSError, ValueError):
+                        if self.ownership is not None:
+                            self.ownership.forget("groups", identity)
+                        raise
                     return CommandResult(True, (reply(tr(lang, "group created"), f"#{group.name}"),))
                 if operation == "delete":
                     group = self._store(sender).get(name)

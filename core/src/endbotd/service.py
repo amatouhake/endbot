@@ -14,10 +14,11 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from uuid import UUID
 
 from endbot_core.command_runner import AsyncCommandRunner
 from endbot_core.commands import reply, strip_colors
-from endbot_core.control import RuntimeControlClient
+from endbot_core.control import RuntimeControlClient, bot_profiles
 from endbot_core.enrollment import _is_xuid
 from endbot_core.events import LoggerSink
 from endbot_core.groups import GroupCommandService, GroupStore
@@ -26,7 +27,7 @@ from endbot_core.limits import BotLimits
 from endbot_core.link import LinkError, LinkServer, Submission, load_token
 from endbot_core.operations import REGISTRY
 from endbot_core.ownership import FILE_NAME as OWNERSHIP_FILE
-from endbot_core.ownership import VISIBILITIES, OwnershipStore
+from endbot_core.ownership import KINDS, VISIBILITIES, OwnershipStore
 from endbot_core.principal import Principal
 from endbot_core.script_config import ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
@@ -248,6 +249,7 @@ class EndbotService:
         self.triggers.grants_changed()
 
     def start(self) -> EndbotService:
+        self._reconcile_ownership()
         self._recover()
         self.triggers.start()
         self._inputs.on_change = self.scripts.on_runs_changed = self._record_runs
@@ -371,6 +373,71 @@ class EndbotService:
 
     def _record_runs(self) -> None:
         self.journal.write(self._journal_runs())
+
+    def _reconcile_ownership(self) -> None:
+        """Resolve crashed creates and remove ownership entries whose Bot or Group is gone.
+
+        Legacy unowned items have no entry, so reconciliation never claims or removes the items themselves.
+        """
+        ownership = self.commands.ownership
+        if ownership is None:
+            return
+        work = {kind for kind in KINDS if ownership.has_entries(kind)}
+        if ownership.pending_bots():
+            work.add("bots")
+        if not work:
+            return
+        profiles = None
+        if "bots" in work:
+            try:
+                profiles = bot_profiles(self._runtime_control)
+            except Exception as error:  # noqa: BLE001 - reconciliation must not stop endbotd's start
+                self._log("warning", f"Bot ownership reconciliation skipped: runtime profiles unavailable "
+                                     f"({type(error).__name__}: {error})")
+        if profiles is not None:
+            by_name = {}
+            identities = set()
+            for profile in profiles:
+                if not isinstance(profile, dict):
+                    continue
+                name = profile.get("name")
+                identity = profile.get("identityId")
+                if isinstance(name, str):
+                    by_name[name.casefold()] = profile
+                if isinstance(identity, str):
+                    try:
+                        identities.add(str(UUID(identity)))
+                    except ValueError:
+                        pass
+            for pending in ownership.pending_bots():
+                profile = by_name.get(pending.name.casefold())
+                try:
+                    if profile is None:
+                        ownership.drop_pending_bot(pending.name)
+                        self._log("info", f"Pending ownership intent for Bot {pending.name} removed: "
+                                          "the Bot no longer exists")
+                    else:
+                        identity = str(UUID(str(profile["identityId"])))
+                        ownership.finalize_pending_bot(pending.name, identity)
+                        self._log("info", f"Pending ownership intent for Bot {pending.name} attached to {identity}")
+                except (KeyError, TypeError, ValueError, OSError) as error:
+                    self._log("error", f"Pending ownership intent for Bot {pending.name} could not be resolved: "
+                                       f"{type(error).__name__}: {error}")
+            try:
+                for identity in ownership.forget_missing("bots", identities):
+                    self._log("info", f"Ownership entry for Bot {identity} removed: the Bot no longer exists")
+            except (OSError, ValueError) as error:
+                self._log("error", f"Dangling Bot ownership entries could not be removed: "
+                                   f"{type(error).__name__}: {error}")
+        if self.commands.groups is None:
+            return
+        try:
+            group_identities = [group.identity for group in self.commands.groups.groups]
+            for identity in ownership.forget_missing("groups", group_identities):
+                self._log("info", f"Ownership entry for Group {identity} removed: the Group no longer exists")
+        except (OSError, ValueError) as error:
+            self._log("error", f"Dangling Group ownership entries could not be removed: "
+                               f"{type(error).__name__}: {error}")
 
     def _recover(self) -> None:
         """End the runs an unclean exit left: stop their channels, log each, and queue the owners' notices."""

@@ -13,12 +13,11 @@ binds that name to an XUID.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
 from endbot_core.enrollment import _is_xuid
+from endbot_core.fsutil import atomic_write_text
 
 FILE_NAME = "controller-roles.json"
 ROLES = ("scripter", "controller")
@@ -139,14 +138,4 @@ class ControllerRoles:
         document = {"version": 1, "roles": dict(sorted(self._roles.items()))}
         if self._pending:
             document["pending"] = dict(sorted(self._pending.items()))
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary = tempfile.mkstemp(prefix=".controller-roles-", suffix=".tmp", dir=self.path.parent)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(document, stream, indent=2)
-                stream.write("\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, self.path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
+        atomic_write_text(self.path, json.dumps(document, indent=2) + "\n")

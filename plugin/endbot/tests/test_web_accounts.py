@@ -116,7 +116,7 @@ class WebStoreTests(unittest.TestCase):
     def test_a_failed_write_leaves_no_temporary_file(self):
         store = WebStore(self.directory)
         store.ensure_account(OWNER, ALICE, "Alice")
-        with patch("endbotd.web_store.os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+        with patch("endbot_core.fsutil.os.replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
             store.ensure_account("2535400000000002", ALICE, "Bob")
         self.assertEqual([path.name for path in self.directory.iterdir()], ["accounts.json"])
 

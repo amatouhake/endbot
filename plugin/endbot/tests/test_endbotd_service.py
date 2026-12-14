@@ -1,5 +1,6 @@
 """endbotd's service and the plugin adapter through the real link, with fake Endstone objects."""
 
+import itertools
 import json
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import time
 import unittest
 from pathlib import Path
 
+from endbot_core.control import RuntimeControlError
 from endbot_core.events import Event, reason
 from endbot_core.forms import ActionScreen, BotListView, Button, Run
 from endbot_core.group_forms import GroupGuard, GroupView
@@ -34,6 +36,46 @@ CORE = Path(__file__).resolve().parents[3] / "core" / "src"
 class CapacityWorld(RecordingWorld):
     def capacity(self, bot_ids):
         return 10, 1
+
+
+class FakeClock:
+    """A monotonic clock the service's sleeps advance, so no test really waits."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class FlakyControl(FakeControl):
+    """FakeControl whose ``profiles`` call raises each queued error before answering normally.
+
+    With ``clock`` and ``block``, a failing call first advances the fake clock by ``block`` seconds,
+    as if the runtime held the request for the whole control timeout. ``timeout`` mirrors the real
+    client's attribute, which the service reads to keep its last attempt inside the wait budget.
+    """
+
+    def __init__(self, errors, clock=None, block=0.0, timeout=0.0):
+        super().__init__()
+        self.errors = iter(errors)
+        self.profiles_calls = 0
+        self.timeout = timeout
+        self._clock = clock
+        self._block = block
+
+    def request(self, operation, **parameters):
+        if operation == "profiles":
+            self.profiles_calls += 1
+            error = next(self.errors, None)
+            if error is not None:
+                if self._clock is not None:
+                    self._clock.sleep(self._block)
+                raise error
+        return super().request(operation, **parameters)
 
 
 class CountingRunner:
@@ -71,7 +113,7 @@ class ServiceHarness(unittest.TestCase):
         self.views = []
         self.configs = []
 
-    def start_service(self, permissions=None, web=None):
+    def start_service(self, permissions=None, web=None, clock=None, sleep=None):
         config = EndbotdConfig(
             base=self.root, link_port=0, link_token_file=self.root / "endbotd.token", stores_directory=self.root,
             scripts_folder=self.root / "scripts",
@@ -81,7 +123,12 @@ class ServiceHarness(unittest.TestCase):
             scripting=getattr(self, "scripting", {}),
         )
         self.service = EndbotService(config, control=self.control,
-                                     log=lambda level, message: self.logs.append((level, message))).start()
+                                     log=lambda level, message: self.logs.append((level, message)))
+        if clock is not None:
+            self.service._clock = clock
+        if sleep is not None:
+            self.service._sleep = sleep
+        self.service.start()
         self.addCleanup(self.service.close)
 
     def restart_service(self):
@@ -341,6 +388,88 @@ class EndbotServiceTests(ServiceHarness):
         self.assertEqual(store.get("bots", identity), Ownership(f"xuid:{OWNER}", "Alice", "private"))
         self.assertEqual(store.pending_bots(), ())
         self.assertIn(("info", f"Pending ownership intent for Bot Miner attached to {identity}"), self.logs)
+
+    def test_a_pending_bot_intent_is_attached_when_the_runtime_answers_on_a_retry(self):
+        identity = "00000000-0000-4000-8000-000000000107"
+        self.control = FlakyControl([RuntimeControlError("unavailable", "runtime unavailable: timed out")])
+        self.control.bots["Miner"] = {
+            "identityId": identity, "name": "Miner", "desiredState": "online", "connectionState": "connecting",
+        }
+        clock = FakeClock()
+        ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")
+        ownership.record_pending_bot(
+            "Miner", Principal("player", name="Alice", xuid=OWNER, player_id=ALICE),
+        )
+        self.service.close()
+        self.logs.clear()
+        self.start_service(clock=clock.monotonic, sleep=clock.sleep)
+        store = self.service.commands.ownership
+        self.assertEqual(store.get("bots", identity), Ownership(f"xuid:{OWNER}", "Alice", "private"))
+        self.assertEqual(store.pending_bots(), ())
+        self.assertIn(("info", f"Pending ownership intent for Bot Miner attached to {identity}"), self.logs)
+        self.assertIn(("info", ("Bot ownership reconciliation waiting for the runtime: "
+                                "runtime unavailable: timed out")), self.logs)
+        self.assertFalse(any(level == "warning" and "Bot ownership reconciliation skipped" in message
+                             for level, message in self.logs))
+        self.assertEqual(self.control.profiles_calls, 2)
+
+    def test_reconciliation_is_skipped_when_the_runtime_stays_unavailable_past_the_wait_budget(self):
+        self.control = FlakyControl(
+            itertools.repeat(RuntimeControlError("unavailable", "runtime unavailable: timed out")))
+        clock = FakeClock()
+        ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")
+        alice = Principal("player", name="Alice", xuid=OWNER, player_id=ALICE)
+        ownership.record_pending_bot("Miner", alice)
+        gone_group = "00000000-0000-4000-8000-000000000108"
+        ownership.record("groups", gone_group, alice)
+        self.service.close()
+        self.logs.clear()
+        self.start_service(clock=clock.monotonic, sleep=clock.sleep)
+        store = self.service.commands.ownership
+        self.assertGreater(self.control.profiles_calls, 1)
+        self.assertLessEqual(self.control.profiles_calls, 51)
+        warnings = [message for level, message in self.logs
+                    if level == "warning" and "Bot ownership reconciliation skipped" in message]
+        self.assertEqual(warnings, [("Bot ownership reconciliation skipped: runtime profiles unavailable "
+                                     "(RuntimeControlError: runtime unavailable: timed out)")])
+        self.assertEqual([pending.name for pending in store.pending_bots()], ["Miner"])
+        self.assertIsNone(store.get("groups", gone_group))
+        self.assertIn(("info", f"Ownership entry for Group {gone_group} removed: the Group no longer exists"),
+                      self.logs)
+
+    def test_an_unanswered_runtime_call_gets_only_the_attempts_that_fit_the_wait_budget(self):
+        clock = FakeClock()
+        self.control = FlakyControl(
+            itertools.repeat(RuntimeControlError("unavailable", "runtime unavailable: timed out")),
+            clock=clock, block=10.0, timeout=10.0)
+        ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")
+        ownership.record_pending_bot(
+            "Miner", Principal("player", name="Alice", xuid=OWNER, player_id=ALICE),
+        )
+        self.service.close()
+        self.logs.clear()
+        self.start_service(clock=clock.monotonic, sleep=clock.sleep)
+        self.assertEqual(self.control.profiles_calls, 2)
+        warnings = [message for level, message in self.logs
+                    if level == "warning" and "Bot ownership reconciliation skipped" in message]
+        self.assertEqual(warnings, [("Bot ownership reconciliation skipped: runtime profiles unavailable "
+                                     "(RuntimeControlError: runtime unavailable: timed out)")])
+        self.assertLessEqual(clock.now, service_module.RECONCILE_WAIT_SECONDS)
+
+    def test_a_non_unavailable_runtime_error_skips_reconciliation_without_retrying(self):
+        self.control = FlakyControl([RuntimeControlError("protocol", "runtime returned an invalid response")])
+        clock = FakeClock()
+        ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")
+        ownership.record_pending_bot(
+            "Miner", Principal("player", name="Alice", xuid=OWNER, player_id=ALICE),
+        )
+        self.service.close()
+        self.logs.clear()
+        self.start_service(clock=clock.monotonic, sleep=clock.sleep)
+        self.assertEqual(self.control.profiles_calls, 1)
+        self.assertIn(("warning", ("Bot ownership reconciliation skipped: runtime profiles unavailable "
+                                   "(RuntimeControlError: runtime returned an invalid response)")), self.logs)
+        self.assertEqual([pending.name for pending in self.service.commands.ownership.pending_bots()], ["Miner"])
 
     def test_a_pending_bot_intent_is_dropped_when_the_runtime_does_not_have_the_bot(self):
         ownership = OwnershipStore(self.root / "ownership.json", bots_default="private")

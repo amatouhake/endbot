@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -18,7 +19,7 @@ from uuid import UUID
 
 from endbot_core.command_runner import AsyncCommandRunner
 from endbot_core.commands import reply, strip_colors
-from endbot_core.control import RuntimeControlClient, bot_profiles
+from endbot_core.control import RuntimeControlClient, RuntimeControlError, bot_profiles
 from endbot_core.enrollment import _is_xuid
 from endbot_core.events import LoggerSink
 from endbot_core.groups import GroupCommandService, GroupStore
@@ -54,6 +55,10 @@ POLL_SECONDS = 0.2
 WORLD_SECONDS = 8.0
 DELIVERY_SECONDS = 5.0
 CLOSE_SECONDS = 10.0
+# The runtime can be briefly busy right after reporting ready; this is the worst-case total wait for it and
+# must leave room inside the supervisor's 30 s wait for endbotd_ready (cli/endbot/src/endbot_cli/supervisor.py).
+RECONCILE_WAIT_SECONDS = 25.0
+RECONCILE_RETRY_SECONDS = 0.5
 # Why the runs a previous endbotd left have ended (docs/ENDBOTD.md P6).
 RESTARTED = "Endbot service restarted"
 
@@ -146,6 +151,9 @@ class EndbotService:
         self.web_api = None
         self._delivery = ThreadPoolExecutor(max_workers=1, thread_name_prefix="endbotd-delivery")
         self._closed = threading.Event()
+        # Injectable for tests: the start-up reconciliation wait measures itself with these.
+        self._clock = time.monotonic
+        self._sleep = time.sleep
         if control is None:
             control = RuntimeControlClient(config.runtime_host, config.runtime_port, config.runtime_token_file,
                                            timeout=config.runtime_timeout)
@@ -389,11 +397,33 @@ class EndbotService:
             return
         profiles = None
         if "bots" in work:
-            try:
-                profiles = bot_profiles(self._runtime_control)
-            except Exception as error:  # noqa: BLE001 - reconciliation must not stop endbotd's start
+            deadline = self._clock() + RECONCILE_WAIT_SECONDS
+            attempt_timeout = getattr(self._runtime_control, "timeout", 0.0)
+            if not isinstance(attempt_timeout, (int, float)):
+                attempt_timeout = 0.0
+            failure = None
+            waiting_logged = False
+            attempts = 0
+            # The first attempt always runs; a later one starts only if it can finish inside the budget.
+            while attempts == 0 or self._clock() + attempt_timeout <= deadline:
+                attempts += 1
+                try:
+                    profiles = bot_profiles(self._runtime_control)
+                    failure = None
+                    break
+                except Exception as error:  # noqa: BLE001 - reconciliation must not stop endbotd's start
+                    failure = error
+                    # Only an unreachable runtime is worth retrying; anything else is final.
+                    if (not isinstance(error, RuntimeControlError) or error.code != "unavailable"
+                            or self._clock() + attempt_timeout > deadline):
+                        break
+                    if not waiting_logged:
+                        self._log("info", f"Bot ownership reconciliation waiting for the runtime: {error}")
+                        waiting_logged = True
+                    self._sleep(RECONCILE_RETRY_SECONDS)
+            if failure is not None:
                 self._log("warning", f"Bot ownership reconciliation skipped: runtime profiles unavailable "
-                                     f"({type(error).__name__}: {error})")
+                                     f"({type(failure).__name__}: {failure})")
         if profiles is not None:
             by_name = {}
             identities = set()

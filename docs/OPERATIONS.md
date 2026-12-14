@@ -510,7 +510,8 @@ chat = false
 - The owner is recorded in `state/ownership.json`. An item with no entry there is unowned and shared, and Bots and
   Groups created from the console stay unowned. Creation orders the ownership write so a crash cannot leave a player's
   new item unowned; at the next start endbotd resolves interrupted Bot creates and removes entries whose item is gone,
-  without claiming or deleting items that already had no entry.
+  without claiming or deleting items that already had no entry. For that it waits up to 25 s for the runtime to
+  answer before skipping Bot reconciliation for that start; Group entries are still checked.
 - Someone else's private Bot or Group is refused (a private Group resolves as not found).
 - `forget`, `rename` and `visibility` on a Bot stay with its owner and the console, even when it is shared.
 

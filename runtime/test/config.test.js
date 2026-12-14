@@ -30,7 +30,7 @@ test('loopback server hosts load and the legacy pin path is ignored', () => {
 })
 
 test('the unused protocol setting in older configurations is accepted and ignored', () => {
-  const config = loadConfig(writeConfig({ protocol: 2225 }))
+  const config = loadConfig(writeConfig({ protocol: 2259 }))
   assert.equal('protocol' in config, false)
 })
 

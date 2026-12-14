@@ -29,7 +29,13 @@ from endbot_cli.controllers import ControllersError, ControllerState, load_contr
 from endbot_cli.instance import InstancePaths
 from endbot_cli.leveldat import LevelDatError, parse_level_dat
 from endbot_cli.lock import LockData, LockError, bds_versions_match, load_lock
-from endbot_cli.properties import PreflightError, parse_properties, verify_runtime_properties, verify_server_properties
+from endbot_cli.properties import (
+    PreflightError,
+    direct_signalling_bind_problem,
+    parse_properties,
+    verify_runtime_properties,
+    verify_server_properties,
+)
 from endbot_cli.secret_permissions import broad_grants, posix_fix, posix_mode, read_dacl_entries, windows_fix
 
 PASS = "PASS"
@@ -93,7 +99,9 @@ def check_server_dir(config: EndbotConfig, paths: InstancePaths) -> tuple[CheckR
     return CheckResult(PASS, "server-dir", f"{server} exists"), server
 
 
-def check_server_properties(server: Path, transport: str = "nethernet") -> tuple[CheckResult, dict[str, str] | None]:
+def check_server_properties(
+    server: Path, transport: str = "nethernet", signalling: str | None = None
+) -> tuple[CheckResult, dict[str, str] | None]:
     name = "server-properties"
     properties_path = server / "server.properties"
     try:
@@ -113,7 +121,7 @@ def check_server_properties(server: Path, transport: str = "nethernet") -> tuple
                 FAIL,
                 name,
                 f"{error}; fix {properties_path} "
-                f"(required: online-mode=true, allow-cheats=false, transport={transport})",
+                "(required: online-mode=true, allow-cheats=false; no contradictory legacy transport line)",
             ),
             None,
         )
@@ -129,7 +137,7 @@ def check_server_properties(server: Path, transport: str = "nethernet") -> tuple
             properties,
         )
     try:
-        verify_runtime_properties(properties_path, transport)
+        runtime_messages = verify_runtime_properties(properties_path, transport)
     except PreflightError as error:
         return (
             CheckResult(
@@ -139,8 +147,16 @@ def check_server_properties(server: Path, transport: str = "nethernet") -> tuple
             ),
             properties,
         )
+    if signalling == "direct":
+        bind_problem = direct_signalling_bind_problem(properties)
+        if bind_problem is not None:
+            return (
+                CheckResult(FAIL, name, f"{properties_path}: {bind_problem}"),
+                properties,
+            )
+    transport_message = runtime_messages[0].removeprefix("PASS ")
     return (
-        CheckResult(PASS, name, f"online-mode=true, allow-cheats=false, transport={transport} in {properties_path}"),
+        CheckResult(PASS, name, f"online-mode=true, allow-cheats=false, {transport_message} in {properties_path}"),
         properties,
     )
 
@@ -1291,7 +1307,9 @@ def run_doctor(context: DoctorContext) -> list[CheckResult]:
         results.append(CheckResult(SKIP, "world", "server directory is unavailable"))
         results.append(CheckResult(SKIP, "capacity", "server directory is unavailable"))
     else:
-        properties_result, properties = check_server_properties(server, config.server.transport)
+        properties_result, properties = check_server_properties(
+            server, config.server.transport, config.server.nethernet_signalling
+        )
         results.append(properties_result)
         results.append(check_world(server, properties))
         results.append(check_capacity(config, paths, properties))

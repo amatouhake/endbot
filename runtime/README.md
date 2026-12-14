@@ -31,7 +31,7 @@ node runtime/src/cli.js --config endbot-runtime.json
 ```
 
 The exact upstream `bedrock-protocol` release is pinned in `package-lock.json`. Its `minecraft-data` dependency already
-ships the Bedrock 1.26.60/protocol-2225 schema, so no schema preparation step runs at
+ships the Bedrock 1.26.70/protocol-2259 schema, so no schema preparation step runs at
 install. Configuration paths are resolved relative to the configuration file. Keep the generated control token, owner
 private key, and profile directory outside source control. The owner public key is the only key
 configured in patched Endstone.
@@ -53,8 +53,8 @@ replacement delay and is shorter than the plugin's 10-second response deadline. 
 `docs/SECURITY.md`, "Runtime → BDS connection", for why the loopback path plus the Bot token properties carry that trust. A `serverIdentityPinPath`
 left in an older configuration is ignored, and an old `bds-nethernet.pin` file can be deleted.
 
-The transport is NetherNet; `endbot setup/start` never generate anything else, because BDS 1.26.60 refuses players
-on RakNet. The runtime still accepts an explicit `"transport": "raknet"` in runtime JSON for the older pair: the
+The transport is NetherNet; `endbot setup/start` never generate anything else, because BDS 1.26.70 removed RakNet.
+The runtime still accepts an explicit `"transport": "raknet"` in runtime JSON for the older pair: the
 direct-loopback path with `raknet-native`, no LAN discovery, no ping, and no advertised-port following. It reuses the
 same local-bot authentication. The [RakNet validation record](https://github.com/amatouhake/endbot/blob/a02eaf7c63dbeba08c5e6c7ca638a8f3eab70926/docs/RAKNET_VALIDATION.md) covers that older path.
 
@@ -70,7 +70,7 @@ filesystems support the same-volume hard-link publication used for initial artif
 
 The matching plugin reads all 36 BDS inventory slots plus offhand and armor every four server ticks by default and publishes changed observations, plus
 unchanged corrections every 20 ticks, over each local Bot's existing
-Bedrock connection. The bounded, UUID-scoped `endbot:inventory-v2` envelope uses protocol 2193's `script_custom_event` packet
+Bedrock connection. The bounded, UUID-scoped `endbot:inventory-v2` envelope uses protocol 2259's `script_custom_event` packet
 through Endstone's public `send_packet`; it does not run a script engine or require experiments/Beta APIs. Item IDs come
 from the connection's item registry; NBT types and 64-bit integers are preserved. Native inventory updates still work,
 and invalid/unknown observations are rejected without replacing good state. This transient cache is not persisted and

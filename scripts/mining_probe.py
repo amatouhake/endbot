@@ -174,6 +174,8 @@ def install_probe(plugin_class):
                         "kill": data.get("kill", 0),
                         "inventory": inventory_test,
                         "cancel_drop": data.get("cancel_drop", False),
+                        "drop_names": sorted({name for _, name, _ in product_items})
+                        if product_items is not None else [inventory_test],
                         "dropped": [],
                         "pickup_actor": "",
                     }
@@ -212,15 +214,16 @@ def install_probe(plugin_class):
                         isinstance(actor, Item)
                         and str(actor.id) != probe["pickup_actor"]
                     ):
-                        probe["dropped"].append(
-                            {
-                                "name": actor.item_stack.type.id,
-                                "count": actor.item_stack.amount,
-                                "metadata": actor.item_stack.data,
-                                "nbt": str(actor.item_stack.nbt),
-                            }
-                        )
-                        actor.remove()  # Observe each ejection once; prevent a later re-pickup in the fixture.
+                        if actor.item_stack.type.id in probe.get("drop_names", []):
+                            probe["dropped"].append(
+                                {
+                                    "name": actor.item_stack.type.id,
+                                    "count": actor.item_stack.amount,
+                                    "metadata": actor.item_stack.data,
+                                    "nbt": str(actor.item_stack.nbt),
+                                }
+                            )
+                        actor.remove()  # Observe each probe ejection once; prevent a later re-pickup in the fixture.
             item = player.inventory.get_item(0)
             state = {
                 **probe,

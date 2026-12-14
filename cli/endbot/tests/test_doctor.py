@@ -325,15 +325,36 @@ class SafetyInvariantTests(DoctorTestCase):
         self.assertEqual(self.status_of(results, "server-properties"), FAIL)
         self.assertIn("online-mode", self.messages_of(results, "server-properties")[0])
 
-    def test_missing_transport_fails_with_nethernet_hint(self) -> None:
+    def test_missing_transport_passes_on_bds_12670(self) -> None:
         (self.server / "server.properties").write_text(
             "online-mode=true\nallow-cheats=false\nlevel-name=world\n", encoding="utf-8"
         )
         results = self.doctor()
-        self.assertEqual(exit_code(results), 1)
+        self.assertEqual(exit_code(results), 0)
+        self.assertEqual(self.status_of(results, "server-properties"), PASS)
+        self.assertIn("no legacy transport line", self.messages_of(results, "server-properties")[0])
+
+    def test_direct_signalling_fails_when_server_ip_leaves_loopback(self) -> None:
+        (self.server / "server.properties").write_text(
+            "online-mode=true\nallow-cheats=false\nserver-ip=192.0.2.10\nlevel-name=world\n",
+            encoding="utf-8",
+        )
+        results = self.doctor()
         self.assertEqual(self.status_of(results, "server-properties"), FAIL)
-        self.assertIn("transport", self.messages_of(results, "server-properties")[0])
-        self.assertIn("nethernet", self.messages_of(results, "server-properties")[0])
+        self.assertIn("server-ip '192.0.2.10'", self.messages_of(results, "server-properties")[0])
+        self.assertIn("nethernet-signalling = 'lan'", self.messages_of(results, "server-properties")[0])
+
+    def test_lan_signalling_does_not_use_the_server_ip_http_listener(self) -> None:
+        (self.server / "server.properties").write_text(
+            "online-mode=true\nallow-cheats=false\nserver-ip=192.0.2.10\nlevel-name=world\n",
+            encoding="utf-8",
+        )
+        text = self.paths.endbot_toml.read_text(encoding="utf-8").replace(
+            "[server]\n", "[server]\nnethernet-signalling = 'lan'\n", 1
+        )
+        self.paths.endbot_toml.write_text(text, encoding="utf-8")
+        results = self.doctor()
+        self.assertEqual(self.status_of(results, "server-properties"), PASS)
 
     def test_wrong_transport_fails(self) -> None:
         (self.server / "server.properties").write_text(
@@ -352,14 +373,14 @@ class SafetyInvariantTests(DoctorTestCase):
         )
         results = self.doctor()
         self.assertEqual(self.status_of(results, "server-properties"), PASS)
-        self.assertIn("transport=nethernet", self.messages_of(results, "server-properties")[0])
+        self.assertIn("legacy transport=nethernet", self.messages_of(results, "server-properties")[0])
 
     def test_raknet_bds_fails_with_the_nethernet_remedy(self) -> None:
         path = self.root / "server/server.properties"
         path.write_text("online-mode=true\nallow-cheats=false\ntransport=raknet\nlevel-name=world\n", encoding="utf-8")
         results = self.doctor()
         self.assertEqual(next(r.status for r in results if r.name == "server-properties"), FAIL)
-        self.assertIn("transport must be nethernet", self.messages_of(results, "server-properties")[0])
+        self.assertIn("remove the legacy transport line", self.messages_of(results, "server-properties")[0])
 
     def test_numeric_gamertag_is_rejected_with_quoting_hint(self) -> None:
         write_endbot_toml(self.root, gamertags="[1234]")
@@ -537,7 +558,7 @@ class AllowlistTests(DoctorTestCase):
     """The read-only `allowlist` check (docs/OPERATIONS.md, "Granting access" and "Checking health")."""
 
     def write_properties(self, allow_list: str | None = None) -> None:
-        text = "online-mode=true\nallow-cheats=false\ntransport=nethernet\nlevel-name=world\n"
+        text = "online-mode=true\nallow-cheats=false\nlevel-name=world\n"
         if allow_list is not None:
             text += f"allow-list={allow_list}\n"
         (self.server / "server.properties").write_text(text, encoding="utf-8")
@@ -836,7 +857,7 @@ class EffectiveControllersTests(DoctorTestCase):
 class OperatorTests(DoctorTestCase):
     """The read-only `operators` check: operators can cheat without losing achievements."""
 
-    PROPERTIES = "online-mode=true\nallow-cheats=false\ntransport=nethernet\nlevel-name=world\n"
+    PROPERTIES = "online-mode=true\nallow-cheats=false\nlevel-name=world\n"
 
     def write_permissions(self, document: object) -> None:
         (self.server / "permissions.json").write_text(json.dumps(document), encoding="utf-8")

@@ -4,9 +4,10 @@
 (docs/OPERATIONS.md). `setup`, `update`,
 `doctor`, `start`, `stop`, `console`, and `controllers add|remove|list|reset` are implemented.
 
-The only transport is NetherNet: BDS 1.26.60 refuses players on RakNet, so from 0.5.0 `[server] transport` and
-`setup --transport` accept only `nethernet`. Existing-BDS setup refuses a server set to RakNet without editing it;
-`[server] transport = "raknet"` in `endbot.toml` is a configuration error naming the switch to make.
+The only transport is NetherNet: BDS 1.26.70 removed RakNet and the old `transport` server property. `[server]
+transport` and `setup --transport` select only the Bot runtime transport and accept only `nethernet`. Existing-BDS
+setup refuses a contradictory legacy `transport=raknet` line without editing it; a legacy `transport=nethernet` line
+is inert. `[server] transport = "raknet"` in `endbot.toml` remains a configuration error.
 
 ## Usage
 

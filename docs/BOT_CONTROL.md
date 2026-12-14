@@ -121,7 +121,7 @@ history.
 
 ### Interacting with blocks
 
-`interact` sends the protocol-2193 press, server-authoritative item-interaction tick, and release sequence; BDS decides
+`interact` sends the protocol-2259 press, server-authoritative item-interaction tick, and release sequence; BDS decides
 reach, legality, collision, placement, and inventory decrement. A placeable selected item can therefore place a block
 in Survival without the plugin editing the world. A repeating `interact` sends the same sequence once per click;
 the plugin resolves the block (or the entity under the crosshair) again for each one.

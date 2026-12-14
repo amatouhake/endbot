@@ -42,9 +42,9 @@ through Endstone's official acquisition path.
    <bundle>` installs a new release next to the current one and `endbot update --rollback` returns to it.
 
 See [installation](docs/INSTALL.md), [operations](docs/OPERATIONS.md), and [commands](docs/COMMANDS.md).
-Endbot uses NetherNet only. From 0.5.0 the locked BDS is 1.26.60, which refuses players on RakNet ("NetherNet is the
-only supported transport type"), so the 0.2.0 to 0.4.0 opt-in RakNet transport is gone; an instance set to RakNet must
-switch both `server.properties` and `endbot.toml` to `nethernet` (see [NetherNet signalling](docs/OPERATIONS.md#nethernet-signalling)).
+Endbot uses NetherNet only. The locked BDS 1.26.70 removed RakNet and the old `transport` server property altogether;
+legacy `transport` lines left by older servers are inert, and a contradictory one must be removed before adoption. The
+0.2.0 to 0.4.0 opt-in RakNet transport remains gone (see [NetherNet signalling](docs/OPERATIONS.md#nethernet-signalling)).
 The sections below describe the developer and source-build workflow.
 
 ## Safety invariants
@@ -60,17 +60,19 @@ These settings preserve an achievement-compatible configuration and world state 
 M0 gate and the later M2 Windows-client session each observed an actual Xbox achievement unlock from a normally
 authenticated Bedrock client against historical patched package `0.11.11+endbot.1`, and the `0.11.13+endbot.1` gate
 observed one in a session that used operator commands. The `0.11.15+endbot.1` gate observed the Xbox achievement
-Body Guard on an instance updated from 0.4.0. The current `0.11.16+endbot.1` gate observed Sticky Situation on an
-instance updated from 0.7.0, in a session that used operator `/give` (see `docs/COMPATIBILITY.md`). See [achievement validation](docs/ACHIEVEMENTS.md) for the exact scope and caveats.
+Body Guard on an instance updated from 0.4.0. The most recent validated gate, on the previous `0.11.16+endbot.1`
+package, observed Sticky Situation on an instance updated from 0.7.0 in a session that used operator `/give` (see
+`docs/COMPATIBILITY.md`). The current `0.11.17+endbot.1` pair is a candidate until its own live and human gates pass.
+See [achievement validation](docs/ACHIEVEMENTS.md) for the exact scope and caveats.
 
 ## Compatibility
 
 | Component | Pinned baseline |
 | --- | --- |
-| Endstone | `v0.11.16` / `23cb5758bdc070888cb89ecd1541ef25c4305b5c` |
-| Patched Endstone package | `0.11.16+endbot.1` |
-| BDS | `1.26.65.1` (Linux build `53624744`, Windows `53624742`) |
-| Bedrock protocol | `2225` |
+| Endstone | `v0.11.17` / `8504e04d2660d616a33fbe0730419e357f27d840` |
+| Patched Endstone package | `0.11.17+endbot.1` |
+| BDS | `1.26.70.3` (Windows build `53798458` and Linux build `53798479` confirmed in startup logs) |
+| Bedrock protocol | `2259` |
 
 `endstone.lock` is authoritative. A green build alone does not establish support for another pair.
 
@@ -106,7 +108,7 @@ npm test --prefix runtime
 python3 scripts/check_portability.py
 ```
 
-The first command verifies `v0.11.16` resolves to the exact locked commit, keeps a bare upstream cache under `.cache/`,
+The first command verifies `v0.11.17` resolves to the exact locked commit, keeps a bare upstream cache under `.cache/`,
 clones a disposable tree to `build/endstone-patched`, applies the ordered patch series with `git am`, and tags that
 patched commit with the locked Endbot-local package version. It refuses to overwrite an existing output directory. To
 reuse a populated cache without network access, choose a new output and add `--offline`.
@@ -134,7 +136,7 @@ manylinux container invokes Endstone's `auditwheel` repair command, and only the
 Build the shared core and plugin wheels with `python -m build --no-isolation --wheel core` and
 `python -m build --no-isolation --wheel plugin/endbot`; install them together with the repaired patched
 Endstone wheel. The plugin requires the exact Endbot-local package version, so pip cannot satisfy it with the official
-unpatched `0.11.16` wheel, and it requires the matching `endbot-core` wheel from the same build. The plugin registers the `/bot` tree, including the original `/bot ping`, and uses
+unpatched `0.11.17` wheel, and it requires the matching `endbot-core` wheel from the same build. The plugin registers the `/bot` tree, including the original `/bot ping`, and uses
 `endbot.command.control`. The permission defaults to false and is granted to authenticated controllers through
 bootstrap enrollment or persistent console-managed policy. `endbot controllers add|remove|list` changes access while
 BDS runs; revocation overrides legacy UUID/XUID allowlists. It does not grant operator or vanilla command rights. See

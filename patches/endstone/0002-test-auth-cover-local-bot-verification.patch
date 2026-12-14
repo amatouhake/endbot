@@ -1,4 +1,4 @@
-From 90ea2d0e66291627292647735d9f5754f9129048 Mon Sep 17 00:00:00 2001
+From 3d087541a6f7fa08db9e6871bd2ce819b2e0936b Mon Sep 17 00:00:00 2001
 From: amatouhake <60422818+amatouhake@users.noreply.github.com>
 Date: Mon, 21 Sep 2026 04:20:27 +0900
 Subject: [PATCH 2/2] test(auth): cover local bot verification
@@ -12,7 +12,7 @@ Subject: [PATCH 2/2] test(auth): cover local bot verification
  create mode 100644 tests/test_local_bot_auth.cpp
 
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
-index 94f74c634..32f87316f 100644
+index 1ab912849..c7e59e61f 100644
 --- a/tests/CMakeLists.txt
 +++ b/tests/CMakeLists.txt
 @@ -8,6 +8,7 @@ set_target_properties(test_plugin PROPERTIES RUNTIME_OUTPUT_DIRECTORY "plugins")
@@ -23,20 +23,20 @@ index 94f74c634..32f87316f 100644
          bedrock/test_block_pos.cpp
          bedrock/test_check.cpp
          bedrock/test_function_ref.cpp
-@@ -23,6 +24,7 @@ add_executable(endstone_test
-         test_command_usage_parser.cpp
-         test_cpp_plugin_loader.cpp
+@@ -26,6 +27,7 @@ add_executable(endstone_test
+         test_intervalled_counter.cpp
          test_logger_factory.cpp
+         test_os.cpp
 +        test_local_bot_auth.cpp
          test_player_ban_list.cpp
          test_plugin_manager.cpp
          test_scheduler.cpp
-@@ -33,11 +35,11 @@ add_executable(endstone_test
-         test_vector.cpp
- )
+@@ -38,11 +40,11 @@ add_executable(endstone_test
  add_dependencies(endstone_test test_plugin)
--target_link_libraries(endstone_test PRIVATE endstone::core GTest::gtest_main GTest::gmock_main)
-+target_link_libraries(endstone_test PRIVATE endstone::core endstone_local_bot_auth GTest::gtest_main GTest::gmock_main)
+ set_target_properties(endstone_test PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
+ find_package(asio REQUIRED)
+-target_link_libraries(endstone_test PRIVATE endstone::core asio::asio GTest::gtest_main GTest::gmock_main)
++target_link_libraries(endstone_test PRIVATE endstone::core endstone_local_bot_auth asio::asio GTest::gtest_main GTest::gmock_main)
  # CppPluginLoaderTest cases share the plugins/.local shadow-copy dir, whose
  # cleanup races when ctest runs them in parallel; serialize just those.
  gtest_discover_tests(endstone_test

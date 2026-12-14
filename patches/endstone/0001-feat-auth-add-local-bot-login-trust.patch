@@ -1,4 +1,4 @@
-From 7bf9f9c819624caf74cb939544252ffa2fb27c28 Mon Sep 17 00:00:00 2001
+From cb870e49704643c53d418bf7566e89a5e8573ccb Mon Sep 17 00:00:00 2001
 From: amatouhake <60422818+amatouhake@users.noreply.github.com>
 Date: Mon, 21 Sep 2026 04:20:21 +0900
 Subject: [PATCH 1/2] feat(auth): add local bot login trust
@@ -8,36 +8,36 @@ Subject: [PATCH 1/2] feat(auth): add local bot login trust
  endstone/config/endstone.default.toml         |  10 +
  src/bedrock/certificates/web_token.cpp        |  15 +
  src/bedrock/certificates/web_token.h          |   3 +
- .../network/base_connection_request.cpp       |   9 +-
+ .../network/base_connection_request.cpp       |   4 +-
  src/bedrock/network/base_connection_request.h |   2 +-
  src/endstone/runtime/CMakeLists.txt           |  10 +-
  .../bedrock_hooks/server_network_handler.cpp  |  68 ++++-
  src/endstone/runtime/local_bot_auth.cpp       | 279 ++++++++++++++++++
  src/endstone/runtime/local_bot_auth.h         |  67 +++++
- 10 files changed, 457 insertions(+), 7 deletions(-)
+ 10 files changed, 452 insertions(+), 7 deletions(-)
  create mode 100644 src/endstone/runtime/local_bot_auth.cpp
  create mode 100644 src/endstone/runtime/local_bot_auth.h
 
 diff --git a/conanfile.py b/conanfile.py
-index 273071b4f..de7c107ea 100644
+index 71a5cd4de..f93da0cb2 100644
 --- a/conanfile.py
 +++ b/conanfile.py
-@@ -66,6 +66,7 @@ class EndstoneRecipe(ConanFile):
+@@ -63,6 +63,7 @@ class EndstoneRecipe(ConanFile):
          self.requires("magic_enum/0.9.7")
          self.requires("ms-gsl/4.2.2")
          self.requires("nlohmann_json/3.12.0")
 +        self.requires("openssl/3.6.4")
          self.requires("pybind11/3.0.1")
-         self.requires("raknet/4.081-mojang")
          self.requires("replxx/0.0.4")
+         self.requires("sentry-native/0.14.2")
 diff --git a/endstone/config/endstone.default.toml b/endstone/config/endstone.default.toml
-index c3a687429..6e596eef0 100644
+index 70260641f..7a72b2268 100644
 --- a/endstone/config/endstone.default.toml
 +++ b/endstone/config/endstone.default.toml
-@@ -17,3 +17,13 @@ ipv6 = false
- # STUN servers used to discover this server's public address.
- # Only used when transport is nethernet.
- stun-servers = ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]
+@@ -52,3 +52,13 @@ decompressed-bytes-per-second = 5242880
+ 115 = { interval = 4.0, max-packet-rate = 5.0, action = "DROP" }
+ # ResourcePackChunkRequest: allows a large pack to download.
+ 84 = { interval = 100.0, max-packet-rate = 100.0, action = "KICK" }
 +
 +[local-bot-auth]
 +# Add a server-owner trust path for explicitly signed external bots. Tokens
@@ -86,11 +86,11 @@ index 58e212eb2..98bd72c11 100644
  private:
      std::string header_;       // +0
 diff --git a/src/bedrock/network/base_connection_request.cpp b/src/bedrock/network/base_connection_request.cpp
-index b01351f13..667517f6d 100644
+index 17e59c3a2..327791b5c 100644
 --- a/src/bedrock/network/base_connection_request.cpp
 +++ b/src/bedrock/network/base_connection_request.cpp
-@@ -21,9 +21,14 @@ Json::Value BaseConnectionRequest::getData(const std::string &key) const
-     return raw_token_->getData().get(key, Json::nullValue);
+@@ -35,9 +35,9 @@ const RawGameServerToken &BaseConnectionRequest::_getGameServerToken() const
+     return unverified_game_server_token_;
  }
  
 -const WebToken &BaseConnectionRequest::_getRawRequest() const
@@ -98,11 +98,6 @@ index b01351f13..667517f6d 100644
  {
 -    return *raw_token_;
 +    return raw_token_ ? &*raw_token_ : nullptr;
-+}
-+
-+const RawGameServerToken &BaseConnectionRequest::_getGameServerToken() const
-+{
-+    return unverified_game_server_token_;
  }
  
  std::string BaseConnectionRequest::getThirdPartyName() const
@@ -120,12 +115,12 @@ index 02dc189fd..a1838de14 100644
  
  protected:
 diff --git a/src/endstone/runtime/CMakeLists.txt b/src/endstone/runtime/CMakeLists.txt
-index 7ea5483fa..d06c89603 100644
+index 40677446f..6c5220533 100644
 --- a/src/endstone/runtime/CMakeLists.txt
 +++ b/src/endstone/runtime/CMakeLists.txt
-@@ -4,8 +4,16 @@ project(endstone_runtime LANGUAGES CXX)
- set(PYBIND11_FINDPYTHON ON)
+@@ -5,8 +5,16 @@ set(PYBIND11_FINDPYTHON ON)
  find_package(pybind11 CONFIG REQUIRED)
+ find_package(fmt CONFIG REQUIRED)
  find_package(funchook CONFIG REQUIRED)
 +find_package(nlohmann_json REQUIRED)
 +find_package(OpenSSL REQUIRED)
@@ -141,19 +136,19 @@ index 7ea5483fa..d06c89603 100644
          bedrock_hooks/actor.cpp
          bedrock_hooks/bedrock_event_logger.cpp
 @@ -62,7 +70,7 @@ add_library(endstone_runtime SHARED
- )
  add_library(endstone::runtime ALIAS endstone_runtime)
+ set_target_properties(endstone_runtime PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON)
  set_target_properties(endstone_runtime PROPERTIES COMPILE_WARNING_AS_ERROR ON)
--target_link_libraries(endstone_runtime PRIVATE endstone::core funchook::funchook pybind11::embed tomlplusplus::tomlplusplus)
-+target_link_libraries(endstone_runtime PRIVATE endstone::core endstone_local_bot_auth funchook::funchook pybind11::embed tomlplusplus::tomlplusplus)
+-target_link_libraries(endstone_runtime PRIVATE endstone::core fmt::fmt-header-only funchook::funchook pybind11::embed tomlplusplus::tomlplusplus)
++target_link_libraries(endstone_runtime PRIVATE endstone::core endstone_local_bot_auth fmt::fmt-header-only funchook::funchook pybind11::embed tomlplusplus::tomlplusplus)
  if (MSVC)
+     target_sources(endstone_runtime PRIVATE windows.cpp)
      target_link_libraries(endstone_runtime PRIVATE dbghelp.lib ws2_32.lib)
-     target_link_options(endstone_runtime PRIVATE /DEBUG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 diff --git a/src/endstone/runtime/bedrock_hooks/server_network_handler.cpp b/src/endstone/runtime/bedrock_hooks/server_network_handler.cpp
-index 4bf3b98f6..bbc26992d 100644
+index 782c98ab9..8742d62d0 100644
 --- a/src/endstone/runtime/bedrock_hooks/server_network_handler.cpp
 +++ b/src/endstone/runtime/bedrock_hooks/server_network_handler.cpp
-@@ -16,6 +16,8 @@
+@@ -18,6 +18,8 @@
  
  #include <magic_enum/magic_enum.hpp>
  
@@ -162,7 +157,7 @@ index 4bf3b98f6..bbc26992d 100644
  #include "bedrock/locale/i18n.h"
  #include "bedrock/network/packet/disconnect_packet.h"
  #include "bedrock/server/server_instance.h"
-@@ -26,6 +28,29 @@
+@@ -29,6 +31,29 @@
  #include "endstone/event/player/player_kick_event.h"
  #include "endstone/event/player/player_login_event.h"
  #include "endstone/runtime/hook.h"
@@ -192,11 +187,11 @@ index 4bf3b98f6..bbc26992d 100644
  
  void ServerNetworkHandler::disconnectClientWithMessage(const NetworkIdentifier &id, const SubClientId sub_id,
                                                         const Connection::DisconnectFailReason reason,
-@@ -149,10 +174,47 @@ std::optional<PlayerAuthenticationInfo> ServerNetworkHandler::_validateLoginPack
-         return std::nullopt;
+@@ -172,10 +197,47 @@ std::optional<PlayerAuthenticationInfo> ServerNetworkHandler::_validateLoginPack
+         }
      }
  
--    // Run the original logics first so invalid login attempts will be rejected right away.
+-    // Run the original logics before the ban checks so invalid login attempts will be rejected right away.
 -    auto auth_info = ENDSTONE_HOOK_CALL_ORIGINAL(&ServerNetworkHandler::_validateLoginPacket, this, source, packet);
 +    std::optional<PlayerAuthenticationInfo> auth_info;
 +    try {
@@ -242,7 +237,7 @@ index 4bf3b98f6..bbc26992d 100644
 +        }
      }
  
-     const auto &info = *auth_info;
+     auto address = endstone::core::EndstoneSocketAddress::fromNetworkIdentifier(source);
 diff --git a/src/endstone/runtime/local_bot_auth.cpp b/src/endstone/runtime/local_bot_auth.cpp
 new file mode 100644
 index 000000000..71a7fbb37

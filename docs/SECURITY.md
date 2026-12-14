@@ -287,13 +287,16 @@ The runtime connects its Bots only to a BDS on the same host: the configuration 
 The runtime does not pin the server's NetherNet identity. BDS generates a new NetherNet DTLS identity on every start,
 so a persistent pin would fail after every restart, and the upstream NetherNet client exposes no hook to verify it.
 
-LAN discovery can surface other NetherNet hosts on the same machine. The runtime logs in only to the host advertising
-the configured `server-name` and world display name (`level.dat` `LevelName`, falling back to `level-name` before the
-world exists). It never falls back to the first host that answers, so another local program is not sent Bot login
-tokens merely by answering discovery first.
+Generated instances use NetherNet direct signalling by default: the runtime exchanges the WebRTC offer and answer
+with the loopback HTTP listener on `server-port` and does not use LAN discovery. When an operator explicitly selects
+LAN discovery, it can surface other NetherNet hosts on the same machine. In that mode the runtime logs in only to the
+host advertising the configured `server-name` and world display name (`level.dat` `LevelName`, falling back to
+`level-name` before the world exists). It never falls back to the first host that answers, so another local program is
+not sent Bot login tokens merely by answering discovery first.
 
-The transport is NetherNet only. BDS 1.26.60 refuses players on RakNet, so the CLI rejects `transport = "raknet"`, and
-doctor requires `transport=nethernet` in BDS.
+The transport is NetherNet only because BDS 1.26.70 removed RakNet. The CLI rejects `transport = "raknet"` in
+`endbot.toml`; BDS no longer has a `transport` property, and doctor rejects a contradictory legacy `transport=raknet`
+line left in `server.properties` so the operator removes it deliberately.
 
 ### What carries the trust instead
 

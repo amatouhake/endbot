@@ -88,7 +88,7 @@ class MainTests(unittest.TestCase):
         empty.mkdir()
         code, out, err = self.run_main(["--instance", str(empty), "setup", "--fresh", "--transport", "nethernet"])
         self.assertEqual(code, 0, err)
-        self.assertIn("transport=nethernet", out)
+        self.assertIn("transport = 'nethernet'", out)
         self.assertFalse((empty / "endbot.toml").exists())
 
     def test_update_requires_exactly_one_of_archive_or_rollback(self) -> None:

@@ -10,7 +10,7 @@ The table is committed; regenerate it whenever the runtime's protocol data (`gam
 Without --blocks, the minecraft-data package installed under runtime/node_modules (`npm ci --prefix runtime`)
 is read. `blockCollisionShapes.json` is read from the same directory as `blocks.json`. `tests/test_block_properties.py` checks that the committed table names the runtime's protocol data version
 and the pinned minecraft-data release. That is the locked BDS version, or an earlier one with the same protocol when
-minecraft-data has no data for the locked BDS yet (BDS 1.26.65 uses the 1.26.60 data, protocol 2225).
+minecraft-data has no data for the locked BDS yet.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 // Copyright 2026 amatouhake and Endbot contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Probe-only protocol-2193 builders. No product operation imports this module.
+// Probe-only inventory builders. No product operation imports this module.
 import { decodeInventory } from '../src/inventory-sync.js'
 import { createDropTransaction, createSwapTransaction } from '../src/packets.js'
 import { stackSlot } from '../src/stack-requests.js'

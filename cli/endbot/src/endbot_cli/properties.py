@@ -16,6 +16,7 @@ dependencies and the script keeps working standalone. A later task should make
 from __future__ import annotations
 
 import codecs
+import ipaddress
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -63,21 +64,59 @@ def verify_server_properties(path: Path) -> list[str]:
 
 
 def verify_runtime_properties(path: Path, transport: str = DEFAULT_TRANSPORT) -> list[str]:
-    """Require BDS to match the operator's selected transport (separate from safety)."""
+    """Validate the Bot transport and any legacy BDS ``transport`` key.
+
+    BDS 1.26.70 removed the ``transport`` setting together with RakNet: the server is
+    NetherNet-only whether the key is present or not. Instances adopted or updated from an
+    older BDS often still carry ``transport=nethernet``; accept that as inert, but refuse a
+    stale contradictory value so the operator removes it deliberately.
+    """
     if transport not in TRANSPORTS:
-        raise PreflightError(f"unsupported Endbot transport {transport!r}; BDS 1.26.60 accepts only nethernet")
+        raise PreflightError(f"unsupported Endbot transport {transport!r}; Endbot and BDS 1.26.70 are NetherNet-only")
     properties = parse_properties(path)
     actual = properties.get("transport")
-    if actual is None or actual.lower() != transport:
-        detail = (
-            "required property 'transport' is missing"
-            if actual is None
-            else f"transport must be {transport}, found {actual!r}"
-        )
+    if actual is None:
+        return ["PASS no legacy transport line"]
+    if actual.lower() != transport:
         raise PreflightError(
-            f"{detail}; set transport={transport} in {path} to match [server] transport in endbot.toml"
+            f"legacy transport must be absent or {transport}, found {actual!r}; "
+            f"remove the legacy transport line from {path} (BDS 1.26.70 no longer reads it)"
         )
-    return [f"PASS transport={transport}"]
+    return [f"PASS legacy transport={transport} (inert in BDS 1.26.70)"]
+
+
+def direct_signalling_bind_problem(properties: Mapping[str, str]) -> str | None:
+    """Whether ``server-ip`` puts BDS 1.26.70's TCP signalling listener outside IPv4 loopback.
+
+    BDS 1.26.70 uses ``server-ip`` only for that HTTP listener. Endbot's direct
+    NetherNet signalling is deliberately IPv4-loopback-only, so an empty, wildcard or
+    127.0.0.1 bind works and a bind to one LAN/public interface or to IPv6-only
+    loopback does not. ``lan`` signalling does not use the HTTP listener and is the
+    operator's alternative.
+    """
+
+    raw = properties.get("server-ip")
+    if raw is None or raw == "":
+        return None
+    value = raw
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return (
+            f"server-ip {raw!r} is not a raw IPv4 or IPv6 address; BDS 1.26.70 uses it as the TCP "
+            "signalling bind. Clear it, or use 127.0.0.1 or a wildcard address, for direct NetherNet signalling"
+        )
+    mapped = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
+    effective = mapped or address
+    if effective.is_unspecified or effective == ipaddress.IPv4Address("127.0.0.1"):
+        return None
+    return (
+        f"server-ip {raw!r} binds the BDS TCP signalling listener away from loopback; direct NetherNet "
+        "signalling uses 127.0.0.1. Clear server-ip, use 127.0.0.1 or a wildcard address, or set "
+        "nethernet-signalling = 'lan' in endbot.toml"
+    )
 
 
 _LINE_ENDING = re.compile(r"(\r\n|\n|\r)$")

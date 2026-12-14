@@ -33,7 +33,7 @@ from endbot_cli.fsutil import atomic_write_text
 from endbot_cli.instance import InstancePaths
 from endbot_cli.leveldat import LevelDatError, parse_level_dat
 from endbot_cli.processes import _app_dir
-from endbot_cli.properties import PreflightError, parse_properties
+from endbot_cli.properties import PreflightError, direct_signalling_bind_problem, parse_properties
 
 DEFAULT_SERVER_PORT = 19132
 CONTROL_HOST = "127.0.0.1"
@@ -437,6 +437,15 @@ def generate_all(config: EndbotConfig, paths: InstancePaths, server: Path) -> Ge
             "Direct NetherNet signalling requires a readable server.properties with a valid server-port: "
             + "; ".join(messages)
         )
+    if not uses_lan_discovery(config):
+        try:
+            bind_problem = direct_signalling_bind_problem(parse_properties(server / "server.properties"))
+        except (FileNotFoundError, PreflightError, OSError):
+            bind_problem = None
+        if bind_problem is not None:
+            raise ConfigGenerationError(
+                f"Direct NetherNet signalling cannot reach BDS through {server / 'server.properties'}: {bind_problem}"
+            )
     identity = read_server_identity(server) if uses_lan_discovery(config) else None
     runtime_config = generate_runtime_config(paths, config, server_port, identity)
     ensure_endbotd_token(paths)

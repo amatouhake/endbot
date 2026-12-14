@@ -60,8 +60,9 @@ script must still have more than one line when it comes back.
 ## How it works
 
 Read from the vanilla UI in [bedrock-samples](https://github.com/Mojang/bedrock-samples) (`ui/server_form.json`,
-`ui/ui_common.json`, `ui/ui_template_buttons.json`, `ui/settings_sections/settings_common.json`), the same in
-1.26.50.4 and `v1.26.60.5`:
+`ui/ui_common.json`, `ui/ui_template_buttons.json`, `ui/settings_sections/settings_common.json`). In `v1.26.70.3`
+the server-form files are unchanged from `v1.26.60.5`, and the multi-line text-edit elements Endbot inherits keep
+the behavior below:
 
 - `server_form.custom_input` sets **`$max_text_edit_length: 100`** and inherits `common.text_edit_box`, which has no
   `enabled_newline`. That is why a vanilla form input drops line breaks and stops at about 100 characters.
@@ -117,7 +118,7 @@ The offline checks, run before every build:
 
 `--vanilla <dir>` takes a bedrock-samples `resource_pack` directory (fetched by the operator; vanilla UI files may
 contain comments) and confirms that every element in `VANILLA_ELEMENTS` exists in that version. The list was last
-verified against 1.26.60.5.
+verified against 1.26.70.3.
 
 `tests/test_ui_pack.py` runs the offline part in CI: the tracked pack is valid, its marker equals the plugin's, the
 multi-line control binds the form collection, the build is reproducible and named `endbot-ui-<version>.mcpack`,

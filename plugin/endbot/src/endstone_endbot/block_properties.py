@@ -1,10 +1,10 @@
-"""Block properties from minecraft-data 3.119.0, Bedrock 1.26.60. Generated; do not edit.
+"""Block properties from minecraft-data 3.120.0, Bedrock 1.26.70. Generated; do not edit.
 
 Regenerate with `python scripts/generate_block_properties.py` (see that script).
 """
 
-MINECRAFT_DATA_VERSION = '3.119.0'
-BEDROCK_DATA_VERSION = '1.26.60'
+MINECRAFT_DATA_VERSION = '3.120.0'
+BEDROCK_DATA_VERSION = '1.26.70'
 
 # Light passes (`transparent`): air, liquids, plants, leaves, glass, ice and partial shapes such as slabs, stairs,
 # fences, walls, panes and bars. A player sees the blocks around them, so `blocks` lists what touches them.
@@ -103,6 +103,7 @@ SEE_THROUGH = frozenset({
     'minecraft:brick_slab',
     'minecraft:brick_stairs',
     'minecraft:brick_wall',
+    'minecraft:brittle_ice',
     'minecraft:brown_candle',
     'minecraft:brown_candle_cake',
     'minecraft:brown_carpet',
@@ -122,6 +123,9 @@ SEE_THROUGH = frozenset({
     'minecraft:cactus',
     'minecraft:cactus_flower',
     'minecraft:cake',
+    'minecraft:calcite_slab',
+    'minecraft:calcite_stairs',
+    'minecraft:calcite_wall',
     'minecraft:calibrated_sculk_sensor',
     'minecraft:campfire',
     'minecraft:candle',
@@ -258,7 +262,6 @@ SEE_THROUGH = frozenset({
     'minecraft:diorite_slab',
     'minecraft:diorite_stairs',
     'minecraft:diorite_wall',
-    'minecraft:disc_press',
     'minecraft:dragon_egg',
     'minecraft:dragon_head',
     'minecraft:dried_ghast',
@@ -531,6 +534,9 @@ SEE_THROUGH = frozenset({
     'minecraft:oxidized_cut_copper_slab',
     'minecraft:oxidized_cut_copper_stairs',
     'minecraft:oxidized_lightning_rod',
+    'minecraft:packed_ice_brick_slab',
+    'minecraft:packed_ice_brick_stairs',
+    'minecraft:packed_ice_brick_wall',
     'minecraft:pale_hanging_moss',
     'minecraft:pale_moss_carpet',
     'minecraft:pale_oak_button',
@@ -578,6 +584,12 @@ SEE_THROUGH = frozenset({
     'minecraft:polished_blackstone_slab',
     'minecraft:polished_blackstone_stairs',
     'minecraft:polished_blackstone_wall',
+    'minecraft:polished_calcite_brick_slab',
+    'minecraft:polished_calcite_brick_stairs',
+    'minecraft:polished_calcite_brick_wall',
+    'minecraft:polished_calcite_slab',
+    'minecraft:polished_calcite_stairs',
+    'minecraft:polished_calcite_wall',
     'minecraft:polished_cinnabar_slab',
     'minecraft:polished_cinnabar_stairs',
     'minecraft:polished_cinnabar_wall',
@@ -686,6 +698,9 @@ SEE_THROUGH = frozenset({
     'minecraft:smooth_sandstone_stairs',
     'minecraft:smooth_stone_slab',
     'minecraft:sniffer_egg',
+    'minecraft:snow_brick_slab',
+    'minecraft:snow_brick_stairs',
+    'minecraft:snow_brick_wall',
     'minecraft:snow_layer',
     'minecraft:soul_campfire',
     'minecraft:soul_fire',
@@ -1166,6 +1181,9 @@ PARTIAL_SHAPE = frozenset({
     'minecraft:brown_wool_slab',
     'minecraft:brown_wool_stairs',
     'minecraft:cake',
+    'minecraft:calcite_slab',
+    'minecraft:calcite_stairs',
+    'minecraft:calcite_wall',
     'minecraft:calibrated_sculk_sensor',
     'minecraft:campfire',
     'minecraft:candle',
@@ -1401,6 +1419,9 @@ PARTIAL_SHAPE = frozenset({
     'minecraft:oxidized_cut_copper_slab',
     'minecraft:oxidized_cut_copper_stairs',
     'minecraft:oxidized_lightning_rod',
+    'minecraft:packed_ice_brick_slab',
+    'minecraft:packed_ice_brick_stairs',
+    'minecraft:packed_ice_brick_wall',
     'minecraft:pale_moss_carpet',
     'minecraft:pale_oak_door',
     'minecraft:pale_oak_fence',
@@ -1431,6 +1452,12 @@ PARTIAL_SHAPE = frozenset({
     'minecraft:polished_blackstone_slab',
     'minecraft:polished_blackstone_stairs',
     'minecraft:polished_blackstone_wall',
+    'minecraft:polished_calcite_brick_slab',
+    'minecraft:polished_calcite_brick_stairs',
+    'minecraft:polished_calcite_brick_wall',
+    'minecraft:polished_calcite_slab',
+    'minecraft:polished_calcite_stairs',
+    'minecraft:polished_calcite_wall',
     'minecraft:polished_cinnabar_slab',
     'minecraft:polished_cinnabar_stairs',
     'minecraft:polished_cinnabar_wall',
@@ -1507,6 +1534,9 @@ PARTIAL_SHAPE = frozenset({
     'minecraft:smooth_sandstone_stairs',
     'minecraft:smooth_stone_slab',
     'minecraft:sniffer_egg',
+    'minecraft:snow_brick_slab',
+    'minecraft:snow_brick_stairs',
+    'minecraft:snow_brick_wall',
     'minecraft:snow_layer',
     'minecraft:soul_campfire',
     'minecraft:soul_lantern',

@@ -45,8 +45,8 @@ test('server teleport rotation can synchronize subsequent client input', () => {
 
 const require = createRequire(import.meta.url)
 const { createDeserializer, createSerializer } = require('bedrock-protocol/src/transforms/serializer')
-const serializer = createSerializer('1.26.60')
-const deserializer = createDeserializer('1.26.60')
+const serializer = createSerializer('1.26.70')
+const deserializer = createDeserializer('1.26.70')
 
 function serializeInputFlags (state) {
   const inputData = []
@@ -112,7 +112,7 @@ test('sneak holds down-state flags across ticks and releases cleanly', () => {
   assert.deepEqual(serializeInputFlags(inputs.step()), [])
 })
 
-test('use transaction serializes with the upstream 1.26.51 schema', () => {
+test('use transaction serializes with the upstream 1.26.70 schema', () => {
   const heldItem = {
     network_id: 882,
     count: 1,
@@ -130,7 +130,7 @@ test('use transaction serializes with the upstream 1.26.51 schema', () => {
   assert.equal(decoded.params.transaction.transaction_data.held_item.stack_id, 34)
 })
 
-test('item release transaction serializes with the upstream 1.26.51 schema', () => {
+test('item release transaction serializes with the upstream 1.26.70 schema', () => {
   const heldItem = {
     network_id: 882,
     count: 1,
@@ -150,7 +150,7 @@ test('item release transaction serializes with the upstream 1.26.51 schema', () 
   assert.deepEqual(decoded.transaction_data.head_pos, { x: 1, y: 65.62000274658203, z: 2 })
 })
 
-test('entity attack transaction serializes with the upstream 1.26.51 schema', () => {
+test('entity attack transaction serializes with the upstream 1.26.70 schema', () => {
   const packet = createAttackTransaction({
     runtimeId: 7n,
     hotbarSlot: 0,

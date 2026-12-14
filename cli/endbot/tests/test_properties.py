@@ -8,6 +8,7 @@ from pathlib import Path
 
 from endbot_cli.properties import (
     PreflightError,
+    direct_signalling_bind_problem,
     edit_properties,
     parse_properties,
     verify_runtime_properties,
@@ -39,30 +40,50 @@ class PropertiesTests(unittest.TestCase):
         with self.assertRaisesRegex(PreflightError, "allow-cheats"):
             verify_server_properties(self.path)
 
-    def test_transport_nethernet_passes(self) -> None:
-        self.path.write_text("transport=nethernet\n", encoding="utf-8")
-        self.assertEqual(verify_runtime_properties(self.path), ["PASS transport=nethernet"])
+    def test_bds_12670_has_no_transport_setting(self) -> None:
+        self.path.write_text("online-mode=true\n", encoding="utf-8")
+        self.assertEqual(verify_runtime_properties(self.path), ["PASS no legacy transport line"])
 
-    def test_raknet_is_refused_because_bds_accepts_only_nethernet(self) -> None:
+    def test_legacy_nethernet_transport_passes_as_inert(self) -> None:
+        self.path.write_text("transport=nethernet\n", encoding="utf-8")
+        self.assertEqual(
+            verify_runtime_properties(self.path),
+            ["PASS legacy transport=nethernet (inert in BDS 1.26.70)"],
+        )
+
+    def test_legacy_raknet_transport_is_refused_with_removal_hint(self) -> None:
         self.path.write_text("transport=raknet\nserver-port=20000\n", encoding="utf-8")
-        with self.assertRaisesRegex(PreflightError, "transport must be nethernet"):
+        with self.assertRaisesRegex(PreflightError, "remove the legacy transport line"):
             verify_runtime_properties(self.path)
-        with self.assertRaisesRegex(PreflightError, "accepts only nethernet"):
+
+    def test_runtime_transport_still_accepts_only_nethernet(self) -> None:
+        self.path.write_text("online-mode=true\n", encoding="utf-8")
+        with self.assertRaisesRegex(PreflightError, "NetherNet-only"):
             verify_runtime_properties(self.path, "raknet")
 
-    def test_transport_is_case_insensitive(self) -> None:
+    def test_legacy_transport_is_case_insensitive(self) -> None:
         self.path.write_text("transport=NetherNet\n", encoding="utf-8")
-        self.assertEqual(verify_runtime_properties(self.path), ["PASS transport=nethernet"])
+        self.assertEqual(
+            verify_runtime_properties(self.path),
+            ["PASS legacy transport=nethernet (inert in BDS 1.26.70)"],
+        )
 
-    def test_missing_transport_fails_with_fix_hint(self) -> None:
-        self.path.write_text("online-mode=true\n", encoding="utf-8")
-        with self.assertRaisesRegex(PreflightError, "transport.*nethernet"):
-            verify_runtime_properties(self.path)
+    def test_direct_signalling_bind_accepts_empty_loopback_and_wildcard(self) -> None:
+        for value in (None, "", "127.0.0.1", "0.0.0.0", "::", "[::]", "::ffff:127.0.0.1"):
+            with self.subTest(value=value):
+                properties = {} if value is None else {"server-ip": value}
+                self.assertIsNone(direct_signalling_bind_problem(properties))
 
-    def test_wrong_transport_fails_with_fix_hint(self) -> None:
-        self.path.write_text("transport=raknet\n", encoding="utf-8")
-        with self.assertRaisesRegex(PreflightError, "transport must be nethernet"):
-            verify_runtime_properties(self.path)
+    def test_direct_signalling_bind_refuses_a_non_loopback_or_invalid_address(self) -> None:
+        for value in ("192.0.2.10", "127.0.0.2", "2001:db8::10", "::1", "[::1]", "localhost"):
+            with self.subTest(value=value):
+                problem = direct_signalling_bind_problem({"server-ip": value})
+                self.assertIsNotNone(problem)
+                self.assertIn("server-ip", problem)
+                if value == "localhost":
+                    self.assertIn("raw IPv4 or IPv6", problem)
+                else:
+                    self.assertIn("nethernet-signalling = 'lan'", problem)
 
     def test_malformed_lines_fail(self) -> None:
         self.path.write_text("online-mode=true\nallow-cheats\n", encoding="utf-8")

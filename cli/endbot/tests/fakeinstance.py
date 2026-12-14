@@ -34,7 +34,6 @@ control-port = {control_port}
 SERVER_PROPERTIES = """\
 online-mode=true
 allow-cheats=false
-transport=nethernet
 level-name=world
 """
 
@@ -52,7 +51,7 @@ level-name=world
 def build_bds_dir(
     server: Path,
     *,
-    version: str | None = "26.65",
+    version: str | None = "26.70",
     properties: str | None = SERVER_PROPERTIES,
     executable: bool = True,
     packs: bool = True,
@@ -80,7 +79,7 @@ def build_bds_dir(
     return server
 
 
-def simulate_bds_download(server: Path, version: str = "26.65") -> Path:
+def simulate_bds_download(server: Path, version: str = "26.70") -> Path:
     """What Endstone's ``_download`` leaves behind (fresh files plus version.txt).
 
     Like the real step, an existing ``server.properties`` keeps its values.

@@ -118,7 +118,7 @@ class UpdateTestCase(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.paths = InstancePaths.for_root(self.root)
         self.lock = load_lock()
-        build_bds_dir(self.root / "server", version="26.65", worlds=True)
+        build_bds_dir(self.root / "server", version="26.70", worlds=True)
         self.paths.endbot_toml.parent.mkdir(exist_ok=True)
         self.paths.endbot_toml.write_text(
             "[server]\npath = 'server'\n[controllers]\ngamertags = []\n[runtime]\ncontrol-port = 19142\n",
@@ -324,7 +324,7 @@ class DoctorGateTests(UpdateTestCase):
 class BdsChangeTests(UpdateTestCase):
     def test_bds_version_mismatch_triggers_backup_and_install_step(self) -> None:
         doctor = FakeDoctor(
-            (1, ["FAIL bds-version: version.txt says '26.65' but endstone.lock locks '26.99.1'"]),
+            (1, ["FAIL bds-version: version.txt says '26.70' but endstone.lock locks '26.99.1'"]),
             (0, ["PASS bds-version: matching locked BDS"]),
         )
         acquire = RecordingAcquire()
@@ -366,7 +366,7 @@ class BdsChangeTests(UpdateTestCase):
         self.assertIn("BDS was restored to the old version", out)
         self.assertEqual(file_bytes(self.root / "server"), before)
         self.assertFalse((self.root / "server" / "new-bds.dll").exists())
-        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.65")
+        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.70")
         self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
         self.assertFalse((self.root / "app" / "0.2.0").exists())
         self.assertTrue((self.root / "app" / ".staging-0.2.0").is_dir())
@@ -403,7 +403,7 @@ class BdsChangeTests(UpdateTestCase):
         self.assertTrue((self.root / "server" / "worlds" / "world" / "written-during-acquisition.tmp").is_file())
         self.assertEqual(log.read_text(encoding="utf-8"), "new log\n")
         self.assertFalse((self.root / "server" / "new-bds.dll").exists())
-        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.65")
+        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.70")
 
     def test_recheck_raising_restores_the_old_bds(self) -> None:
         before = file_bytes(self.root / "server")

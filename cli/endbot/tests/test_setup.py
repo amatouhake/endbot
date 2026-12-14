@@ -321,6 +321,25 @@ class ApplyTests(SetupTestCase):
         self.assertEqual(acquire.calls, [])
         self.assertFalse(self.paths.endbot_toml.exists())
 
+    def test_non_utf8_server_properties_fails_the_plan_instead_of_crashing(self) -> None:
+        latin1 = "online-mode=true\nallow-cheats=false\nserver-name=Caf\u00e9\n".encode("latin-1")
+        server = build_bds_dir(self.root / "existing")
+        (server / "server.properties").write_bytes(latin1)
+        code, out, _err = self.run_setup(**self.existing_args(server))
+        self.assertEqual(code, 0, out)  # a plan preview reports FAIL items and exits 0
+        self.assertIn("is not valid UTF-8", out)
+        self.assertIn("nothing was changed", out)
+
+        fresh = self.root / "server"
+        fresh.mkdir()
+        (fresh / "server.properties").write_bytes(latin1)
+        acquire = RecordingAcquire()
+        code, out, _err = self.run_setup(fresh=True, existing=None, gamertags=[], apply=True, acquire_bds=acquire)
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not valid UTF-8", out)
+        self.assertEqual(acquire.calls, [])
+        self.assertFalse(self.paths.endbot_toml.exists())
+
     def test_existing_transport_mismatch_refuses_without_editing(self) -> None:
         server = build_bds_dir(self.root / "server")
         before = (server / "server.properties").read_bytes()

@@ -232,6 +232,8 @@ def compute_setup_plan(
         if properties_path.is_file():
             try:
                 _plan_signalling_bind(properties_path, parse_properties(properties_path), failures)
+            except UnicodeDecodeError:
+                failures.append(f"{properties_path} is not valid UTF-8; save it as UTF-8 before setup")
             except (PreflightError, OSError):
                 pass  # the safety edit and its verification report an unreadable file
     else:
@@ -253,6 +255,8 @@ def compute_setup_plan(
                     "and remove a contradictory legacy transport line yourself first "
                     "(Endbot never silently changes an existing server's settings)"
                 )
+            except UnicodeDecodeError:
+                failures.append(f"{properties_path} is not valid UTF-8; save it as UTF-8 before adopting this server")
             except OSError as error:
                 failures.append(f"{properties_path} cannot be read: {error}; fix the file permissions")
             else:

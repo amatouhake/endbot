@@ -285,6 +285,61 @@ class ApplyTests(SetupTestCase):
         self.assertFalse(self.paths.endbot_toml.exists())
         self.assertEqual((server / "server.properties").read_bytes(), original)
 
+    def test_existing_lan_server_ip_is_refused_before_anything_is_written(self) -> None:
+        server = build_bds_dir(
+            self.root / "server",
+            version="26.50",
+            properties="online-mode=true\nallow-cheats=false\nserver-ip=192.168.1.10\nlevel-name=world\n",
+        )
+        original = (server / "server.properties").read_bytes()
+        acquire = RecordingAcquire()
+        code, out, _err = self.run_setup(**self.existing_args(server, apply=True, acquire_bds=acquire))
+        self.assertEqual(code, 1)
+        self.assertIn("server-ip '192.168.1.10'", out)
+        self.assertEqual(acquire.calls, [])
+        self.assertFalse(self.paths.endbot_toml.exists())
+        self.assertEqual((server / "server.properties").read_bytes(), original)
+
+    def test_existing_loopback_or_wildcard_server_ip_is_adopted(self) -> None:
+        for value in ("127.0.0.1", "0.0.0.0", "::"):
+            with self.subTest(server_ip=value):
+                server = build_bds_dir(
+                    self.root / f"server-{value.replace(':', 'x')}",
+                    properties=f"online-mode=true\nallow-cheats=false\nserver-ip={value}\nlevel-name=world\n",
+                )
+                code, out, _err = self.run_setup(**self.existing_args(server))
+                self.assertEqual(code, 0, out)
+
+    def test_fresh_with_a_lan_server_ip_already_in_place_is_refused(self) -> None:
+        server = self.root / "server"
+        server.mkdir()
+        (server / "server.properties").write_text("server-ip=10.0.0.5\n", encoding="utf-8")
+        acquire = RecordingAcquire()
+        code, out, _err = self.run_setup(fresh=True, existing=None, gamertags=[], apply=True, acquire_bds=acquire)
+        self.assertEqual(code, 1)
+        self.assertIn("server-ip '10.0.0.5'", out)
+        self.assertEqual(acquire.calls, [])
+        self.assertFalse(self.paths.endbot_toml.exists())
+
+    def test_non_utf8_server_properties_fails_the_plan_instead_of_crashing(self) -> None:
+        latin1 = "online-mode=true\nallow-cheats=false\nserver-name=Caf\u00e9\n".encode("latin-1")
+        server = build_bds_dir(self.root / "existing")
+        (server / "server.properties").write_bytes(latin1)
+        code, out, _err = self.run_setup(**self.existing_args(server))
+        self.assertEqual(code, 0, out)  # a plan preview reports FAIL items and exits 0
+        self.assertIn("is not valid UTF-8", out)
+        self.assertIn("nothing was changed", out)
+
+        fresh = self.root / "server"
+        fresh.mkdir()
+        (fresh / "server.properties").write_bytes(latin1)
+        acquire = RecordingAcquire()
+        code, out, _err = self.run_setup(fresh=True, existing=None, gamertags=[], apply=True, acquire_bds=acquire)
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not valid UTF-8", out)
+        self.assertEqual(acquire.calls, [])
+        self.assertFalse(self.paths.endbot_toml.exists())
+
     def test_existing_transport_mismatch_refuses_without_editing(self) -> None:
         server = build_bds_dir(self.root / "server")
         before = (server / "server.properties").read_bytes()

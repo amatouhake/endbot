@@ -24,7 +24,13 @@ from endbot_cli.allowlist import AllowlistError, add_gamertags, missing_gamertag
 from endbot_cli.backup import EXECUTABLE_NAMES, BackupEntry, collect_backup_entries, create_backup, describe_entries
 from endbot_cli.bds import BdsError, run_install
 from endbot_cli.commands import first_start_tolerable
-from endbot_cli.config import DEFAULT_CONTROL_PORT, DEFAULT_LANGUAGE, DEFAULT_TRANSPORT, TRANSPORTS
+from endbot_cli.config import (
+    DEFAULT_CONTROL_PORT,
+    DEFAULT_LANGUAGE,
+    DEFAULT_NETHERNET_SIGNALLING,
+    DEFAULT_TRANSPORT,
+    TRANSPORTS,
+)
 from endbot_cli.doctor import FAIL, WARN, DoctorContext, check_world, run_doctor
 from endbot_cli.fsutil import atomic_write_text
 from endbot_cli.instance import InstancePaths
@@ -33,6 +39,7 @@ from endbot_cli.lock import LockData, LockError, compare_bds_versions, load_lock
 from endbot_cli.processes import ToolchainError, resolve_python
 from endbot_cli.properties import (
     PreflightError,
+    direct_signalling_bind_problem,
     edit_properties,
     parse_properties,
     verify_runtime_properties,
@@ -148,6 +155,23 @@ def plan_bds(server: Path, lock: LockData) -> BdsPlan:
     return BdsPlan(BDS_DOWNLOAD, (message,))
 
 
+def _plan_signalling_bind(properties_path: Path, properties: Mapping[str, str], failures: list[str]) -> None:
+    """Refuse, before anything is written, a ``server-ip`` the default direct signalling cannot reach.
+
+    Setup writes no ``nethernet-signalling``, so the instance uses the default; doctor and config generation
+    refuse the same bind after setup has already created ``endbot.toml``, which setup then never retries.
+    """
+
+    if DEFAULT_NETHERNET_SIGNALLING != "direct":
+        return
+    problem = direct_signalling_bind_problem(properties)
+    if problem is not None:
+        failures.append(
+            f"{properties_path}: {problem}. Fix server-ip yourself first "
+            "(Endbot never silently changes an existing server's settings)"
+        )
+
+
 def compute_setup_plan(
     paths: InstancePaths,
     *,
@@ -205,6 +229,13 @@ def compute_setup_plan(
             warnings.append(
                 f"{server / 'worlds'} already exists; --fresh assumes a new server (use --existing to adopt)"
             )
+        if properties_path.is_file():
+            try:
+                _plan_signalling_bind(properties_path, parse_properties(properties_path), failures)
+            except UnicodeDecodeError:
+                failures.append(f"{properties_path} is not valid UTF-8; save it as UTF-8 before setup")
+            except (PreflightError, OSError):
+                pass  # the safety edit and its verification report an unreadable file
     else:
         if not server.is_dir():
             pass  # already failed above
@@ -224,6 +255,8 @@ def compute_setup_plan(
                     "and remove a contradictory legacy transport line yourself first "
                     "(Endbot never silently changes an existing server's settings)"
                 )
+            except UnicodeDecodeError:
+                failures.append(f"{properties_path} is not valid UTF-8; save it as UTF-8 before adopting this server")
             except OSError as error:
                 failures.append(f"{properties_path} cannot be read: {error}; fix the file permissions")
             else:
@@ -231,6 +264,7 @@ def compute_setup_plan(
                     f"keep {properties_path} unchanged "
                     "(verified online-mode=true, allow-cheats=false and no contradictory legacy transport line)"
                 )
+                _plan_signalling_bind(properties_path, properties, failures)
             world = check_world(server, properties)
             if world.status == FAIL:
                 failures.append(f"world check: {world.message}")

@@ -78,6 +78,24 @@ class FlakyControl(FakeControl):
         return super().request(operation, **parameters)
 
 
+class DownControl(FakeControl):
+    """A runtime that never answers: every request advances the fake clock by ``block``, then raises."""
+
+    def __init__(self, clock, block=10.0, timeout=10.0):
+        super().__init__()
+        self.timeout = timeout
+        self.profiles_calls = 0
+        self._clock = clock
+        self._block = block
+
+    def request(self, operation, **parameters):
+        self.calls.append((operation, parameters))
+        if operation == "profiles":
+            self.profiles_calls += 1
+        self._clock.sleep(self._block)
+        raise RuntimeControlError("unavailable", "runtime unavailable: timed out")
+
+
 class CountingRunner:
     def __init__(self):
         self._condition = threading.Condition()
@@ -454,7 +472,40 @@ class EndbotServiceTests(ServiceHarness):
                     if level == "warning" and "Bot ownership reconciliation skipped" in message]
         self.assertEqual(warnings, [("Bot ownership reconciliation skipped: runtime profiles unavailable "
                                      "(RuntimeControlError: runtime unavailable: timed out)")])
-        self.assertLessEqual(clock.now, service_module.RECONCILE_WAIT_SECONDS)
+        self.assertLessEqual(clock.now, service_module.PRE_LINK_RUNTIME_SECONDS)
+
+    def test_a_dead_runtime_spends_one_start_budget_across_reconciliation_and_recovery(self):
+        clock = FakeClock()
+        self.control = DownControl(clock, block=10.0, timeout=10.0)
+        self.service.close()
+        self.logs.clear()
+        steve, alex = "00000000-0000-4000-8000-000000000201", "00000000-0000-4000-8000-000000000202"
+        OwnershipStore(self.root / "ownership.json", bots_default="private").record_pending_bot(
+            "Miner", Principal("player", name="Alice", xuid=OWNER, player_id=ALICE))
+        (self.root / "endbotd-runs.json").write_text(json.dumps({"version": 1, "runs": [
+            {"run": "r1", "name": "miner",
+             "owner": {"playerId": ALICE, "xuid": OWNER, "name": "Alice", "language": "en"},
+             "channels": [{"identityId": steve, "channel": "mine", "name": "Steve", "loopId": "loop-1"}]},
+            {"run": "r2", "name": "patrol",
+             "owner": {"playerId": None, "xuid": None, "name": "console", "language": "en"},
+             "channels": [{"identityId": alex, "channel": "attack", "name": "Alex", "loopId": None}]},
+        ]}), encoding="utf-8")
+        self.start_service(clock=clock.monotonic, sleep=clock.sleep)
+        # Checked first: the running poll keeps retrying the deferred stops and advancing the clock.
+        self.assertLessEqual(clock.now, service_module.PRE_LINK_RUNTIME_SECONDS)
+        self.assertEqual(self.control.profiles_calls, 1)
+        self.assertFalse(any(operation in {"move", "action", "flag", "mine", "stop", "groupInputBatch"}
+                             for operation, _ in self.control.calls))
+        stopping = self.service._inputs.stopping()
+        self.assertEqual({item["channel"] for item in stopping["r1"]}, {"mine"})
+        self.assertEqual({item["channel"] for item in stopping["r2"]}, {"attack"})
+        recorded = json.loads((self.root / "endbotd-runs.json").read_text(encoding="utf-8"))["runs"]
+        self.assertEqual(sorted(run["run"] for run in recorded), ["r1", "r2"])
+        self.assertTrue(all(channel.get("stopping") for run in recorded for channel in run["channels"]))
+        self.assertIn(("warning", ("Script miner (r1): input cleanup failed: stop deferred: "
+                                   "the runtime did not answer during start-up")), self.logs)
+        self.assertIn(("warning", ("Script patrol (r2): input cleanup failed: stop deferred: "
+                                   "the runtime did not answer during start-up")), self.logs)
 
     def test_a_non_unavailable_runtime_error_skips_reconciliation_without_retrying(self):
         self.control = FlakyControl([RuntimeControlError("protocol", "runtime returned an invalid response")])

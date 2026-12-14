@@ -55,9 +55,10 @@ POLL_SECONDS = 0.2
 WORLD_SECONDS = 8.0
 DELIVERY_SECONDS = 5.0
 CLOSE_SECONDS = 10.0
-# The runtime can be briefly busy right after reporting ready; this is the worst-case total wait for it and
-# must leave room inside the supervisor's 30 s wait for endbotd_ready (cli/endbot/src/endbot_cli/supervisor.py).
-RECONCILE_WAIT_SECONDS = 25.0
+# The whole pre-link runtime wait (ownership reconciliation and stopping the inputs an unclean exit
+# left); it must leave room inside the supervisor's 30 s wait for endbotd_ready for everything else
+# start() does (cli/endbot/src/endbot_cli/supervisor.py).
+PRE_LINK_RUNTIME_SECONDS = 25.0
 RECONCILE_RETRY_SECONDS = 0.5
 # Why the runs a previous endbotd left have ended (docs/ENDBOTD.md P6).
 RESTARTED = "Endbot service restarted"
@@ -75,6 +76,12 @@ class _Sender:
 
     def send_message(self, message: str) -> None:
         self._service.deliver_now(self.to, [message])
+
+
+def _control_timeout(control) -> float:
+    """The request timeout a control client applies; anything else is treated as instant."""
+    timeout = getattr(control, "timeout", 0.0)
+    return timeout if isinstance(timeout, (int, float)) else 0.0
 
 
 class _LocalBridge:
@@ -151,9 +158,11 @@ class EndbotService:
         self.web_api = None
         self._delivery = ThreadPoolExecutor(max_workers=1, thread_name_prefix="endbotd-delivery")
         self._closed = threading.Event()
-        # Injectable for tests: the start-up reconciliation wait measures itself with these.
+        # Injectable for tests: the start-up runtime wait measures itself with these.
         self._clock = time.monotonic
         self._sleep = time.sleep
+        # Set when the runtime proves unreachable during start-up; recovery defers its stops.
+        self._runtime_unavailable = False
         if control is None:
             control = RuntimeControlClient(config.runtime_host, config.runtime_port, config.runtime_token_file,
                                            timeout=config.runtime_timeout)
@@ -257,8 +266,10 @@ class EndbotService:
         self.triggers.grants_changed()
 
     def start(self) -> EndbotService:
-        self._reconcile_ownership()
-        self._recover()
+        # One budget for every runtime call before the link opens: reconciliation, then recovery.
+        deadline = self._clock() + PRE_LINK_RUNTIME_SECONDS
+        self._reconcile_ownership(deadline)
+        self._recover(deadline)
         self.triggers.start()
         self._inputs.on_change = self.scripts.on_runs_changed = self._record_runs
         self.link.start()
@@ -382,7 +393,7 @@ class EndbotService:
     def _record_runs(self) -> None:
         self.journal.write(self._journal_runs())
 
-    def _reconcile_ownership(self) -> None:
+    def _reconcile_ownership(self, deadline: float) -> None:
         """Resolve crashed creates and remove ownership entries whose Bot or Group is gone.
 
         Legacy unowned items have no entry, so reconciliation never claims or removes the items themselves.
@@ -397,15 +408,14 @@ class EndbotService:
             return
         profiles = None
         if "bots" in work:
-            deadline = self._clock() + RECONCILE_WAIT_SECONDS
-            attempt_timeout = getattr(self._runtime_control, "timeout", 0.0)
-            if not isinstance(attempt_timeout, (int, float)):
-                attempt_timeout = 0.0
+            attempt_timeout = _control_timeout(self._runtime_control)
+            # Journaled runs still need one control timeout to stop their inputs in _recover.
+            reserved = attempt_timeout if self._journaled else 0.0
             failure = None
             waiting_logged = False
             attempts = 0
             # The first attempt always runs; a later one starts only if it can finish inside the budget.
-            while attempts == 0 or self._clock() + attempt_timeout <= deadline:
+            while attempts == 0 or self._clock() + attempt_timeout <= deadline - reserved:
                 attempts += 1
                 try:
                     profiles = bot_profiles(self._runtime_control)
@@ -415,7 +425,7 @@ class EndbotService:
                     failure = error
                     # Only an unreachable runtime is worth retrying; anything else is final.
                     if (not isinstance(error, RuntimeControlError) or error.code != "unavailable"
-                            or self._clock() + attempt_timeout > deadline):
+                            or self._clock() + attempt_timeout > deadline - reserved):
                         break
                     if not waiting_logged:
                         self._log("info", f"Bot ownership reconciliation waiting for the runtime: {error}")
@@ -424,6 +434,8 @@ class EndbotService:
             if failure is not None:
                 self._log("warning", f"Bot ownership reconciliation skipped: runtime profiles unavailable "
                                      f"({type(failure).__name__}: {failure})")
+                self._runtime_unavailable = (isinstance(failure, RuntimeControlError)
+                                             and failure.code == "unavailable")
         if profiles is not None:
             by_name = {}
             identities = set()
@@ -469,17 +481,26 @@ class EndbotService:
             self._log("error", f"Dangling Group ownership entries could not be removed: "
                                f"{type(error).__name__}: {error}")
 
-    def _recover(self) -> None:
+    def _recover(self, deadline: float) -> None:
         """End the runs an unclean exit left: stop their channels, log each, and queue the owners' notices."""
         runs, self._journaled = self._journaled, []
+        attempt_timeout = _control_timeout(self._runtime_control)
         for run in runs:
             name = strip_colors(run["name"]).translate(_CONTROLS)
             self._run_records[run["run"]] = {"name": run["name"], "owner": dict(run["owner"])}
             self._inputs.adopt(run["run"], run["channels"])
-            try:
-                failures = self._inputs.cleanup(run["run"])
-            except Exception as error:  # noqa: BLE001 - a recovery failure must not stop endbotd's start
-                failures = [f"{type(error).__name__}: {error}"]
+            if self._runtime_unavailable or self._clock() + attempt_timeout > deadline:
+                # Do not pay a dead runtime's timeout per run; the stops retry on the ordinary poll.
+                self._inputs.defer(run["run"])
+                failures = ["stop deferred: the runtime did not answer during start-up"]
+            else:
+                try:
+                    failures = self._inputs.cleanup(run["run"])
+                except Exception as error:  # noqa: BLE001 - a recovery failure must not stop endbotd's start
+                    failures = [f"{type(error).__name__}: {error}"]
+                if self._inputs.last_unavailable is not None:
+                    # The next runs would only spend another control timeout on a dead runtime.
+                    self._runtime_unavailable = True
             self._log("info", tr("en", "Script {name} ({run}) ended: {reason}", name=name, run=run["run"],
                                  reason=RESTARTED))
             if failures:

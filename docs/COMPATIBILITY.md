@@ -55,8 +55,9 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
   round-trip under 2259, while product inventory writes use legacy transactions. `virtual_container_open` and
   `virtual_container_close` were added beside the legacy container packets and need live observation, but Endbot has
   no product container-UI transaction path. These are reasons for the live gate, not evidence of failure.
-- Upstream 0.11.17 also adds connection throttling, login progress timeouts and packet limits. Loopback addresses are
-  exempt from the connection throttle, but multi-Bot concurrent login still belongs in the live gate.
+- Upstream 0.11.17 also adds connection throttling, login progress timeouts and packet limits. The throttle keys on
+  the remote ICE candidate, which is never a loopback one: every Bot presents this PC's LAN address, so the runtime
+  spaces Bot logins one at a time, `connection-throttle` + 1 s apart, rather than relying on the exemption.
 - Upstream 0.11.17 also fixes the Linux direct-signalling listener so a closed connection in TIME-WAIT no longer
   blocks a quick restart; Endbot's 75-second pre-start wait was removed with the move.
 

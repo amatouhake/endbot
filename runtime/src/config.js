@@ -27,6 +27,17 @@ export function nethernetSignalling (value = 'lan') {
   return value
 }
 
+// The effective `[settings] connection-throttle` from <server>/endstone.toml,
+// derived by the CLI (0 when the setting disables it or endgate is on).
+// Absent keeps Endstone's generated default so an older CLI's runtime config
+// still gets the spacing BDS applies anyway.
+export function connectionThrottleMs (value = 4000) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error('Endbot connectionThrottleMs must be a non-negative integer of milliseconds')
+  }
+  return value
+}
+
 export function loadConfig (filename) {
   const root = path.dirname(path.resolve(filename))
   const value = JSON.parse(fs.readFileSync(filename, 'utf8'))
@@ -64,6 +75,7 @@ export function loadConfig (filename) {
     levelName: value.levelName,
     discoveryTimeoutMs: value.discoveryTimeoutMs ?? 8_000,
     connectTimeoutMs: value.connectTimeoutMs ?? 15_000,
+    connectionThrottleMs: connectionThrottleMs(value.connectionThrottleMs),
     chunkRadius: botChunkRadius(value.chunkRadius),
     localAuthIssuer: value.localAuthIssuer ?? 'endbot://local-bot',
     localAuthAudience: value.localAuthAudience ?? 'endstone://local-bot',

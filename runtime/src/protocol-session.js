@@ -80,6 +80,7 @@ export class BedrockSession extends EventEmitter {
     this.itemPalette = new Map()
     this.closeEmitted = false
     this.transportClosed = false
+    this.transportUpEmitted = false
     this.spawned = false
     this.respawnPending = false
     this.respawnReadySent = false
@@ -188,6 +189,26 @@ export class BedrockSession extends EventEmitter {
     // Upstream's initial chunk request reads this property, not an option.
     this.client.viewDistance = this.chunkRadius
     this.#wireClient()
+    // BDS records a new connection for this address the moment the NetherNet
+    // RTC pair finishes ICE. Upstream marks that instant itself: onConnected
+    // moves the client to Connecting (status 1) right before the login goes
+    // out. The lifecycle's login gate anchors its connection-throttle spacing
+    // on this emit; nothing earlier is visible to BDS.
+    const CLIENT_STATUS_CONNECTING = 1
+    const markTransportUp = () => {
+      if (!this.transportUpEmitted) {
+        this.transportUpEmitted = true
+        this.emit('transportUp')
+      }
+    }
+    const onStatus = status => {
+      if (status >= CLIENT_STATUS_CONNECTING) {
+        this.client.off('status', onStatus)
+        markTransportUp()
+      }
+    }
+    if (this.client.status >= CLIENT_STATUS_CONNECTING) markTransportUp()
+    else this.client.on('status', onStatus)
     return await new Promise((resolve, reject) => {
       let settled = false
       // Upstream's connect timeout covers only the transport handshake. Once it

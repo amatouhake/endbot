@@ -84,6 +84,15 @@ What it does, in order:
 7. Starts the runtime, then endbotd, then Endstone/BDS, each after the previous one reports ready.
 8. Bots that were online when the server last stopped reconnect.
 
+Bots log in one at a time, each at least `connection-throttle` + 1 s after the previous Bot's transport came up:
+Endstone throttles new connections per address, and every NetherNet Bot shows up under this PC's own LAN address, so
+simultaneous logins would refuse each other. Sixteen Bots took about two minutes to all be online in testing.
+
+- `connection-throttle` lives in `[settings]` in `<server>/endstone.toml` (default 4000 ms). Setting it to `0`
+  removes the spacing, and with it the same protection for players joining.
+- A human client on this PC shares the address and can be refused right after a Bot joins; retry after a few
+  seconds.
+
 `state/run/instance.lock` serializes `endbot start`, `endbot update` (including rollback) and a mutating
 `endbot setup --apply` on one instance. It is an operating-system lock, not just the presence of the file, so it is
 released even when the command process dies; the file itself may remain. A second command fails fast and, when the

@@ -17,6 +17,9 @@ class OwnedInputs:
         self.control = control
         self._local = threading.local()
         self._owners = {}
+        # The last "unavailable" transport failure cleanup() met; endbotd's start reads it to
+        # stop paying a control timeout for each remaining run.
+        self.last_unavailable = None
         # Called after a request or cleanup may have changed ownership (endbotd's run journal).
         self.on_change = None
 
@@ -195,6 +198,7 @@ class OwnedInputs:
                 failures.append(str(error))
                 self._owners[key] = self._mark_stopping(entry)
                 if isinstance(error, RuntimeControlError) and error.code == "unavailable":
+                    self.last_unavailable = error
                     # One bounded transport failure is enough; do not block ordinary
                     # commands behind a timeout for every member/channel in the run.
                     for remaining, owned in tuple(self._owners.items()):
@@ -206,6 +210,13 @@ class OwnedInputs:
                     self._owners.pop(key, None)
         self._changed()
         return failures
+
+    def defer(self, run_id) -> None:
+        """Mark every entry of ``run_id`` stopping without a request; ``retry_stopping`` stops them later."""
+        for key, entry in tuple(self._owners.items()):
+            if entry[0] == run_id:
+                self._owners[key] = self._mark_stopping(entry)
+        self._changed()
 
     def retry_stopping(self, limit: int = 8) -> int:
         """Retry a bounded number of failed stops; return how many entries were dropped.

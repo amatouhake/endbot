@@ -78,6 +78,7 @@ class OwnedInputRetryTests(unittest.TestCase):
         with patch.object(raw, "request", side_effect=RuntimeControlError("unavailable", "offline")) as request:
             self.assertEqual(inputs.cleanup("run1"), ["offline"])
             self.assertEqual(request.call_count, 1)
+        self.assertEqual(str(inputs.last_unavailable), "offline")
         owned = inputs.owned("run1")
         self.assertEqual({item["channel"] for item in owned}, {"move", "interact"})
         self.assertTrue(all(item["stopping"] is True for item in owned))
@@ -111,6 +112,25 @@ class OwnedInputRetryTests(unittest.TestCase):
             self.assertEqual(inputs.retry_stopping(), 2)
         self.assertEqual(request.call_count, 3)
         self.assertEqual([item["channel"] for item in inputs.owned("run1")], ["sneak"])
+
+    def test_defer_marks_a_runs_entries_stopping_without_any_request(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        changes = []
+        inputs.on_change = lambda: changes.append(True)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": None},
+            {"identityId": IDENTITY, "channel": "interact", "name": "Alice", "loopId": None},
+        ])
+        inputs.defer("run1")
+        self.assertEqual(raw.calls, [])
+        self.assertTrue(changes)
+        self.assertTrue(inputs.has_stopping())
+        owned = inputs.owned("run1")
+        self.assertEqual({item["channel"] for item in owned}, {"move", "interact"})
+        self.assertTrue(all(item["stopping"] is True for item in owned))
+        self.assertEqual(inputs.retry_stopping(), 2)
+        self.assertEqual(inputs.owned("run1"), [])
 
     def test_retry_stopping_is_bounded_to_eight_entries(self):
         raw = Control()

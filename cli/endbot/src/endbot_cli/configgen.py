@@ -157,6 +157,56 @@ def uses_lan_discovery(config: EndbotConfig) -> bool:
     return config.server.transport == "nethernet" and config.server.nethernet_signalling == "lan"
 
 
+DEFAULT_CONNECTION_THROTTLE_MS = 4000
+
+
+def read_connection_throttle_ms(server: Path) -> int:
+    """Return the effective ``[settings] connection-throttle`` of ``<server>/endstone.toml``.
+
+    Endstone 0.11.17 generates the file with a 4000 ms default, so a missing
+    or unreadable file means 4000. The throttle is off when the value is 0 or
+    less, and while ``[proxies.endgate] enabled`` is true. The runtime spaces
+    Bot logins by this value because every NetherNet Bot shows up under this
+    PC's LAN address (docs/OPERATIONS.md, "Start").
+    """
+
+    try:
+        document = tomllib.loads((server / "endstone.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return DEFAULT_CONNECTION_THROTTLE_MS
+    proxies = document.get("proxies")
+    if isinstance(proxies, dict):
+        endgate = proxies.get("endgate")
+        if isinstance(endgate, dict) and endgate.get("enabled") is True:
+            return 0
+    settings = document.get("settings")
+    if isinstance(settings, dict):
+        value = settings.get("connection-throttle")
+        # bool is an int subclass; a present non-integer keeps the default.
+        if isinstance(value, int) and not isinstance(value, bool):
+            return max(value, 0)
+    return DEFAULT_CONNECTION_THROTTLE_MS
+
+
+def refresh_runtime_config_throttle(runtime_config: Path, server: Path) -> None:
+    """Rewrite only ``connectionThrottleMs`` in the generated runtime config.
+
+    A console ``start`` after BDS stopped (docs/WEB.md P10) reuses this file;
+    the operator may have edited ``[settings] connection-throttle`` (or
+    endgate) in ``<server>/endstone.toml`` meanwhile, and the restarted BDS
+    applies the new value. Everything else stays as generated.
+    """
+
+    try:
+        document = json.loads(runtime_config.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ConfigGenerationError(f"{runtime_config} cannot be refreshed: {error}") from error
+    if not isinstance(document, dict):
+        raise ConfigGenerationError(f"{runtime_config} cannot be refreshed: it is not a JSON object")
+    document["connectionThrottleMs"] = read_connection_throttle_ms(server)
+    atomic_write_text(runtime_config, json.dumps(document, indent=2) + "\n")
+
+
 def generate_runtime_config(
     paths: InstancePaths,
     config: EndbotConfig,
@@ -176,6 +226,7 @@ def generate_runtime_config(
         "serverHost": CONTROL_HOST,
         "serverPort": server_port,
         "transport": config.server.transport,
+        "connectionThrottleMs": read_connection_throttle_ms(config.server.resolve(paths.root)),
     }
     if config.server.transport == "nethernet":
         document["nethernetSignalling"] = config.server.nethernet_signalling

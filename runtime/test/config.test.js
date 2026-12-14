@@ -66,6 +66,15 @@ test('NetherNet signalling defaults to LAN discovery and direct is an explicit c
   }
 })
 
+test('connectionThrottleMs keeps the Endstone default when absent and validates', () => {
+  assert.equal(loadConfig(writeConfig({})).connectionThrottleMs, 4000)
+  assert.equal(loadConfig(writeConfig({ connectionThrottleMs: 0 })).connectionThrottleMs, 0)
+  assert.equal(loadConfig(writeConfig({ connectionThrottleMs: 2500 })).connectionThrottleMs, 2500)
+  for (const connectionThrottleMs of [-1, 2.5, '4000', null, true, false]) {
+    assert.throws(() => loadConfig(writeConfig({ connectionThrottleMs })), /connectionThrottleMs/)
+  }
+})
+
 test('chunk radius defaults small and rejects invalid requests', () => {
   assert.equal(loadConfig(writeConfig({})).chunkRadius, 5)
   for (const chunkRadius of [2, 10, 32]) {

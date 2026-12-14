@@ -797,3 +797,190 @@ test('supply renews a supplied interact job and passes its click, and starting t
   assert.deepEqual(Object.keys(inputs.actions), ['jump'])
   await lifecycle.close()
 })
+
+// The login gate's clock and timers are injectable so the spacing checks run
+// on a fake clock: `advance` moves time and fires every due timer (gate,
+// reconnect and replacement timers all go through the same fake), letting the
+// resolved waits continue through their microtasks.
+function gateFixture (overrides = {}) {
+  let now = 0
+  const scheduled = []
+  const timers = {
+    setTimeout (fn, delay) {
+      const entry = { at: now + delay, fn, cleared: false }
+      scheduled.push(entry)
+      return entry
+    },
+    clearTimeout (entry) { if (entry) entry.cleared = true }
+  }
+  const fireDue = () => {
+    for (;;) {
+      const due = scheduled.filter(entry => !entry.cleared && entry.at <= now)
+      if (due.length === 0) return
+      for (const entry of due) { entry.cleared = true; entry.fn() }
+    }
+  }
+  const advance = async ms => {
+    now += ms
+    fireDue()
+    await turn()
+    fireDue()
+    await turn()
+  }
+  const sessions = []
+  const { lifecycle } = fixture({
+    connectionThrottleMs: 4000,
+    timers,
+    clock: () => now,
+    sessionFactory: profile => {
+      const session = new FakeSession(profile)
+      session.connect = async () => {
+        session.startedAt = now
+        await new Promise((resolve, reject) => {
+          session.finishConnect = resolve
+          session.failConnect = reject
+        })
+      }
+      sessions.push(session)
+      return session
+    },
+    ...overrides
+  })
+  return { lifecycle, sessions, advance }
+}
+
+test('the login gate serializes attempts, each at transport-up plus throttle and margin', async () => {
+  const { lifecycle, sessions, advance } = gateFixture()
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await lifecycle.spawn('Carol')
+  await turn()
+
+  // The first attempt starts at once; the others queue in the ordinary
+  // connecting state, spending no reconnect budget while they wait.
+  assert.equal(sessions.length, 1)
+  assert.equal(sessions[0].startedAt, 0)
+  assert.equal(lifecycle.status('Bob').connectionState, 'connecting')
+  assert.equal(lifecycle.status('Bob').queuedForLogin, true)
+  assert.equal(lifecycle.status('Bob').reconnectAttempt, 0)
+  assert.equal(lifecycle.status('Carol').queuedForLogin, true)
+
+  // Alice's transport comes up at 1000: Bob's attempt may start at 6000.
+  await advance(1000)
+  sessions[0].emit('transportUp')
+  sessions[0].finishConnect()
+  await turn()
+  assert.equal(lifecycle.status('Alice').connectionState, 'online')
+
+  await advance(4999) // 5999
+  assert.equal(sessions.length, 1)
+  await advance(1) // 6000
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[1].startedAt, 6000)
+  assert.equal(lifecycle.status('Bob').queuedForLogin, false)
+
+  // Bob's transport up at 6000: Carol's attempt may start at 11000.
+  sessions[1].emit('transportUp')
+  sessions[1].finishConnect()
+  await advance(4999) // 10999
+  assert.equal(sessions.length, 2)
+  await advance(1) // 11000
+  assert.equal(sessions.length, 3)
+  assert.equal(sessions[2].startedAt, 11000)
+
+  sessions[2].emit('transportUp')
+  sessions[2].finishConnect()
+  await turn()
+  assert.equal(lifecycle.status('Carol').connectionState, 'online')
+  for (const name of ['Alice', 'Bob', 'Carol']) {
+    assert.equal(lifecycle.status(name).reconnectAttempt, 0)
+  }
+  await lifecycle.close()
+})
+
+test('an attempt that ends before transport-up anchors the next on its end', async () => {
+  const { lifecycle, sessions, advance } = gateFixture({
+    reconnect: { initialDelayMs: 5, maximumDelayMs: 10, maximumAttempts: 0, sessionReplacementDelayMs: 0 }
+  })
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await turn()
+  assert.equal(sessions.length, 1)
+
+  // Alice's attempt is refused at 2000 having never come up: the refusal may
+  // have reset BDS's timer, so Bob's attempt may start at 7000.
+  await advance(2000)
+  sessions[0].failConnect(new Error('Connection closed: unknown reason'))
+  await turn(); await turn()
+  assert.equal(lifecycle.status('Alice').connectionState, 'failed')
+  assert.equal(lifecycle.status('Alice').reconnectAttempt, 1)
+
+  await advance(4999) // 6999
+  assert.equal(sessions.length, 1)
+  await advance(1) // 7000
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[1].startedAt, 7000)
+  await lifecycle.close()
+})
+
+test('throttle 0 connects every Bot at once, exactly as before', async () => {
+  const { lifecycle, sessions } = fixture({ connectionThrottleMs: 0 })
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await lifecycle.spawn('Carol')
+  await turn()
+  assert.equal(sessions.length, 3)
+  for (const name of ['Alice', 'Bob', 'Carol']) {
+    assert.equal(lifecycle.status(name).connectionState, 'online')
+    assert.equal(lifecycle.status(name).queuedForLogin, false)
+  }
+  await lifecycle.close()
+})
+
+test('a Bot set offline while queued leaves the gate without connecting', async () => {
+  const { lifecycle, sessions, advance } = gateFixture()
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await turn()
+  assert.equal(sessions.length, 1)
+  assert.equal(lifecycle.status('Bob').queuedForLogin, true)
+
+  await lifecycle.despawn('Bob')
+  sessions[0].emit('transportUp')
+  sessions[0].finishConnect()
+  await advance(20_000)
+  assert.equal(sessions.length, 1)
+  assert.equal(lifecycle.status('Bob').connectionState, 'offline')
+  assert.equal(lifecycle.status('Bob').desiredState, 'offline')
+  await lifecycle.close()
+})
+
+test('close does not hang while attempts are queued or in flight', async () => {
+  const { lifecycle, sessions } = gateFixture()
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await turn()
+  assert.equal(sessions.length, 1)
+  // Alice's connect is still pending and Bob is queued behind the in-flight
+  // turn; close returns without waiting on either.
+  await lifecycle.close()
+})
+
+test('a Bot queued for login connects with the profile as it is at its turn', async () => {
+  const { lifecycle, sessions, advance } = gateFixture()
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await turn()
+  assert.equal(sessions.length, 1)
+  assert.equal(lifecycle.status('Bob').queuedForLogin, true)
+
+  // The queue can sit long; whatever changed for the Bot in the meantime
+  // applies to the attempt that actually starts, not to the queued snapshot.
+  await lifecycle.radius('Bob', 16)
+  sessions[0].emit('transportUp')
+  sessions[0].finishConnect()
+  await advance(5000)
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[1].profile.chunkRadius, 16)
+  await lifecycle.close()
+})

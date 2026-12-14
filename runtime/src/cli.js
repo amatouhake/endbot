@@ -23,7 +23,8 @@ const store = new ProfileStore(path.join(config.dataDirectory, 'profiles'), {
   log: warning => process.stderr.write(`${JSON.stringify({ event: 'endbot_profile_store_warning', warning })}\n`)
 })
 const lifecycle = new BotLifecycle({
-  store, sessionFactory: createSessionFactory(config), chunkRadius: config.chunkRadius, reconnect: config.reconnect
+  store, sessionFactory: createSessionFactory(config), chunkRadius: config.chunkRadius, reconnect: config.reconnect,
+  connectionThrottleMs: config.connectionThrottleMs
 })
 const control = new ControlServer({
   host: config.controlHost,

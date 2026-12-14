@@ -10,6 +10,11 @@ import { ProfileError, validateBotName } from './profile-store.js'
 const ACTIVE_STATES = new Set(['connecting', 'online', 'reconnecting'])
 // The most one `entities ... limit <n>` may ask for.
 const ENTITY_LIST_MAX = 64
+// Slack on top of Endstone's connection-throttle: BDS sees the transport when
+// ICE finishes, not when the attempt starts, and ICE takes a variable 0.5-2+ s.
+// Anchoring on the previous transport-up (not the previous start) plus this
+// margin keeps refused attempts — each of which would reset BDS's timer — rare.
+const LOGIN_GATE_MARGIN_MS = 1000
 
 function entitySelector ({ runtimeId, type } = {}) {
   if (runtimeId !== undefined && !(typeof runtimeId === 'string' && /^\d{1,19}$/.test(runtimeId))) {
@@ -42,11 +47,27 @@ function suppliedTarget ({ label } = {}) {
 }
 
 export class BotLifecycle extends EventEmitter {
-  constructor ({ store, sessionFactory, chunkRadius, reconnect = {}, timers = globalThis }) {
+  constructor ({ store, sessionFactory, chunkRadius, reconnect = {}, timers = globalThis,
+    connectionThrottleMs = 0, clock = () => Date.now() }) {
     super()
     this.store = store
     this.sessionFactory = sessionFactory
     this.timers = timers
+    if (!Number.isSafeInteger(connectionThrottleMs) || connectionThrottleMs < 0) {
+      throw new Error('connectionThrottleMs must be a non-negative integer of milliseconds')
+    }
+    this.connectionThrottleMs = connectionThrottleMs
+    this.clock = clock
+    // The login gate: every Bot appears to BDS under this PC's LAN address, so
+    // Endstone's per-address throttle sees them as one source. Attempts pass
+    // one at a time from "started" to "transport up or attempt ended", and the
+    // next may start only at anchor + throttle + margin. `loginAnchorAt` is
+    // the previous attempt's transport-up time, or its end time when the
+    // transport never came up (a refusal can still reset BDS's timer).
+    this.loginAnchorAt = Number.NEGATIVE_INFINITY
+    this.loginInFlight = undefined
+    this.loginQueue = []
+    this.loginGateTimer = undefined
     this.defaultChunkRadius = botChunkRadius(chunkRadius)
     this.reconnect = {
       initialDelayMs: reconnect.initialDelayMs ?? 1000,
@@ -79,7 +100,13 @@ export class BotLifecycle extends EventEmitter {
 
   async close () {
     this.closing = true
+    if (this.loginGateTimer !== undefined) {
+      this.timers.clearTimeout(this.loginGateTimer)
+      this.loginGateTimer = undefined
+    }
     for (const profile of this.store.list()) this.#invalidate(profile.identityId)
+    // Whatever is still queued resolved as invalid during the invalidations,
+    // except behind an in-flight attempt; that attempt's own end flushes them.
     await Promise.allSettled(this.transitions.values())
     const pending = []
     for (const state of this.sessions.values()) {
@@ -487,6 +514,9 @@ export class BotLifecycle extends EventEmitter {
       state.timer = undefined
       state.nextReconnectAt = null
     }
+    // A queued login attempt for the old generation is now invalid: drop it
+    // from the head of the gate instead of letting it wait out the spacing.
+    this.#pumpLoginGate()
     return generation
   }
 
@@ -520,6 +550,7 @@ export class BotLifecycle extends EventEmitter {
       selectedHotbarSlot: state.state === 'online' && state.session?.selectedHotbarSlot ? state.session.selectedHotbarSlot() + 1 : null,
       reconnectAttempt: this.#attempts(state),
       nextReconnectAt: state.nextReconnectAt,
+      queuedForLogin: state.queuedForLogin === true,
       lastError: state.lastError,
       chunkRadius: profile.chunkRadius ?? this.defaultChunkRadius,
       chunkRadiusSource: profile.chunkRadius === undefined ? 'default' : 'bot',
@@ -546,11 +577,30 @@ export class BotLifecycle extends EventEmitter {
     state.nextReconnectAt = null
     state.handledGeneration = undefined
     this.sessions.set(profile.identityId, state)
+    // With the gate on, the attempt waits its turn in the ordinary
+    // connecting/reconnecting state; queuedForLogin only marks why it waits.
+    state.queuedForLogin = this.connectionThrottleMs > 0
     this.emit('state', this.#status(profile))
+    let loginTurn
+    if (this.connectionThrottleMs > 0) {
+      loginTurn = await this.#acquireLoginTurn(profile.identityId, generation)
+      state.queuedForLogin = false
+      const currentProfile = this.store.getById(profile.identityId)
+      if (loginTurn === null || !this.#mayConnect(currentProfile, generation)) {
+        // Invalidated while queued, or between grant and connect. A granted
+        // turn ends here and anchors the next attempt on its end.
+        if (loginTurn) this.#releaseLoginTurn(loginTurn)
+        return
+      }
+      // The profile may have changed while queued (a rename or radius
+      // change); the attempt logs in with what the store says now.
+      profile = currentProfile
+    }
     let loggedIn = false
     try {
       const session = this.sessionFactory(profile)
       state.session = session
+      if (loginTurn) session.once('transportUp', () => this.#noteTransportUp(loginTurn))
       session.once('close', error => this.#disconnected(profile.identityId, generation, session, error))
       await session.connect()
       loggedIn = true
@@ -580,7 +630,74 @@ export class BotLifecycle extends EventEmitter {
         }
       }
       this.#disconnected(profile.identityId, generation, state.session, error)
+    } finally {
+      // Ends the turn if transport-up did not end it already: the anchor is
+      // then the attempt's end — a refused transport may still have reset
+      // BDS's per-address timer.
+      if (loginTurn) this.#releaseLoginTurn(loginTurn)
     }
+  }
+
+  // FIFO single-file wait for a login attempt's turn. Resolves the turn
+  // object, or null when the attempt went stale in the queue (the Bot was
+  // set offline, forgotten or renamed, the generation changed, or the
+  // runtime is closing); queue time is never a failed attempt.
+  #acquireLoginTurn (identityId, generation) {
+    return new Promise(resolve => {
+      this.loginQueue.push({
+        resolve,
+        valid: () => this.#mayConnect(this.store.getById(identityId), generation)
+      })
+      this.#pumpLoginGate()
+    })
+  }
+
+  // Grants the queue head when no attempt is between "started" and
+  // "transport up or attempt ended" and the anchor spacing has elapsed.
+  // Invalid heads leave without connecting; a valid head too early waits on
+  // one shared timer (later arrivals simply queue behind it).
+  #pumpLoginGate () {
+    if (this.loginInFlight !== undefined) return
+    while (this.loginQueue.length > 0) {
+      const next = this.loginQueue[0]
+      if (!next.valid()) {
+        this.loginQueue.shift()
+        next.resolve(null)
+        continue
+      }
+      const waitMs = this.loginAnchorAt + this.connectionThrottleMs + LOGIN_GATE_MARGIN_MS - this.clock()
+      if (waitMs > 0) {
+        if (this.loginGateTimer === undefined) {
+          this.loginGateTimer = this.timers.setTimeout(() => {
+            this.loginGateTimer = undefined
+            this.#pumpLoginGate()
+          }, waitMs)
+        }
+        return
+      }
+      this.loginQueue.shift()
+      const turn = { released: false, transportUpAt: undefined }
+      this.loginInFlight = turn
+      next.resolve(turn)
+      return
+    }
+  }
+
+  // The session reports its NetherNet transport up (status Connecting, before
+  // the login packet): this is when BDS recorded the connection, so it anchors
+  // the spacing the next attempt waits out.
+  #noteTransportUp (turn) {
+    if (turn.released) return
+    turn.transportUpAt = this.clock()
+    this.#releaseLoginTurn(turn)
+  }
+
+  #releaseLoginTurn (turn) {
+    if (!turn || turn.released || this.loginInFlight !== turn) return
+    turn.released = true
+    this.loginInFlight = undefined
+    this.loginAnchorAt = turn.transportUpAt ?? this.clock()
+    this.#pumpLoginGate()
   }
 
   #disconnected (identityId, generation, session, error) {

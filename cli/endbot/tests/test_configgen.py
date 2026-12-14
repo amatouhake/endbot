@@ -21,6 +21,7 @@ from endbot_cli.configgen import (
     generate_runtime_config,
     read_server_identity,
     read_server_port,
+    refresh_runtime_config_throttle,
 )
 from endbot_cli.instance import InstancePaths
 from endbot_cli.lock import load_lock
@@ -219,6 +220,61 @@ class RuntimeConfigTests(ConfigGenTestCase):
         world.mkdir(parents=True)
         (world / "level.dat").write_bytes(fakenbt.level_dat({"LevelName": fakenbt.string("マイ ワールド")}))
         self.assertEqual(read_server_identity(self.server), ("biiSMP", "マイ ワールド"))
+
+    def runtime_throttle(self) -> int:
+        target = generate_runtime_config(self.paths, self.config(), server_port=19132)
+        return json.loads(target.read_text())["connectionThrottleMs"]
+
+    def write_endstone(self, text: str) -> None:
+        (self.server / "endstone.toml").write_text(text, encoding="utf-8")
+
+    def test_connection_throttle_defaults_to_the_endstone_default(self) -> None:
+        # The generated endstone.toml carries no [settings] table.
+        self.assertEqual(self.runtime_throttle(), 4000)
+        # A missing file is Endstone's generated default too.
+        (self.server / "endstone.toml").unlink()
+        self.assertEqual(self.runtime_throttle(), 4000)
+
+    def test_connection_throttle_reads_the_explicit_value(self) -> None:
+        self.write_endstone("[local-bot-auth]\nenabled = true\n[settings]\nconnection-throttle = 2500\n")
+        self.assertEqual(self.runtime_throttle(), 2500)
+
+    def test_connection_throttle_at_or_below_zero_disables(self) -> None:
+        for value in (0, -1):
+            self.write_endstone(f"[settings]\nconnection-throttle = {value}\n")
+            self.assertEqual(self.runtime_throttle(), 0)
+
+    def test_connection_throttle_is_off_while_endgate_is_enabled(self) -> None:
+        self.write_endstone(
+            "[settings]\nconnection-throttle = 2500\n[proxies.endgate]\nenabled = true\n"
+        )
+        self.assertEqual(self.runtime_throttle(), 0)
+        self.write_endstone("[proxies.endgate]\nenabled = false\n")
+        self.assertEqual(self.runtime_throttle(), 4000)
+
+    def test_connection_throttle_falls_back_on_an_unparseable_file(self) -> None:
+        self.write_endstone("{not toml")
+        self.assertEqual(self.runtime_throttle(), 4000)
+        # A non-integer value keeps the default rather than breaking generation.
+        self.write_endstone('[settings]\nconnection-throttle = "fast"\n')
+        self.assertEqual(self.runtime_throttle(), 4000)
+
+    def test_refresh_runtime_config_throttle_rewrites_only_the_throttle(self) -> None:
+        # A console `start` after BDS stopped reuses this file; endstone.toml may have moved on.
+        target = generate_runtime_config(self.paths, self.config(), server_port=19132)
+        before = json.loads(target.read_text())
+        self.assertEqual(before["connectionThrottleMs"], 4000)
+
+        self.write_endstone("[settings]\nconnection-throttle = 0\n")
+        refresh_runtime_config_throttle(target, self.server)
+        after = json.loads(target.read_text())
+        self.assertEqual(after["connectionThrottleMs"], 0)
+        self.assertEqual({key: value for key, value in after.items() if key != "connectionThrottleMs"},
+                         {key: value for key, value in before.items() if key != "connectionThrottleMs"})
+
+        self.write_endstone("[settings]\nconnection-throttle = 4000\n")
+        refresh_runtime_config_throttle(target, self.server)
+        self.assertEqual(json.loads(target.read_text())["connectionThrottleMs"], 4000)
 
 
 class PluginConfigTests(ConfigGenTestCase):

@@ -9,9 +9,9 @@ python3 scripts/generate_compatibility_manifest.py dist/compatibility-manifest.j
 The compatibility manifest distinguishes current-artifact validation state from historical evidence. A current patched
 package does not inherit human/Xbox achievement observations from an earlier patched-package revision merely because it
 uses the same upstream Endstone/BDS pair. Historical M0/M2 evidence remains recorded with the patched Endstone package
-against which it was actually observed (`0.11.11+endbot.1`). The current package `0.11.16+endbot.1` has its own
-2026-11-18 human/Xbox observation in `docs/COMPATIBILITY.md`, recorded in the docs rather than in the build-time
-manifest.
+against which it was actually observed (`0.11.11+endbot.1`). The current package `0.11.17+endbot.1` has **no** human/Xbox
+observation yet; the most recent one belongs to the previous `0.11.16+endbot.1` package and is recorded in
+`docs/COMPATIBILITY.md`, not inherited by the build-time manifest.
 
 Release-candidate workflow input must exactly match `runtime/package.json`; the Python plugin and CLI versions must be its
 PEP 440-equivalent form. `scripts/check_release_version.py` enforces that contract before any candidate is assembled.
@@ -38,10 +38,9 @@ require the runner and smoke-run a params-only NDJSON script without BDS; only l
 builds without a runner pass `--allow-missing-runner`. Scripting remains off by default.
 
 Bundle assembly and self-tests require `raknet-native` to load after production dependency pruning.
-The consumer E2E workflow runs both `nethernet` and `raknet` on Windows and Linux, including fresh setup,
-Bot join/resume, clean stop, and synthetic same-code update/rollback. RakNet is exercised with UDP 7551
-occupied. Passing those jobs is artifact evidence; it does not replace human/Xbox gates or deliberately
-update the compatibility lock. 
+The consumer E2E workflow runs NetherNet on Windows and Linux, including fresh setup, Bot join/resume, clean stop,
+and synthetic same-code update/rollback. Passing those jobs is artifact evidence; it does not replace human/Xbox
+gates or deliberately update the compatibility lock.
 
 The eventual release job must add built artifact checksums and include the licenses/notices described in
 `THIRD_PARTY_NOTICES.md`. It must not include BDS and must not publish solely because CI is green.

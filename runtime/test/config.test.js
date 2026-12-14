@@ -29,6 +29,11 @@ test('loopback server hosts load and the legacy pin path is ignored', () => {
   }
 })
 
+test('the unused protocol setting in older configurations is accepted and ignored', () => {
+  const config = loadConfig(writeConfig({ protocol: 2259 }))
+  assert.equal('protocol' in config, false)
+})
+
 test('non-loopback server hosts are refused at load', () => {
   for (const serverHost of ['192.0.2.10', '0.0.0.0', 'example.com']) {
     assert.throws(() => loadConfig(writeConfig({ serverHost })), /loopback/)

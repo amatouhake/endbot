@@ -725,6 +725,34 @@ class BundleConsumerE2EContractTests(unittest.TestCase):
         else:
             self.assertEqual(environment["PATH"], directory)
 
+    def test_custom_ports_rewrite_the_generated_instance_files(self) -> None:
+        consumer = _load_script("e2e_consumer.py")
+        with tempfile.TemporaryDirectory() as directory:
+            instance = Path(directory)
+            server = instance / "server"
+            server.mkdir()
+            (server / "server.properties").write_text(
+                "server-port=19132\nonline-mode=true\n", encoding="utf-8"
+            )
+            (instance / "endbot.toml").write_text(
+                "[server]\npath = 'server'\ntransport = 'nethernet'\n\n[runtime]\ncontrol-port = 19142\n",
+                encoding="utf-8",
+            )
+
+            consumer.configure_ports(instance, 29142, 29143, 29132)
+
+            self.assertIn("server-port=29132\n", (server / "server.properties").read_text(encoding="utf-8"))
+            config = (instance / "endbot.toml").read_text(encoding="utf-8")
+            self.assertIn("control-port = 29142", config)
+            self.assertIn("[endbotd]\nlink-port = 29143\n", config)
+
+    def test_consumer_rejects_overlapping_custom_ports(self) -> None:
+        consumer = _load_script("e2e_consumer.py")
+        with self.assertRaises(SystemExit):
+            consumer.parse_args(
+                ["bundle.zip", "--control-port", "29142", "--link-port", "29142", "--server-port", "29132"]
+            )
+
 
 class ProvenanceContractTests(unittest.TestCase):
     def test_every_candidate_file_gets_build_provenance(self) -> None:

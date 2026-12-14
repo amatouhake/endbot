@@ -112,7 +112,7 @@ class RuntimeConfigTests(ConfigGenTestCase):
             text = config.read().replace("[server]\n", "[server]\nnethernet-signalling = 'direct'\n", 1)
             config.seek(0)
             config.write(text)
-        (self.server / "server.properties").write_text("transport=nethernet\nserver-port=19134\n", encoding="utf-8")
+        (self.server / "server.properties").write_text("server-port=19134\n", encoding="utf-8")
         with patch("endbot_cli.configgen.read_server_identity", side_effect=AssertionError("must not discover")):
             generated = generate_all(self.config(), self.paths, self.server)
         document = json.loads(generated.runtime_config.read_text())
@@ -124,9 +124,29 @@ class RuntimeConfigTests(ConfigGenTestCase):
 
         from endbot_cli.configgen import ConfigGenerationError
 
-        (self.server / "server.properties").write_text("transport=nethernet\nserver-port=oops\n", encoding="utf-8")
+        (self.server / "server.properties").write_text("server-port=oops\n", encoding="utf-8")
         with self.assertRaisesRegex(ConfigGenerationError, "valid server-port"):
             generate_all(self.config(), self.paths, self.server)
+
+    def test_direct_nethernet_generation_refuses_a_non_loopback_server_ip(self) -> None:
+        write_endbot_toml(self.root)
+        text = self.paths.endbot_toml.read_text(encoding="utf-8").replace(
+            "[server]\n", "[server]\nnethernet-signalling = 'direct'\n", 1
+        )
+        self.paths.endbot_toml.write_text(text, encoding="utf-8")
+        (self.server / "server.properties").write_text("server-port=19134\nserver-ip=192.0.2.10\n", encoding="utf-8")
+
+        from endbot_cli.configgen import ConfigGenerationError
+
+        with self.assertRaisesRegex(ConfigGenerationError, r"server-ip '192\.0\.2\.10'.*loopback"):
+            generate_all(self.config(), self.paths, self.server)
+
+        text = self.paths.endbot_toml.read_text(encoding="utf-8").replace(
+            "nethernet-signalling = 'direct'", "nethernet-signalling = 'lan'", 1
+        )
+        self.paths.endbot_toml.write_text(text, encoding="utf-8")
+        generated = generate_all(self.config(), self.paths, self.server)
+        self.assertEqual(json.loads(generated.runtime_config.read_text())["nethernetSignalling"], "lan")
 
     def test_paths_are_absolute_and_values_come_from_the_instance(self) -> None:
         write_endbot_toml(self.root, control_port=19999)

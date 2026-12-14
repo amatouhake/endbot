@@ -12,7 +12,9 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import math
+import os
 import re
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,7 +29,14 @@ from endbot_cli.controllers import ControllersError, ControllerState, load_contr
 from endbot_cli.instance import InstancePaths
 from endbot_cli.leveldat import LevelDatError, parse_level_dat
 from endbot_cli.lock import LockData, LockError, bds_versions_match, load_lock
-from endbot_cli.properties import PreflightError, parse_properties, verify_runtime_properties, verify_server_properties
+from endbot_cli.properties import (
+    PreflightError,
+    direct_signalling_bind_problem,
+    parse_properties,
+    verify_runtime_properties,
+    verify_server_properties,
+)
+from endbot_cli.secret_permissions import broad_grants, posix_fix, posix_mode, read_dacl_entries, windows_fix
 
 PASS = "PASS"
 WARN = "WARN"
@@ -90,7 +99,9 @@ def check_server_dir(config: EndbotConfig, paths: InstancePaths) -> tuple[CheckR
     return CheckResult(PASS, "server-dir", f"{server} exists"), server
 
 
-def check_server_properties(server: Path, transport: str = "nethernet") -> tuple[CheckResult, dict[str, str] | None]:
+def check_server_properties(
+    server: Path, transport: str = "nethernet", signalling: str | None = None
+) -> tuple[CheckResult, dict[str, str] | None]:
     name = "server-properties"
     properties_path = server / "server.properties"
     try:
@@ -110,7 +121,7 @@ def check_server_properties(server: Path, transport: str = "nethernet") -> tuple
                 FAIL,
                 name,
                 f"{error}; fix {properties_path} "
-                f"(required: online-mode=true, allow-cheats=false, transport={transport})",
+                "(required: online-mode=true, allow-cheats=false; no contradictory legacy transport line)",
             ),
             None,
         )
@@ -126,7 +137,7 @@ def check_server_properties(server: Path, transport: str = "nethernet") -> tuple
             properties,
         )
     try:
-        verify_runtime_properties(properties_path, transport)
+        runtime_messages = verify_runtime_properties(properties_path, transport)
     except PreflightError as error:
         return (
             CheckResult(
@@ -136,8 +147,16 @@ def check_server_properties(server: Path, transport: str = "nethernet") -> tuple
             ),
             properties,
         )
+    if signalling == "direct":
+        bind_problem = direct_signalling_bind_problem(properties)
+        if bind_problem is not None:
+            return (
+                CheckResult(FAIL, name, f"{properties_path}: {bind_problem}"),
+                properties,
+            )
+    transport_message = runtime_messages[0].removeprefix("PASS ")
     return (
-        CheckResult(PASS, name, f"online-mode=true, allow-cheats=false, transport={transport} in {properties_path}"),
+        CheckResult(PASS, name, f"online-mode=true, allow-cheats=false, {transport_message} in {properties_path}"),
         properties,
     )
 
@@ -872,6 +891,138 @@ def check_endbotd_token(paths: InstancePaths) -> CheckResult:
     return CheckResult(PASS, name, f"{paths.endbotd_token} is present and readable ({len(token)} characters)")
 
 
+def _generated_secret_paths(paths: InstancePaths) -> list[Path]:
+    """Secret file paths written into the generated runtime/endbotd configuration.
+
+    The generated files normally repeat the InstancePaths values. Reading them here keeps the
+    permission check attached to what the runtime is actually configured to open, without making
+    a missing or corrupt generated file a secrets-permissions problem of its own.
+    """
+
+    configured: list[Path] = []
+    runtime_config = paths.state_generated / "endbot-runtime.json"
+    try:
+        document = json.loads(runtime_config.read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+        document = None
+    if isinstance(document, dict):
+        for key in ("controlTokenPath", "ownerPrivateKeyPath"):
+            value = document.get(key)
+            if isinstance(value, str) and value:
+                configured.append(Path(value) if Path(value).is_absolute() else paths.root / value)
+
+    error, endbotd_config = _load_endbotd_config(paths)
+    if error is None and isinstance(endbotd_config, dict):
+        for section_name in ("link", "runtime"):
+            section = endbotd_config.get(section_name)
+            value = section.get("token-file") if isinstance(section, dict) else None
+            if isinstance(value, str) and value:
+                configured.append(Path(value) if Path(value).is_absolute() else paths.root / value)
+    return configured
+
+
+def _secret_permission_paths(paths: InstancePaths) -> tuple[list[Path], list[str]]:
+    """Existing secret paths to inspect, plus non-fatal enumeration problems.
+
+    Windows ACLs inherit from the instance directory. POSIX modes do not, but the instance
+    directory is still the simplest private boundary for every secret the runtime creates later.
+    """
+
+    candidates: list[Path] = []
+    seen: set[str] = set()
+    problems: list[str] = []
+
+    def add(path: Path) -> None:
+        key = os.path.normcase(os.path.abspath(os.fspath(path)))
+        if key not in seen:
+            seen.add(key)
+            candidates.append(path)
+
+    add(paths.root)
+    add(paths.state_secrets)
+    try:
+        entries = sorted(paths.state_secrets.iterdir())
+    except FileNotFoundError:
+        entries = []
+    except OSError as error:
+        entries = []
+        problems.append(f"{paths.state_secrets} cannot be listed ({error}); files in it could not be checked")
+    for entry in entries:
+        try:
+            if stat.S_ISREG(os.stat(entry, follow_symlinks=False).st_mode):
+                add(entry)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as error:
+            problems.append(f"{entry} cannot be inspected ({error}); its permissions could not be checked")
+
+    for path in (
+        paths.state_secrets / "web-link.key",
+        paths.control_token,
+        paths.endbotd_token,
+        paths.owner_private_key,
+        *_generated_secret_paths(paths),
+    ):
+        add(path)
+
+    existing: list[Path] = []
+    for path in candidates:
+        try:
+            mode = os.stat(path, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as error:
+            problems.append(f"{path} cannot be inspected ({error}); its permissions could not be checked")
+            continue
+        if stat.S_ISLNK(mode):
+            continue
+        existing.append(path)
+    return existing, problems
+
+
+def _windows_secret_problem(path: Path) -> str | None:
+    try:
+        entries = read_dacl_entries(path)
+    except OSError as error:
+        return f"{path}: the ACL could not be read ({error}); its permissions could not be checked"
+    grants = broad_grants(entries)
+    if not grants:
+        return None
+    principal_names = list(dict.fromkeys(f"{grant.principal} ({grant.sid})" for grant in grants))
+    principals = ", ".join(principal_names)
+    return f"{path} grants read or write access to {principals}; {windows_fix(path)}"
+
+
+def _posix_secret_problem(path: Path) -> str | None:
+    try:
+        mode = posix_mode(path)
+    except (OSError, ValueError) as error:
+        return f"{path}: the mode could not be read ({error}); its permissions could not be checked"
+    if not mode & 0o077:
+        return None
+    kind = "directory" if path.is_dir() else "file"
+    return f"{path} is a {kind} with group/world permission bits (mode {mode:04o}); {posix_fix(path)}"
+
+
+def check_secrets_permissions(paths: InstancePaths) -> CheckResult:
+    """Broad Windows principals or POSIX group/world bits on the instance's secrets.
+
+    This is a WARN, not a FAIL, because the host account boundary is an operator policy.
+    Missing optional secret files are simply absent from the count.
+    """
+
+    name = "secrets-permissions"
+    checked, problems = _secret_permission_paths(paths)
+    inspect = _windows_secret_problem if os.name == "nt" else _posix_secret_problem
+    problems.extend(problem for path in checked if (problem := inspect(path)) is not None)
+    if problems:
+        return CheckResult(WARN, name, "; ".join(problems))
+    count = f"{len(checked)} path{'s' if len(checked) != 1 else ''}"
+    if os.name == "nt":
+        return CheckResult(PASS, name, f"{count} checked; no broad principal has read or write access")
+    return CheckResult(PASS, name, f"{count} checked; no group/world permission bits")
+
+
 def _load_endbotd_config(paths: InstancePaths) -> tuple[str | None, dict | None]:
     target = paths.state_generated / "endbotd.toml"
     try:
@@ -1156,7 +1307,9 @@ def run_doctor(context: DoctorContext) -> list[CheckResult]:
         results.append(CheckResult(SKIP, "world", "server directory is unavailable"))
         results.append(CheckResult(SKIP, "capacity", "server directory is unavailable"))
     else:
-        properties_result, properties = check_server_properties(server, config.server.transport)
+        properties_result, properties = check_server_properties(
+            server, config.server.transport, config.server.nethernet_signalling
+        )
         results.append(properties_result)
         results.append(check_world(server, properties))
         results.append(check_capacity(config, paths, properties))
@@ -1178,6 +1331,7 @@ def run_doctor(context: DoctorContext) -> list[CheckResult]:
     results.append(check_endstone_version(context))
     results.append(check_control_token(paths))
     results.append(check_endbotd_token(paths))
+    results.append(check_secrets_permissions(paths))
     if config is None:
         results.append(CheckResult(SKIP, "endbotd-config", "endbot.toml is invalid"))
     else:

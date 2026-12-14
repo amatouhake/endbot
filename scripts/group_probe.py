@@ -18,7 +18,7 @@ def exercise_groups(bot, console, request, wait, log, report):
     command("botgroup create #miners", "#miners: group created")
     command(f"botgroup add #miners {bot}", f"#miners: add: {bot}")
     command(f"botgroup add #miners {buddy}", f"#miners: add: {buddy}")
-    command("botgroup list", "#miners (2)")
+    command("botgroup list", "#miners (2;")
     command("botgroup list #miners", f"#miners[1]: {bot}", f"#miners[2]: {buddy}")
     command("botgroup list miners", "Group syntax: #group")
     command("botgroup members #miners", "Invalid group command")

@@ -15,9 +15,11 @@ Two claims must remain separate:
 | **Achievement-compatible configuration/state** | `online-mode=true`, `allow-cheats=false`, no experiments/Beta APIs/GameTest, no required packs, and no recorded creative/experiment history | This configuration and zeroed history were preserved in the validated baseline with ten concurrent external bots |
 | **Observed Xbox achievement unlock** | A signed-in Bedrock client actually unlocks a previously unearned Xbox achievement in the test world | Observed per package; see [Recorded observations](#recorded-observations) |
 
-The recorded M0 observation was completed against patched Endstone `0.11.11+endbot.1`. On 2026-10-09 the
-`0.11.13+endbot.1` candidate (BDS `1.26.52.3`) observed an unlock of **Rabbit Season** in a session that also used
-operator `/give` ([COMPATIBILITY.md](COMPATIBILITY.md#previous-baselines)).
+The current `0.11.17+endbot.1` / BDS `1.26.70.3` pair is a **candidate with no human or Xbox observation yet**. The
+most recent validated observation is `0.11.16+endbot.1` / BDS `1.26.65.1` below. The recorded M0 observation was
+completed against patched Endstone `0.11.11+endbot.1`. On 2026-10-09 the `0.11.13+endbot.1` candidate (BDS `1.26.52.3`)
+observed an unlock of **Rabbit Season** in a session that also used operator `/give`
+([COMPATIBILITY.md](COMPATIBILITY.md#previous-baselines)).
 
 ### What preflight checks
 
@@ -84,4 +86,4 @@ After each session `level.dat` still showed Survival and no creative or experime
 
 - The full records, with the recording digests and what each gate did not exercise, are kept
   [as they stood at 0.7.0](https://github.com/amatouhake/endbot/blob/a02eaf7c63dbeba08c5e6c7ca638a8f3eab70926/docs/ACHIEVEMENTS.md).
-- The current pair's gate is in [COMPATIBILITY.md](COMPATIBILITY.md#current-baseline).
+- The current pair's required gate is in [COMPATIBILITY.md](COMPATIBILITY.md#current-candidate).

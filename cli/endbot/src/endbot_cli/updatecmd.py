@@ -456,6 +456,7 @@ def run_update(
     archive: Path,
     *,
     sums: Path | None = None,
+    verify: bool = True,
     force: bool = False,
     backup_worlds: bool = False,
     windows: bool | None = None,
@@ -481,6 +482,7 @@ def run_update(
             paths,
             Path(archive),
             sums=None if sums is None else Path(sums),
+            verify=verify,
             force=force,
             backup_worlds=backup_worlds,
             windows=on_windows,
@@ -503,6 +505,7 @@ def _run_update(
     archive: Path,
     *,
     sums: Path | None,
+    verify: bool,
     force: bool,
     backup_worlds: bool,
     windows: bool,
@@ -511,22 +514,29 @@ def _run_update(
     web_token: Callable[[], str | None],
     web_deploy: Callable[[Path, Path, str], int],
 ) -> int:
+    if sums is not None and not verify:
+        raise UpdateError("--sums and --no-verify contradict each other; choose one")
     if not archive.is_file():
         raise UpdateError(f"{archive} does not exist or is not a file")
     accepted = (".zip",) if windows else (".tar.gz", ".tgz")
     if not archive.name.lower().endswith(tuple(accepted)):
         raise UpdateError(f"{archive} is not a platform bundle ({' or '.join(accepted)} on this platform)")
 
-    if sums is not None:
+    if not verify:
+        _print("update: WARN: integrity is NOT verified (--no-verify)")
+    elif sums is not None:
         _print(f"update: verifying {archive.name} against {sums}")
         verify_against_sums(archive, sums)
     else:
         default_sums = archive.parent / SUMS_NAME
-        if default_sums.is_file():
-            _print(f"update: verifying {archive.name} against {default_sums}")
-            verify_against_sums(archive, default_sums)
-        else:
-            _print(f"update: WARN: no {SUMS_NAME} beside the archive; integrity is NOT verified")
+        if not default_sums.is_file():
+            raise UpdateError(
+                f"no {SUMS_NAME} beside {archive}; cannot verify the archive — refusing. "
+                f"Download {SUMS_NAME} from the same release and place it next to the archive, pass --sums PATH, "
+                "or pass --no-verify for an archive you built or trust yourself"
+            )
+        _print(f"update: verifying {archive.name} against {default_sums}")
+        verify_against_sums(archive, default_sums)
 
     members = read_members(archive)
     info = inspect_bundle(members, archive)

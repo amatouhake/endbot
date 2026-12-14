@@ -1,7 +1,7 @@
 """Read-only full inventory observations over the Bot's existing connection.
 
 Uses Player.send_packet, not a script engine or experimental/Beta API. The
-protocol-2193 ScriptCustomEvent envelope is just a pair of strings. No item is
+protocol-2259 ScriptCustomEvent envelope is just a pair of strings. No item is
 created, assigned, or removed here; transactions still run through BDS.
 """
 

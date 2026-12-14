@@ -174,7 +174,7 @@ class ConfigTests(unittest.TestCase):
         self.write("[server]\npath='server'\ntransport=\"nethernet\"\n[controllers]\ngamertags=[]\n")
         self.assertEqual(load_config(self.path).server.transport, "nethernet")
         self.write("[server]\npath='server'\ntransport=\"raknet\"\n[controllers]\ngamertags=[]\n")
-        with self.assertRaisesRegex(ConfigError, "accepts only NetherNet"):
+        with self.assertRaisesRegex(ConfigError, "NetherNet-only"):
             load_config(self.path)
         for transport in ('"auto"', '"RakNet"', '""', "1", "true", "[]"):
             with self.subTest(transport=transport):

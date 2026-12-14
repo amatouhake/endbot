@@ -5,7 +5,7 @@ release bundle first, see [INSTALL.md](INSTALL.md).
 
 Endbot runs as one product. It uses a private Python (patched Endstone and the Endbot plugin) and a private Node.js
 (the Bot runtime), but you never install Python or Node.js, create a venv, or run pip or npm. The transport is
-NetherNet only: BDS 1.26.60 refuses players on RakNet.
+NetherNet only: BDS 1.26.70 removed RakNet and the old `transport` server property.
 
 How the processes work inside is in [ARCHITECTURE.md](ARCHITECTURE.md#operator-cli-and-supervisor-internals) and
 [ENDBOTD.md](ENDBOTD.md).
@@ -78,10 +78,9 @@ What it does, in order:
 5. Discards a `stop.request` or `console.request` left behind by a previous, abnormally ended run, then checks the
    recorded process IDs. Dead IDs are removed; if one still names a live process, start refuses and names the process,
    its PID, and how to stop it.
-6. Checks the network ports:
-   - with `nethernet-signalling = 'lan'`, refuses when another program holds UDP 7551;
-   - on Linux, waits up to 75 s for TCP `server-port` to leave TIME-WAIT ("waiting for TCP <port> ...") and refuses
-     if another program really holds it. Windows skips this wait.
+6. Checks the network ports: with `nethernet-signalling = 'lan'`, refuses when another program holds UDP 7551.
+   Endstone 0.11.17's direct-signalling listener can be rebound after the previous server closes, so there is no
+   Linux `server-port` TIME-WAIT wait.
 7. Starts the runtime, then endbotd, then Endstone/BDS, each after the previous one reports ready.
 8. Bots that were online when the server last stopped reconnect.
 
@@ -445,7 +444,7 @@ chat = false
 | Setting | Default | Effect | Applies |
 | --- | --- | --- | --- |
 | `path` | none (required) | The BDS directory, relative to the instance or absolute | Next start |
-| `transport` | `nethernet` | Must be `nethernet` and match `transport` in `server.properties`. `raknet` is an error: BDS 1.26.60 refuses players on RakNet. | Next start |
+| `transport` | `nethernet` | Selects the Bot runtime transport and must be `nethernet`; BDS 1.26.70 itself no longer has a transport setting. | Next start |
 | `nethernet-signalling` | `direct` | How Bots reach BDS: `direct` (HTTP on `server-port`) or `lan` (UDP 7551 discovery). See [NetherNet signalling](#nethernet-signalling). Neither changes `server.properties`. | Next start |
 
 **`[controllers]`** (required)
@@ -619,6 +618,7 @@ and BDS's chat filter run, so a message those block may still reach a script alt
 ```text
 endbot update <archive>
 endbot update <archive> --sums <path>
+endbot update <archive> --no-verify
 endbot update <archive> --backup-worlds
 endbot update <archive> --force
 ```
@@ -626,7 +626,11 @@ endbot update <archive> --force
 The archive is the platform bundle from a release: `.zip` on Windows, `.tar.gz` on Linux. Stop the server first;
 update refuses while a supervisor runs.
 
-1. Verifies the archive against `--sums`, or against `SHA256SUMS` beside the archive when present. A mismatch refuses.
+1. Verifies the archive against `--sums`, or against `SHA256SUMS` beside the archive. A mismatch, a sums file
+   without an entry for the archive, or missing sums refuses before anything is extracted. Download
+   `SHA256SUMS` from the same release and place it next to the archive, or pass it as `--sums <path>`. For an archive
+   you built or trust yourself, `--no-verify` skips this check and prints a warning; `--no-verify` and `--sums`
+   contradict each other and are refused.
 2. Extracts only the new application into `app/.staging-<new version>/` and the launcher into a temporary directory.
    `state/`, `endbot.toml`, the server directory and the current application are never touched.
 3. Runs the new version's doctor against the existing instance, with the staged interpreter.
@@ -698,6 +702,25 @@ is written, and running the same command again finishes it. The `stores` doctor 
 
 What each update needs beyond `endbot update`. A BDS change means `endbot update` moves BDS with a [backup](#backups);
 back up `worlds/` first, because rolling back would put an older BDS in front of a world the newer one has saved.
+
+**0.8.0 to the Endstone 0.11.17 candidate**
+
+- Moves to Endstone `0.11.17+endbot.1`, BDS `1.26.70.3` and protocol `2259`. Minecraft 26.70 clients need it;
+  26.65 clients cannot join. `endbot update` moves BDS with a [backup](#backups). Back up `worlds/` first, or pass
+  `--backup-worlds`.
+- BDS 1.26.70 removes `transport` and `server-portv6` from `server.properties`. A legacy `transport=nethernet` line
+  is inert and may stay; remove a `transport=raknet` line yourself before updating, because setup/start refuse that
+  contradictory stale configuration. Fresh setups no longer write either removed key.
+- `server-port` is now both the TCP HTTP-signalling port and, with `server-udp-ports` unset, the UDP gameplay port.
+  Internet-facing servers need their port forwarding/firewall for TCP and UDP on that port. `server-ip` is only the
+  local TCP signalling bind; use `server-public-ip` for the advertised NAT address. With direct signalling, leave
+  `server-ip` empty or set it to `127.0.0.1` or a wildcard address: a non-loopback or IPv6-only-loopback bind puts
+  the only HTTP listener where the IPv4-loopback-only Bot runtime cannot reach it (`lan` signalling does not use that
+  listener). Direct signalling refuses that bind before start and `endbot doctor` reports it.
+- The runtime moves to the Bedrock 1.26.70 schema (`bedrock-protocol` 3.62.0, `minecraft-data` 3.120.0).
+- This pair remains `candidate` until the remaining live and Xbox-achievement gates in
+  [COMPATIBILITY.md](COMPATIBILITY.md) pass. Rolling back after BDS 1.26.70 has saved a world requires the backup
+  from before the update; the older Endbot refuses the newer `version.txt`.
 
 **0.7.2 to 0.8.0**
 
@@ -817,7 +840,7 @@ Checks, in the order they run:
 | --- | --- |
 | `config` | `endbot.toml` loads and is valid |
 | `server-dir` | The BDS directory exists |
-| `server-properties` | `online-mode=true` and `allow-cheats=false` (safety), and `transport=nethernet` matching `[server] transport` |
+| `server-properties` | `online-mode=true` and `allow-cheats=false` (safety), no contradictory legacy `transport` line, and for direct signalling a `server-ip` that is empty, wildcard or `127.0.0.1`. BDS 1.26.70 removed the transport setting; `transport=nethernet` left by an older server is inert |
 | `world` | The world must have no experiments (Beta APIs and GameTest included), no creative history and no cheats. FAIL for achievement-disabling world history in `level.dat` (`hasBeenLoadedInCreative`, `commandsEnabled`, `experiments_ever_used`, `saved_with_toggled_experiments`), an unreadable `level.dat`, or a world directory without one. WARN for `cheatsEnabled`, a non-survival game type or unknown experiment keys. Skipped before the world exists. |
 | `capacity` | The Bot slot budget from `[limits]` in `endbot.toml` and `max-players`; WARN when the limits cannot apply ([Bot limits](#bot-limits)) |
 | `bds-version` | `<server>/version.txt` matches the locked BDS |
@@ -827,6 +850,7 @@ Checks, in the order they run:
 | `endstone-version` | The installed Endstone package matches the lock |
 | `control-token` | The runtime control token is present and readable |
 | `endbotd-token` | The endbotd token is present (missing is a WARN; start creates it) |
+| `secrets-permissions` | The instance directory, `state/secrets/` and each secret file: WARN when a Windows DACL grants read or write access to Everyone, Authenticated Users, `BUILTIN\Users`, Guests or a logon-type group (INTERACTIVE, NETWORK, BATCH, SERVICE, ANONYMOUS LOGON), or when POSIX group/world permission bits are set. The message prints an `icacls` or `chmod` fix; doctor never changes permissions. Missing optional files are skipped. |
 | `endbotd-config` | `state/generated/endbotd.toml` matches the ports in `endbot.toml` |
 | `web` | The web configuration and link key; with `--live`, whether the web link is up |
 | `web-trusted-site` | The optional trusted site's configuration |
@@ -922,12 +946,11 @@ restore succeeds.
 | How | HTTP on the loopback `server-port`, like a game client joining by address | LAN discovery on UDP 7551, as in 0.4.0 and earlier |
 | Needs | A valid `server-port` in `server.properties` | UDP 7551 free on the machine |
 | Several instances or a game client on one machine | Yes; each instance is selected by its own port | No; only one program can own UDP 7551 |
-| Start checks | On Linux, waits for `server-port` to leave TIME-WAIT | Refuses when UDP 7551 is held |
+| Start checks | No TIME-WAIT wait on Endstone 0.11.17 | Refuses when UDP 7551 is held |
 
-**Direct.** Every join by address (a Bot's or a person's) leaves `server-port` in TCP TIME-WAIT for up to 60 s, because
-BDS closes the connection first. On Linux the patched BDS cannot listen on the port again until then, so
-`endbot start` waits for it, and refuses after 75 s when another program really holds the port. Windows binds through
-TIME-WAIT and skips the wait.
+**Direct.** `server-port` carries the TCP HTTP-signalling listener and, with `server-udp-ports` unset, UDP gameplay
+as well. Endstone 0.11.17 sets the Linux listener reuse option, so a join's closed TCP connection no longer makes a
+quick restart wait for TIME-WAIT. If another live program holds the port, BDS reports the bind failure when it starts.
 
 **LAN.** The advertisement carries no port, so every NetherNet host on the machine answers, including a game client
 with a world open to LAN or another BDS. The runtime therefore connects only to the host advertising this instance's

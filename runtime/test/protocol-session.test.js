@@ -35,7 +35,7 @@ function connectedSession (directory, client) {
       localAuthAudience: 'endstone-test',
       serverHost: 'localhost',
       serverPort: 19132,
-      gameVersion: '1.26.60',
+      gameVersion: '1.26.70',
       connectTimeoutMs: 1000
     }
   )
@@ -57,7 +57,7 @@ for (const transport of [undefined, 'raknet']) {
         serverPort: 29432,
         serverName: 'Selected BDS',
         levelName: 'World',
-        gameVersion: '1.26.60',
+        gameVersion: '1.26.70',
         ownerPrivateKeyPath: path.join(directory, 'owner-private.pem'),
         ownerPublicKeyPath: path.join(directory, 'owner-public.pem'),
         protocolLoader: async () => ({ createClient: value => { options = value; return client } }),
@@ -72,7 +72,7 @@ for (const transport of [undefined, 'raknet']) {
     assert.equal(options.transport, transport ?? 'nethernet')
     assert.equal(options.host, '127.0.0.1')
     assert.equal(options.port, 29432)
-    assert.equal(options.version, '1.26.60')
+    assert.equal(options.version, '1.26.70')
     assert.equal(options.offline, false)
     assert.equal(typeof options.authflow.getMinecraftBedrockToken, 'function')
     assert.equal(options.skinData.SelfSignedId, session.profile.identityId)
@@ -103,7 +103,7 @@ test('direct NetherNet signalling skips discovery and signals the configured por
       serverPort: 19134,
       serverName: 'Selected BDS',
       levelName: 'World',
-      gameVersion: '1.26.60',
+      gameVersion: '1.26.70',
       ownerPrivateKeyPath: path.join(directory, 'owner-private.pem'),
       ownerPublicKeyPath: path.join(directory, 'owner-public.pem'),
       // Like upstream with skipPing: the connection exists and connect_allowed
@@ -145,7 +145,7 @@ test('a login that never reaches spawn fails the attempt instead of waiting fore
       ownerPublicKeyPath: path.join(directory, 'owner-public.pem'),
       serverHost: '127.0.0.1',
       serverPort: 19132,
-      gameVersion: '1.26.60',
+      gameVersion: '1.26.70',
       spawnTimeoutMs: 20
     }
   )
@@ -166,7 +166,7 @@ function startingBds (t, client) {
       ownerPublicKeyPath: path.join(directory, 'owner-public.pem'),
       serverHost: '127.0.0.1',
       serverPort: 19132,
-      gameVersion: '1.26.60',
+      gameVersion: '1.26.70',
       transport: 'nethernet',
       nethernetSignalling: 'direct',
       firstReplyTimeoutMs: 20,

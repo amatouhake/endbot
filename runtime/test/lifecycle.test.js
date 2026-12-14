@@ -515,6 +515,39 @@ test('despawn during replacement delay cancels reconnect and permits forget', as
   assert.throws(() => lifecycle.status('Alice'), error => error.code === 'not_found')
 })
 
+test('rename racing a despawn still renames the stored profile without reconnecting', async () => {
+  let releaseDisconnect
+  class DelayedDisconnectSession extends FakeSession {
+    async disconnect (reason) {
+      this.disconnects.push(reason)
+      await new Promise(resolve => { releaseDisconnect = resolve })
+    }
+  }
+  const { lifecycle, sessions } = fixture({
+    sessionFactory: profile => {
+      const session = new DelayedDisconnectSession(profile)
+      sessions.push(session)
+      return session
+    }
+  })
+  await lifecycle.spawn('Alice')
+  await turn()
+
+  const rename = lifecycle.rename('Alice', 'Builder')
+  await until(() => sessions[0].disconnects.includes('rename reconnect'))
+  const despawn = lifecycle.despawn('Alice')
+  releaseDisconnect()
+  const [renamed] = await Promise.all([rename, despawn])
+
+  assert.equal(renamed.name, 'Builder')
+  assert.equal(renamed.desiredState, 'offline')
+  assert.equal(lifecycle.status('Builder').connectionState, 'offline')
+  assert.throws(() => lifecycle.status('Alice'), error => error.code === 'not_found')
+  assert.equal(sessions.length, 1)
+  assert.deepEqual(sessions[0].disconnects, ['rename reconnect'])
+  await lifecycle.close()
+})
+
 test('disconnect failure is observable, retryable, and does not start a replacement', async () => {
   let failures = 1
   class RetryableDisconnectSession extends FakeSession {

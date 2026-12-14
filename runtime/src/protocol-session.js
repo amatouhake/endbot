@@ -914,8 +914,8 @@ export class BedrockSession extends EventEmitter {
     this.#onPacket('move_entity_delta', packet => {
       const entity = this.entities.get(String(packet.runtime_entity_id))
       if (!entity) return
-      // Protocol 2193 names this packet historically, but its present optional
-      // coordinates are absolute. Preserve omitted axes from the last update.
+      // The packet's name is historical: its optional coordinates are absolute
+      // in the current schema. Preserve omitted axes from the last update.
       for (const axis of ['x', 'y', 'z']) {
         if (Number.isFinite(packet[axis])) entity.position[axis] = packet[axis]
       }

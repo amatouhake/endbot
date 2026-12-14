@@ -9,8 +9,8 @@ import { EMPTY_ITEM } from '../src/packets.js'
 
 const require = createRequire(import.meta.url)
 const { createSerializer, createDeserializer } = require('bedrock-protocol/src/transforms/serializer')
-const serializer = createSerializer('1.26.60')
-const deserializer = createDeserializer('1.26.60')
+const serializer = createSerializer('1.26.70')
+const deserializer = createDeserializer('1.26.70')
 function roundTrip (name, params) {
   const bytes = serializer.createPacketBuffer({ name, params })
   const decoded = deserializer.parsePacketBuffer(bytes).data.params
@@ -62,7 +62,7 @@ test('legacy swap refuses equipment and invalid references', () => {
   }
 })
 
-test('open inventory interact uses own runtime ID and protocol-2193 action 6', () => {
+test('open inventory interact uses own runtime ID and protocol-2259 action 6', () => {
   const packet = createInventoryOpen(987n)
   const decoded = roundTrip('interact', packet)
   assert.equal(decoded.action_id, 'open_inventory')
@@ -109,7 +109,7 @@ test('full observation preserves all slots, equipment, NBT longs and restriction
 for (const [container, slot, window] of [['inventory', 9, 0], ['offhand', 0, 119],
   ...[0, 1, 2, 3].map(slot => ['armor', slot, 120])]) {
   for (const count of [1, 3, 5]) {
-    test(`legacy exact-item drop ${container}:${slot} count=${count} protocol-2193 round-trip`, () => {
+    test(`legacy exact-item drop ${container}:${slot} count=${count} protocol-2259 round-trip`, () => {
       const snapshot = observation()
       snapshot.slots[9] = encodedItem
       const item = decodeProbeInventory(snapshot, 'bot', palette).slots[9]

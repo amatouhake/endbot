@@ -7,14 +7,17 @@ Two checks are always manual and never follow from a green build: the world's ac
 experiment history in `level.dat`) and an actual Xbox achievement unlock. Each package and each pair needs its own
 observation; the procedure is in [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
 
-## Current baseline
+## Current candidate
 
 | Pin in `endstone.lock` | Value |
 | --- | --- |
-| Endstone | `v0.11.16` at `23cb5758bdc070888cb89ecd1541ef25c4305b5c` |
-| BDS | `1.26.65.1` (Linux build `53624744`, Windows build `53624742`) |
-| Protocol | `2225` |
-| `support_status` | `"validated-baseline"`, since the gate below passed on 2026-11-18 |
+| Endstone | `v0.11.17` at `8504e04d2660d616a33fbe0730419e357f27d840` |
+| BDS | `1.26.70.3` (Windows build `53798458` and Linux build `53798479` confirmed in startup logs) |
+| Protocol | `2259` |
+| `support_status` | `"candidate"` — automated local-Bot gates have run; the human Xbox and achievement gates below have not |
+
+This pair is **not yet a supported baseline**. Do not infer world-history or Xbox-achievement safety from the green
+offline checks. The previous validated pair is recorded below for attribution; its observations do not transfer here.
 
 ### Conan host profile
 
@@ -26,20 +29,96 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
   its host profile.
 - It is part of the pair: change it only with a compatibility pass, like `endstone.lock`.
 - The direct requirements' own recipe revisions are not pinned yet.
-- Endstone 0.11.16 left `conanfile.py` unchanged, so the profile stands as it was for 0.11.15.
+- Endstone 0.11.17 changed `conanfile.py` (RakNet and devtools left the graph and fmt became direct); the profile's
+  transitive pins still apply and the Windows build below resolved with them.
 
 ### Why Endbot moved to this pair
 
-- Endstone 0.11.16 adds BDS 1.26.65. The protocol stays `2225`, so Minecraft 26.60 and 26.65 clients both join.
-- The upstream fixes that touch Endbot: NetherNet servers no longer show in the LAN tab when `enable-lan-visibility`
-  is `false`; a cancelled item drop is put back after the whole inventory transaction; `ItemStack` equality compares
-  the data value; and plugin commands with an optional argument before a `message` argument work (Endbot's command
-  shapes already avoided that case).
-- The Endbot patch series applies unchanged. Upstream's only change in the files it touches removes `port.cpp` from
-  `runtime/CMakeLists.txt`.
-- The runtime keeps `bedrock-protocol` 3.61.0 and `minecraft-data` 3.119.0 with the 1.26.60 protocol data:
-  minecraft-data has no 1.26.65 data yet, and the protocol is the same. The plugin's block table follows that data
-  version, not the BDS version.
+- Endstone 0.11.17 adds BDS 1.26.70. The protocol moves from `2225` to `2259`, so Minecraft 26.70 clients need the
+  move and 26.65 clients cannot join the new server.
+- BDS 1.26.70 removes RakNet, the `transport` setting and `server-portv6`. `server-port` is now the TCP HTTP
+  signalling port and, with `server-udp-ports` unset, the UDP gameplay port too. `server-ip` selects only the local
+  TCP signalling bind; `server-public-ip` is the NAT advertisement setting. Endbot therefore no longer writes or
+  requires `transport=nethernet` in `server.properties`: a legacy `nethernet` line is accepted as inert, while a
+  contradictory `transport=raknet` line must be removed deliberately before adoption or start.
+- The Endbot patch series was rebased rather than applied unchanged. Upstream restructured login validation and the
+  default configuration around endgate, connection throttling and the packet limiter. The rebased ordering still
+  tries local-bot verification only when a raw request exists and always falls back to the stock validator before any
+  authentication result is dereferenced.
+- The runtime moves to `bedrock-protocol` 3.62.0 and `minecraft-data` 3.120.0, which ship the 1.26.70 / protocol-2259
+  schema. The plugin's generated block table follows that exact data version.
+- In the schema comparison, the transaction, interact, container-close and script-custom-event layouts Endbot uses
+  are unchanged. The `input_mode` map removed `motion_controller` at 4 and added `game_pad_and_mouse` at 5, while
+  Endbot's `mouse` value remains 1. The input-data bit at 65 is now `swap_offhand` and player action 38 was added
+  with the same name; Endbot sends neither. In `ItemStackRequest` only the unrelated action 16 changed from
+  `craft_reserved` to `craft_disc_press`; Endbot's probe-only take/place/swap/drop builders use actions 0-3 and
+  round-trip under 2259, while product inventory writes use legacy transactions. `virtual_container_open` and
+  `virtual_container_close` were added beside the legacy container packets and need live observation, but Endbot has
+  no product container-UI transaction path. These are reasons for the live gate, not evidence of failure.
+- Upstream 0.11.17 also adds connection throttling, login progress timeouts and packet limits. Loopback addresses are
+  exempt from the connection throttle, but multi-Bot concurrent login still belongs in the live gate.
+- Upstream 0.11.17 also fixes the Linux direct-signalling listener so a closed connection in TIME-WAIT no longer
+  blocks a quick restart; Endbot's 75-second pre-start wait was removed with the move.
+
+### 0.11.17 / 1.26.70.3 candidate validation — 2026-12-14
+
+Completed automated checks:
+
+- **Lock and patches.** `python scripts/prepare_endstone.py --offline --output build/endstone-prepare-v01117-proof`
+  resolved `v0.11.17` to the locked commit and applied both patches cleanly. Patch-set revision:
+  `4aa5155b494b6c272dea72960d15a154af074ea897d5528cd3d8144a063f2e9a`; patched commit:
+  `292598e738b949d793837b2d11b5d53437d469ac`.
+- **Patched Endstone native builds.** Conan resolved with the repository profile, CMake/Ninja built the same patch
+  revision on Windows and Linux, and `ctest --preset conan-relwithdebinfo --output-on-failure` passed 281/281 tests
+  on both platforms, including the six `LocalBotAuthTest` cases.
+- **Runtime.** `npm run check --prefix runtime` passed. The runtime suite passed 306/306 on Windows (Node 24.17.0)
+  and Linux (Node 24.21.0) against the 1.26.70 serializers/deserializers. The Luau runner suite passed 49 tests with
+  6 opposite-platform skips on Windows and 54 tests with one opposite-platform skip on Linux.
+- **Generated data and UI.** The plugin block table was regenerated from minecraft-data 3.120.0 Bedrock 1.26.70 and
+  its offline tests pass. The UI pack's 23 inherited vanilla elements were confirmed against the 1.26.70.3 samples.
+- **Python and contract tests.** The plugin suite passed 1424 tests (5 skips), the CLI suite passed 454 tests
+  (6 skips), the repository contract suite passed 160 tests (1 skip), `ruff` passed, and the portability and
+  translation checks passed.
+- **Wheels and package installation.** The Windows wheel inspection passed. The Linux wheel was repaired as
+  `manylinux_2_31_x86_64` and auditwheel inspection passed its eight ELF objects. Exact offline paired installation
+  of the patched Endstone, plugin and core wheels passed on both platforms, including `pip check` and the plugin
+  entry point.
+- **Bundles and consumer E2E.** Both exact final platform archives passed bundle self-tests and the complete consumer
+  lifecycle: fresh setup and doctor, BDS startup, runtime control ping, plugin link, Bot join through local-bot trust,
+  console round trip, live doctor, clean stop, synthetic update with Bot resume, rollback with Bot resume, and final
+  clean stop. Linux used the default ports and logged BDS `1.26.70.3` build `53798479` accepting clients on
+  `[::]:19132`. Windows logged build `53798458`. The Windows leg ran the exact archive on ports
+  29132/29142/29143 because this host's mirrored-mode WSL network had reserved the default ports for the Linux run;
+  the port change is ordinary instance configuration, not an artifact or product change.
+- **Windows live smoke.** `scripts/raknet_spike.py --mining --inventory --item-use --entity --groups --scripting`
+  passed to completion on BDS `1.26.70.3` build `53798458`, direct NetherNet signalling, patched Endstone
+  `0.11.17+endbot.1`, bedrock-protocol `3.62.0` and plugin `0.8.0`: movement and jump, reconnect with the same
+  identity, radius 12 reconnect/isolation, mining, natural pickups and drops including a cancelled drop, product
+  inventory moves/drops, timed item use, feeding and riding, Groups, Luau scripts, a second Bot, controller policy
+  across a BDS restart, the wrong-key/wrong-issuer/wrong-audience/auth-disabled refusals (each with Login sent,
+  kicked and no spawn), live doctor, clean shutdown, and `level.dat` storage version 10 with survival GameType 0 and
+  no creative/cheat/experiment history.
+- **Probe inventory matrix.** The opt-in stack-request matrix is probe evidence, not a product feature gate. Product
+  legacy hotbar/main-inventory moves and drops were accepted. Natural pickups preserved names, enchantments, damage
+  and NBT. Modern native stack requests remain partly rejected or inconclusive and are not used by product inventory
+  writes.
+
+Still required before `support_status` may leave `"candidate"`:
+
+- a normally authenticated Xbox client on Minecraft 26.70 joining beside a Bot, first controller binding, `/bot
+  ping`, and real-client UI-pack behavior;
+- an actual Xbox achievement observation in that human session, plus clean `level.dat` creative/experiment history;
+- high-concurrency multi-Bot cold-login behavior under the new connection throttle/login timeout/packet limiter;
+- live observation of the new virtual-container packets if Endbot adopts a container-UI transaction path (the current
+  product has none), and any externally visible LAN-signalling/firewall behavior not covered by loopback direct
+  signalling.
+
+## Most recent validated baseline: 0.11.16 / 1.26.65.1
+
+The gate below is the reason the previous pair was `"validated-baseline"`. It remains evidence only for the packages
+and pair named there.
+
+<a id="0-11-16-gate"></a>
 
 ### 0.11.16 / 1.26.65.1 compatibility gate — 2026-11-17 to 2026-11-18
 
@@ -71,7 +150,7 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
 - Replay, expiry and client-key negative controls are covered by the patch's verifier tests in the candidate's
   upstream test run, not live.
 
-### Releases on this pair
+### Releases on the validated 0.11.16 pair
 
 | Release | Gate and achievement observation | Release pass |
 | --- | --- | --- |
@@ -86,6 +165,7 @@ A patched package never inherits an earlier package's human or Xbox observations
 
 | Endbot | Endstone | BDS | Protocol | Human and Xbox observation |
 | --- | --- | --- | --- | --- |
+| 0.7.2 to 0.8.0 | `v0.11.16` (`23cb5758`), package `0.11.16+endbot.1` | `1.26.65.1` | 2225 | 2026-11-18: on an instance updated from 0.7.0, an Xbox-authenticated human unlocked **Sticky Situation** with no achievements-disabled notice, in a session that also used operator `/give` ([gate](#0-11-16-gate)) |
 | 0.5.0 to 0.7.1 | `v0.11.15` (`b4aaa87d`), package `0.11.15+endbot.1` | `1.26.60.6` | 2225 | 2026-10-30: on an instance updated from 0.4.0, an Xbox-authenticated human unlocked **Body Guard** with no achievements-disabled notice ([gate](#0-11-15-1-26-60-6-0-5-0-to-0-7-1)) |
 | 0.2.1 to 0.4.0 | `v0.11.13` (`3491c609`), package `0.11.13+endbot.1` | `1.26.52.3` | 2193 | 2026-10-09: on a vanilla server adopted with `setup --existing`, an Xbox-authenticated human joined beside a Bot, ran `/bot ping` and unlocked **Rabbit Season**. Operator `/give` and `/effect` were used in the same session, so it is not evidence of a cheat-free session |
 | 0.1.0 to 0.2.0 | `v0.11.12` (`1c71186c`), package `0.11.12+endbot.1` | `1.26.51.1` | 2193 | 2026-09-27: on the exact 0.1.0 release files, the operator unlocked **Archer** after driving Bots with `/bot` |
@@ -155,11 +235,12 @@ The gates, their negative controls and what each left open are in the records as
 
 ## Validation status
 
-What people checked on the current baseline, and what they did not. A green build never stands in for these checks.
+What people checked on the current candidate and earlier baselines, and what they did not. A green build never stands in for these checks.
 Each area links to the dated record of its runs, kept at the commit that last held it.
 
-Unless an entry names the 0.11.16 pair, it ran on the 0.11.15 / 1.26.60.6 pair. The 0.11.16 gate above re-ran the Bot
-smoke that covers Bot operations, Groups and scripts, but not every case below.
+No entry in this section has run on the current 0.11.17 / 1.26.70.3 candidate yet. Unless an entry names the
+0.11.16 pair, it ran on the 0.11.15 / 1.26.60.6 pair. The 0.11.16 gate above re-ran the Bot smoke that covers Bot
+operations, Groups and scripts, but not every case below.
 
 ### Web
 

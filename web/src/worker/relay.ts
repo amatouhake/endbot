@@ -4,6 +4,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { WEB_PROTOCOL } from "../generated/protocol-version";
 import type { Env } from "./index";
+import { normalizeBucketAddress } from "./ip";
 
 export const MAX_FRAME_BYTES = 1024 * 1024;
 export const PROVE_MS = 5_000;
@@ -76,11 +77,10 @@ export class Relay extends DurableObject<Env> {
   }
 
   private readonly buckets = new Map<string, { minute: number; count: number }>();
-  private nextConn = 0;
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const bucket = await hashIp(request.headers.get("CF-Connecting-IP") ?? "unknown");
+    const bucket = await hashIp(normalizeBucketAddress(request.headers.get("CF-Connecting-IP") ?? "unknown"));
     if (url.pathname === "/api/display") {
       if (!this.allow(`display:${bucket}`, DISPLAY_PER_MINUTE)) {
         return Response.json({ code: "rate_limited" }, { status: 429 });
@@ -294,7 +294,10 @@ export class Relay extends DurableObject<Env> {
       pending.resolve(null);
       return;
     }
-    this.browser(frame.conn)?.close(4010, typeof frame.reason === "string" ? frame.reason.slice(0, 120) : "closed");
+    if (typeof frame.conn !== "string") return;
+    const reason = typeof frame.reason === "string" ? frame.reason.slice(0, 120) : "closed";
+    // Every socket with the id: endbotd closes both halves of a duplicate with one frame.
+    for (const socket of this.ctx.getWebSockets(`conn:${frame.conn}`)) socket.close(4010, reason);
   }
 
   private sendToLink(frame: unknown): boolean {
@@ -309,8 +312,7 @@ export class Relay extends DurableObject<Env> {
   // -- browsers ---------------------------------------------------------------------
 
   private newConn(prefix: string): string {
-    this.nextConn += 1;
-    return `${prefix}${this.nextConn.toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+    return `${prefix}${crypto.randomUUID()}`;
   }
 
   private async acceptBrowser(request: Request, bucket: string): Promise<Response> {

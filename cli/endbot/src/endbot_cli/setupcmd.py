@@ -169,7 +169,7 @@ def compute_setup_plan(
     lines: list[str] = []
     selected_transport = transport or DEFAULT_TRANSPORT
     if transport is not None and transport not in TRANSPORTS:
-        failures.append(f"unsupported transport {transport!r}; BDS 1.26.60 accepts only nethernet")
+        failures.append(f"unsupported transport {transport!r}; Endbot and BDS 1.26.70 are NetherNet-only")
 
     if fresh:
         server = root / "server"
@@ -194,14 +194,12 @@ def compute_setup_plan(
     if fresh:
         if properties_path.is_file():
             lines.append(
-                f"ensure {properties_path} sets online-mode=true, allow-cheats=false "
-                f"and transport={selected_transport} "
+                f"ensure {properties_path} sets online-mode=true and allow-cheats=false "
                 "(only those keys are edited; comments and other keys are preserved)"
             )
         else:
             lines.append(
-                f"create {properties_path} with online-mode=true, allow-cheats=false "
-                f"and transport={selected_transport} after the BDS download"
+                f"create {properties_path} with online-mode=true and allow-cheats=false after the BDS download"
             )
         if (server / "worlds").is_dir():
             warnings.append(
@@ -223,7 +221,7 @@ def compute_setup_plan(
             except PreflightError as error:
                 failures.append(
                     f"{properties_path}: {error}; set online-mode=true, allow-cheats=false "
-                    f"and a matching transport={selected_transport} yourself first "
+                    "and remove a contradictory legacy transport line yourself first "
                     "(Endbot never silently changes an existing server's settings)"
                 )
             except OSError as error:
@@ -231,7 +229,7 @@ def compute_setup_plan(
             else:
                 lines.append(
                     f"keep {properties_path} unchanged "
-                    f"(verified online-mode=true, allow-cheats=false, transport={selected_transport})"
+                    "(verified online-mode=true, allow-cheats=false and no contradictory legacy transport line)"
                 )
             world = check_world(server, properties)
             if world.status == FAIL:
@@ -511,7 +509,7 @@ def _apply(
 
     properties_path = plan.server / "server.properties"
     if plan.mode == "fresh":
-        for message in edit_properties(properties_path, {**SAFETY_UPDATES, "transport": plan.transport}):
+        for message in edit_properties(properties_path, SAFETY_UPDATES):
             _print(f"setup: server.properties: {message}")
     try:
         verify_server_properties(properties_path)
@@ -519,9 +517,12 @@ def _apply(
     except (PreflightError, FileNotFoundError, OSError) as error:
         return _fail(
             f"FAIL setup: {properties_path}: {error} "
-            f"(required: online-mode=true, allow-cheats=false, transport={plan.transport})"
+            "(required: online-mode=true, allow-cheats=false; no contradictory legacy transport line)"
         )
-    _print(f"setup: {properties_path}: verified online-mode=true, allow-cheats=false, transport={plan.transport}")
+    _print(
+        f"setup: {properties_path}: verified online-mode=true, allow-cheats=false "
+        "and no contradictory legacy transport line"
+    )
 
     create_state_dirs(paths)
     write_endbot_toml(paths, plan)

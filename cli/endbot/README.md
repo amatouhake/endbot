@@ -4,9 +4,10 @@
 (docs/OPERATIONS.md). `setup`, `update`,
 `doctor`, `start`, `stop`, `console`, and `controllers add|remove|list|reset` are implemented.
 
-The only transport is NetherNet: BDS 1.26.60 refuses players on RakNet, so from 0.5.0 `[server] transport` and
-`setup --transport` accept only `nethernet`. Existing-BDS setup refuses a server set to RakNet without editing it;
-`[server] transport = "raknet"` in `endbot.toml` is a configuration error naming the switch to make.
+The only transport is NetherNet: BDS 1.26.70 removed RakNet and the old `transport` server property. `[server]
+transport` and `setup --transport` select only the Bot runtime transport and accept only `nethernet`. Existing-BDS
+setup refuses a contradictory legacy `transport=raknet` line without editing it; a legacy `transport=nethernet` line
+is inert. `[server] transport = "raknet"` in `endbot.toml` remains a configuration error.
 
 ## Usage
 
@@ -23,7 +24,7 @@ edit `endbot.toml` because their plugin config is overwritten. See [scripting](.
 ```text
 endbot [--instance PATH] setup (--fresh | --existing PATH) [--controller GAMERTAG ...]
        [--apply] [--backup-worlds | --i-have-a-world-backup]
-endbot [--instance PATH] update ARCHIVE [--sums PATH] [--force] [--backup-worlds]
+endbot [--instance PATH] update ARCHIVE [--sums PATH | --no-verify] [--force] [--backup-worlds]
 endbot [--instance PATH] update --rollback
 endbot [--instance PATH] doctor [--live]
 endbot [--instance PATH] start
@@ -92,9 +93,12 @@ holds `app/<newversion>/` and the `endbot` / `endbot.cmd` launcher at its
 root; `update` extracts exactly those into the instance and never touches
 `state/`, `endbot.toml`, the server directory, or the current application.
 
-- Integrity: `--sums PATH` (or `SHA256SUMS` beside the archive when present)
-  is verified against the archive; a mismatch, or a sums file without an entry
-  for the archive, refuses the update.
+- Integrity: the archive must verify against `--sums PATH` or `SHA256SUMS`
+  beside it. A mismatch, a sums file without an entry for the archive, or
+  missing sums refuses the update before extraction. Download
+  `SHA256SUMS` from the same release or pass it as `--sums`; for an archive you
+  built or trust yourself, `--no-verify` skips the check with a warning and
+  cannot be combined with `--sums`.
 - The NEW version's doctor runs against the instance with the new
   interpreter. A `bds-version` FAIL is handled specially: the section 6
   backup runs (worlds only with `--backup-worlds`), then the new version's

@@ -122,7 +122,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--transport",
         choices=TRANSPORTS,
         default=None,
-        help="Bot/BDS transport (nethernet only; BDS 1.26.60 refuses players on RakNet)",
+        help="Bot transport (nethernet only; BDS 1.26.70 removed RakNet)",
     )
     setup.add_argument(
         "--backup-worlds", action="store_true", help="copy worlds/ into the setup backup (--existing only)"
@@ -147,6 +147,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help="SHA256SUMS to verify against (default: SHA256SUMS beside the archive)",
+    )
+    update.add_argument(
+        "--no-verify",
+        action="store_false",
+        dest="verify",
+        help="skip archive integrity verification (only for an archive you built or trust yourself)",
     )
     update.add_argument("--force", action="store_true", help="replace an already extracted app/<version>/")
     update.add_argument(
@@ -216,12 +222,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.rollback == (args.archive is not None):
             print("endbot update: provide exactly one of <archive> or --rollback", file=sys.stderr)
             return 2
+        if args.sums is not None and not args.verify:
+            print("endbot update: --sums and --no-verify contradict each other; choose one", file=sys.stderr)
+            return 2
         if args.rollback:
             return run_rollback(paths)
         return run_update(
             paths,
             args.archive,
             sums=args.sums,
+            verify=args.verify,
             force=args.force,
             backup_worlds=args.backup_worlds,
         )

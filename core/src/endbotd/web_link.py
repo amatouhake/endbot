@@ -53,6 +53,7 @@ MAX_WS_OPERATIONS_IN_FLIGHT = 2
 HTTP_OPEN_SECONDS = 30.0
 MAX_HTTP_CONNECTIONS = 256
 MAX_RATE_WINDOWS = 1024
+MAX_CONN_CHARS = 64
 PROOF_PREFIX = "endbot-link-v1"
 
 
@@ -329,7 +330,16 @@ class WebLink:
 
     def _open(self, frame: dict) -> None:
         conn, kind, path = frame.get("conn"), frame.get("kind"), frame.get("path")
-        if not isinstance(conn, str) or not conn or kind not in ("http", "ws") or not isinstance(path, str):
+        if (not isinstance(conn, str) or not conn or len(conn) > MAX_CONN_CHARS
+                or kind not in ("http", "ws") or not isinstance(path, str)):
+            return
+        with self._lock:
+            duplicate = self._retire_locked(conn)
+        if duplicate is not None:
+            self.send_close(conn, "duplicate_connection")
+            if duplicate.kind == "ws":
+                self._on_connection_closed(duplicate.conn)
+            self._log("warning", "Web link: a duplicate connection id was opened; both connections were closed")
             return
         session = self._text(frame, "session")
         connection = _Connection(conn, kind, path, self._text(frame, "origin"), session,
@@ -471,16 +481,20 @@ class WebLink:
                 answer = {"id": request_id, "type": "result", "code": "too_large"}
             self.send(connection.conn, identifier, answer)
 
+    def _retire_locked(self, conn: str) -> _Connection | None:
+        connection = self._connections.pop(conn, None)
+        if connection is not None:
+            self._cancel_operations(connection)
+        if connection is not None and connection.hash is not None:
+            window = self._rates.get(connection.hash)
+            if window is not None:
+                # The window stays: closing and reopening must not reset the request count.
+                window.connections.discard(conn)
+        return connection
+
     def _forget(self, conn: object) -> None:
         with self._lock:
-            connection = self._connections.pop(conn, None) if isinstance(conn, str) else None
-            if connection is not None:
-                self._cancel_operations(connection)
-            if connection is not None and connection.hash is not None:
-                window = self._rates.get(connection.hash)
-                if window is not None:
-                    # The window stays: closing and reopening must not reset the request count.
-                    window.connections.discard(conn)
+            connection = self._retire_locked(conn) if isinstance(conn, str) else None
         if connection is not None and connection.kind == "ws":
             self._on_connection_closed(connection.conn)
 

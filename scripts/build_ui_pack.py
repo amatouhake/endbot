@@ -33,7 +33,7 @@ SOURCE_ONLY = ("README.md",)
 ICON = "pack_icon.png"
 ICON_SIZE = 128
 # The latest vanilla version the overrides were verified against (bedrock-samples tag/date).
-VANILLA_VERSION = "1.26.60.5"
+VANILLA_VERSION = "1.26.70.3"
 # Vanilla elements the pack inherits from or names. A new client version may rename one;
 # `--vanilla` confirms them against that version's bedrock-samples resource pack.
 VANILLA_ELEMENTS = {

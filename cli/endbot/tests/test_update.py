@@ -118,7 +118,7 @@ class UpdateTestCase(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.paths = InstancePaths.for_root(self.root)
         self.lock = load_lock()
-        build_bds_dir(self.root / "server", version="26.65", worlds=True)
+        build_bds_dir(self.root / "server", version="26.70", worlds=True)
         self.paths.endbot_toml.parent.mkdir(exist_ok=True)
         self.paths.endbot_toml.write_text(
             "[server]\npath = 'server'\n[controllers]\ngamertags = []\n[runtime]\ncontrol-port = 19142\n",
@@ -133,6 +133,7 @@ class UpdateTestCase(unittest.TestCase):
         kwargs.setdefault("doctor", FakeDoctor())
         kwargs.setdefault("acquire", RecordingAcquire())
         kwargs.setdefault("windows", True)
+        kwargs.setdefault("verify", False)
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = run_update(self.paths, self.archive if archive is None else archive, **kwargs)
@@ -228,14 +229,14 @@ class ExtractSwitchTests(UpdateTestCase):
 class SumsTests(UpdateTestCase):
     def test_sums_mismatch_refuses_before_extraction(self) -> None:
         make_sums(self.archive, digest="0" * 64)
-        code, _out, err = self.run_update()
+        code, _out, err = self.run_update(verify=True)
         self.assertEqual(code, 1)
         self.assertIn("does not match", err)
         self.assertFalse((self.root / "app" / "0.2.0").exists())
 
     def test_matching_sums_beside_the_archive_are_used_by_default(self) -> None:
         make_sums(self.archive)
-        code, _out, err = self.run_update()
+        code, _out, err = self.run_update(verify=True)
         self.assertEqual(code, 0, err)
 
     def test_explicit_sums_path_is_used(self) -> None:
@@ -244,20 +245,41 @@ class SumsTests(UpdateTestCase):
         sums.write_text(
             f"{hashlib.sha256(self.archive.read_bytes()).hexdigest()}  {self.archive.name}\n", encoding="utf-8"
         )
-        code, _out, err = self.run_update(sums=sums)
+        code, _out, err = self.run_update(sums=sums, verify=True)
         self.assertEqual(code, 0, err)
 
     def test_sums_without_an_entry_for_the_archive_refuses(self) -> None:
         sums = self.root / "SHA256SUMS"
         sums.write_text("d  other-file.zip\n", encoding="utf-8")
-        code, _out, err = self.run_update(sums=sums)
+        code, _out, err = self.run_update(sums=sums, verify=True)
         self.assertEqual(code, 1)
         self.assertIn("no entry", err)
 
-    def test_missing_sums_warns_and_proceeds(self) -> None:
-        code, out, err = self.run_update()
+    def test_missing_sums_refuses_and_leaves_the_instance_untouched(self) -> None:
+        before = file_bytes(self.root)
+        code, _out, err = self.run_update(verify=True)
+        self.assertEqual(code, 1)
+        self.assertIn("no SHA256SUMS", err)
+        self.assertIn("same release", err)
+        self.assertIn("--sums PATH", err)
+        self.assertIn("--no-verify", err)
+        self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
+        self.assertFalse((self.root / "app" / "0.2.0").exists())
+        self.assertFalse((self.root / "app" / ".staging-0.2.0").exists())
+        after = file_bytes(self.root)
+        after.pop("state/run/instance.lock", None)
+        self.assertEqual(after, before)
+
+    def test_no_verify_proceeds_and_warns(self) -> None:
+        code, out, err = self.run_update(verify=False)
         self.assertEqual(code, 0, err)
-        self.assertIn("integrity is NOT verified", out)
+        self.assertIn("WARN: integrity is NOT verified (--no-verify)", out)
+
+    def test_no_verify_with_sums_is_refused(self) -> None:
+        code, _out, err = self.run_update(sums=make_sums(self.archive), verify=False)
+        self.assertEqual(code, 1)
+        self.assertIn("contradict", err)
+        self.assertFalse((self.root / "app" / "0.2.0").exists())
 
 
 class DoctorGateTests(UpdateTestCase):
@@ -302,7 +324,7 @@ class DoctorGateTests(UpdateTestCase):
 class BdsChangeTests(UpdateTestCase):
     def test_bds_version_mismatch_triggers_backup_and_install_step(self) -> None:
         doctor = FakeDoctor(
-            (1, ["FAIL bds-version: version.txt says '26.65' but endstone.lock locks '26.99.1'"]),
+            (1, ["FAIL bds-version: version.txt says '26.70' but endstone.lock locks '26.99.1'"]),
             (0, ["PASS bds-version: matching locked BDS"]),
         )
         acquire = RecordingAcquire()
@@ -344,7 +366,7 @@ class BdsChangeTests(UpdateTestCase):
         self.assertIn("BDS was restored to the old version", out)
         self.assertEqual(file_bytes(self.root / "server"), before)
         self.assertFalse((self.root / "server" / "new-bds.dll").exists())
-        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.65")
+        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.70")
         self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
         self.assertFalse((self.root / "app" / "0.2.0").exists())
         self.assertTrue((self.root / "app" / ".staging-0.2.0").is_dir())
@@ -381,7 +403,7 @@ class BdsChangeTests(UpdateTestCase):
         self.assertTrue((self.root / "server" / "worlds" / "world" / "written-during-acquisition.tmp").is_file())
         self.assertEqual(log.read_text(encoding="utf-8"), "new log\n")
         self.assertFalse((self.root / "server" / "new-bds.dll").exists())
-        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.65")
+        self.assertEqual((self.root / "server" / "version.txt").read_text(encoding="utf-8"), "26.70")
 
     def test_recheck_raising_restores_the_old_bds(self) -> None:
         before = file_bytes(self.root / "server")

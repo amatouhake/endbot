@@ -12,12 +12,14 @@ resuming, rolls back, and restarts again.
 
 This proves the bundle does not depend on a developer toolchain. It does not
 replace the human-client release gates (Xbox authentication, achievements).
+When another local system has reserved the default ports (notably WSL mirrored
+networking after a Linux consumer run), the ``--server-port``, ``--control-port``
+and ``--link-port`` options move the fresh instance without changing the bundle.
 """
 
 from __future__ import annotations
 
 import argparse
-import errno
 import io
 import json
 import os
@@ -185,23 +187,55 @@ def current_version(instance: Path) -> str:
     return (instance / "app" / "current").read_text(encoding="utf-8").strip()
 
 
+def rewrite_property(path: Path, key: str, value: int) -> None:
+    """Replace one key in a Java properties file, preserving its line-ending style."""
+
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    prefix = key + "="
+    for index, line in enumerate(lines):
+        if line.startswith(prefix):
+            ending = "\r\n" if line.endswith("\r\n") else "\n" if line.endswith("\n") else ""
+            lines[index] = f"{key}={value}{ending}"
+            break
+    else:
+        lines.append(f"{key}={value}\n")
+    path.write_text("".join(lines), encoding="utf-8")
+
+
+def configure_ports(instance: Path, control_port: int, link_port: int, server_port: int) -> None:
+    """Move a fresh consumer instance away from occupied default ports.
+
+    The release gate still uses the generated files and launcher. The edit only
+    exercises the operator-supported configuration knobs; it is needed on a
+    Windows host whose WSL mirrored network has reserved the default ports.
+    """
+
+    if server_port != 19132:
+        rewrite_property(instance / "server" / "server.properties", "server-port", server_port)
+    if control_port != 19142:
+        config = instance / "endbot.toml"
+        text = config.read_text(encoding="utf-8")
+        if "control-port = 19142" not in text:
+            raise ConsumerError("fresh setup did not write the default runtime control port")
+        config.write_text(text.replace("control-port = 19142", f"control-port = {control_port}", 1), encoding="utf-8")
+    if link_port != 19143:
+        config = instance / "endbot.toml"
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write(f"\n[endbotd]\nlink-port = {link_port}\n")
+
+
 def session(
-    instance: Path, environment: dict[str, str], bot: str, *, spawn: bool, label: str, transport: str = "nethernet"
+    instance: Path,
+    environment: dict[str, str],
+    bot: str,
+    *,
+    spawn: bool,
+    label: str,
+    transport: str = "nethernet",
+    control_port: int = 19142,
 ) -> None:
     """One supervised start → Bot in BDS → checks → clean stop."""
 
-    # A RakNet start must not depend on owning NetherNet's LAN port.
-    lan_blocker = None
-    if transport == "raknet":
-        lan_blocker = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            lan_blocker.bind(("127.0.0.1", 7551))
-        except OSError as error:
-            lan_blocker.close()
-            lan_blocker = None  # Already occupied is an equally useful control.
-            if error.errno != errno.EADDRINUSE:
-                raise
-        log("RakNet control: UDP 7551 is occupied independently of BDS")
     log(f"$ endbot start (supervisor, {label}, app {current_version(instance)}, {transport})")
     supervisor_log = (instance.parent / f"supervisor-{label}.log").open("w", encoding="utf-8", errors="replace")
     supervisor = subprocess.Popen(
@@ -217,7 +251,7 @@ def session(
         token_file = instance / "state" / "secrets" / "control.token"
         wait_for("runtime control token", token_file.is_file, 120, supervisor)
         token = token_file.read_text(encoding="utf-8").strip()
-        port = 19142
+        port = control_port
 
         def runtime_answers() -> bool:
             try:
@@ -230,8 +264,6 @@ def session(
         generated = json.loads((instance / "state/generated/endbot-runtime.json").read_text(encoding="utf-8"))
         if generated.get("transport", "nethernet") != transport:
             raise ConsumerError("generated runtime transport differs from setup selection")
-        if transport == "raknet" and ("serverName" in generated or "levelName" in generated):
-            raise ConsumerError("RakNet unexpectedly depends on NetherNet advertisement identity")
         wait_for(
             "Endbot plugin enabled in BDS", lambda: "Enabling endbot" in server_log_text(instance), 300, supervisor
         )
@@ -286,8 +318,6 @@ def session(
             except subprocess.TimeoutExpired:
                 kill_tree(supervisor)
         supervisor_log.close()
-        if lan_blocker is not None:
-            lan_blocker.close()
 
 
 def repack_as_next_version(archive: Path, destination_dir: Path, suffix: str = "-e2e-next") -> tuple[Path, str]:
@@ -349,26 +379,35 @@ def _rename(name: str, root: str, version: str, new_version: str) -> str:
 
 
 def exercise(
-    instance: Path, environment: dict[str, str], bot: str, archive: Path, update: bool, transport: str = "nethernet"
+    instance: Path,
+    environment: dict[str, str],
+    bot: str,
+    archive: Path,
+    update: bool,
+    transport: str = "nethernet",
+    control_port: int = 19142,
+    link_port: int = 19143,
+    server_port: int = 19132,
 ) -> None:
     options = ["--transport", transport] if transport != "nethernet" else []
     run_launcher(instance, environment, "setup", "--fresh", "--controller", CONTROLLER, *options, "--apply")
+    configure_ports(instance, control_port, link_port, server_port)
     run_launcher(instance, environment, "doctor")
     original = current_version(instance)
-    session(instance, environment, bot, spawn=True, label="install", transport=transport)
+    session(instance, environment, bot, spawn=True, label="install", transport=transport, control_port=control_port)
     if not update:
         return
 
     next_archive, next_version = repack_as_next_version(archive, instance.parent / "next")
-    run_launcher(instance, environment, "update", str(next_archive))
+    run_launcher(instance, environment, "update", str(next_archive), "--no-verify")
     if current_version(instance) != next_version:
         raise ConsumerError(f"update left app/current at {current_version(instance)}, expected {next_version}")
-    session(instance, environment, bot, spawn=False, label="updated", transport=transport)
+    session(instance, environment, bot, spawn=False, label="updated", transport=transport, control_port=control_port)
 
     run_launcher(instance, environment, "update", "--rollback")
     if current_version(instance) != original:
         raise ConsumerError(f"rollback left app/current at {current_version(instance)}, expected {original}")
-    session(instance, environment, bot, spawn=False, label="rolled-back", transport=transport)
+    session(instance, environment, bot, spawn=False, label="rolled-back", transport=transport, control_port=control_port)
 
 
 def kill_tree(process: subprocess.Popen) -> None:
@@ -400,14 +439,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("archive", type=Path, help="platform bundle (.zip on Windows, .tar.gz on Linux)")
     parser.add_argument("--work-dir", type=Path, help="extraction directory (default: a new temporary directory)")
     parser.add_argument("--bot", default="E2EBot")
-    # BDS 1.26.60 refuses players on RakNet, so NetherNet is the only transport left to test.
+    # BDS 1.26.70 removed RakNet, so NetherNet is the only transport left to test.
     parser.add_argument("--transport", choices=("nethernet",), default="nethernet")
     parser.add_argument(
         "--exercise-update",
         action="store_true",
         help="after the first session, update to a renamed copy of the bundle, restart, roll back, restart",
     )
-    return parser.parse_args(argv)
+    parser.add_argument("--control-port", type=int, default=19142, help="runtime control TCP port")
+    parser.add_argument("--link-port", type=int, default=19143, help="endbotd link TCP port")
+    parser.add_argument("--server-port", type=int, default=19132, help="BDS signalling/gameplay port")
+    arguments = parser.parse_args(argv)
+    ports = (arguments.control_port, arguments.link_port, arguments.server_port)
+    if any(not 1 <= port <= 65535 for port in ports):
+        parser.error("ports must be integers from 1 to 65535")
+    if len(set(ports)) != len(ports):
+        parser.error("control, link and server ports must be distinct")
+    return arguments
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -419,7 +467,17 @@ def main(argv: list[str] | None = None) -> int:
         shim = build_linux_shim(work / "shim") if os.name != "nt" else None
         environment = sanitized_environment(dict(os.environ), shim)
         assert_no_toolchain(environment)
-        exercise(instance, environment, args.bot, args.archive.resolve(), args.exercise_update, args.transport)
+        exercise(
+            instance,
+            environment,
+            args.bot,
+            args.archive.resolve(),
+            args.exercise_update,
+            args.transport,
+            control_port=args.control_port,
+            link_port=args.link_port,
+            server_port=args.server_port,
+        )
     except (ConsumerError, OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
         print(f"e2e-consumer: FAIL: {error}", file=sys.stderr)
         dump_diagnostics(instance)

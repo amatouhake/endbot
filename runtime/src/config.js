@@ -52,18 +52,17 @@ export function loadConfig (filename) {
     controlPort: value.controlPort ?? 19142,
     controlRequestTimeoutMs: value.controlRequestTimeoutMs ?? 8_000,
     serverHost,
-    // Preserve legacy configs; operator setup can explicitly select either transport.
+    // Preserve legacy hand-written configs; current operator setup always writes nethernet.
     transport: serverTransport(value.transport),
     nethernetSignalling: nethernetSignalling(value.nethernetSignalling),
     serverPort: value.serverPort ?? 19132,
-    gameVersion: value.gameVersion ?? '1.26.60',
+    gameVersion: value.gameVersion ?? '1.26.70',
     // Expected BDS advertisement (server.properties server-name and the world
     // display name from level.dat LevelName, falling back to level-name);
     // when both are set the runtime connects only to that server.
     serverName: value.serverName,
     levelName: value.levelName,
     discoveryTimeoutMs: value.discoveryTimeoutMs ?? 8_000,
-    protocol: value.protocol ?? 2225,
     connectTimeoutMs: value.connectTimeoutMs ?? 15_000,
     chunkRadius: botChunkRadius(value.chunkRadius),
     localAuthIssuer: value.localAuthIssuer ?? 'endbot://local-bot',

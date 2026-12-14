@@ -8,7 +8,7 @@ CPython with the patched Endstone, the Endbot plugin and CLI, a private Node.js,
 script runner.
 
 No release file contains the official Bedrock Dedicated Server (BDS). Endstone's normal acquisition path downloads the
-pinned BDS (`1.26.65.1`, protocol `2225`) during `endbot setup`.
+pinned BDS (`1.26.70.3`, protocol `2259`) during `endbot setup`.
 
 **Contents**
 
@@ -32,7 +32,7 @@ You need:
 - a Windows x64 or Linux x86_64 machine;
 - the Xbox GamerTag of each player who will control Bots;
 - to adopt an existing server: a backup of its `worlds/`, and its `server.properties` set to `online-mode=true`,
-  `allow-cheats=false` and `transport=nethernet` (setup never edits an existing server's settings).
+  `allow-cheats=false`; also remove any legacy `transport=raknet` line (setup never edits an existing server's settings).
 
 ## Download and verify
 
@@ -105,8 +105,8 @@ launcher `./endbot`; on Windows run `.\endbot.cmd`.
 What a fresh setup does:
 
 - creates `<instance>/server` and lets Endstone download the locked BDS;
-- sets `online-mode=true`, `allow-cheats=false` and `transport=nethernet` in `server.properties`, keeping its comments
-  and other keys;
+- sets `online-mode=true` and `allow-cheats=false` in `server.properties`, keeping its comments and other keys.
+  BDS 1.26.70 removed the old `transport` setting, so setup does not write it;
 - leaves the world to BDS, which creates it on the first start with no experiments;
 - adds every `--controller` GamerTag to `server/allowlist.json` (see below);
 - creates `state/` and writes `endbot.toml` with your GamerTags.
@@ -124,8 +124,8 @@ BDS fills in the XUID on the first join.
 Use this for a vanilla BDS directory, or one set up with an earlier Endstone.
 
 1. Back up `worlds/`.
-2. Make sure `server.properties` has `online-mode=true`, `allow-cheats=false` and `transport=nethernet`. Setup checks
-   them but never changes them.
+2. Make sure `server.properties` has `online-mode=true` and `allow-cheats=false`, and remove any legacy
+   `transport=raknet` line. Setup checks them but never changes them.
 3. Print the plan:
 
    ```bash
@@ -148,8 +148,8 @@ What setup checks on an existing server:
 
 | Finding | Result |
 | --- | --- |
-| `online-mode=false`, `allow-cheats=true`, or `transport` missing or not `nethernet` in `server.properties` | The plan FAILs. Set the values yourself and run setup again. |
-| `transport=raknet` | The plan FAILs: BDS 1.26.60 refuses players on RakNet. Set `transport=nethernet` first. |
+| `online-mode=false` or `allow-cheats=true` in `server.properties` | The plan FAILs. Set the values yourself and run setup again. |
+| `transport=raknet` left from an older server | The plan FAILs. BDS 1.26.70 removed RakNet and no longer reads the setting; remove the legacy line yourself. A legacy `transport=nethernet` line is inert and accepted. |
 | A world with creative, cheat or experiment history | The plan FAILs. Endbot does not change world flags. |
 | Unknown experiment keys, `cheatsEnabled`, or a non-survival game type in the world | Warning |
 | `version.txt` newer than the locked BDS | Refused. Install a newer Endbot, or restore the locked server. |

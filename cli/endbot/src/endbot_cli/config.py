@@ -19,7 +19,7 @@ DEFAULT_CONTROL_PORT = 19142
 DEFAULT_LINK_PORT = 19143
 DEFAULT_CHUNK_RADIUS = 5
 DEFAULT_TRANSPORT = "nethernet"
-# BDS 1.26.60 refuses players on RakNet ("NetherNet is the only supported transport type").
+# BDS 1.26.70 removed RakNet and the server.properties transport key; Bots use NetherNet.
 TRANSPORTS = ("nethernet",)
 # direct dials server-port over HTTP; lan needs UDP 7551, which one program per machine can own.
 DEFAULT_NETHERNET_SIGNALLING = "direct"
@@ -180,8 +180,8 @@ def _load_server(path: Path, document: dict[str, Any]) -> ServerConfig:
             path,
             "server.transport",
             f"must be 'nethernet', found {transport!r}",
-            'BDS 1.26.60 accepts only NetherNet: use transport = "nethernet" here and transport=nethernet in '
-            "server.properties",
+            'Endbot and BDS 1.26.70 are NetherNet-only: remove [server] transport or set it to "nethernet" '
+            "(the key selects only the Bot runtime transport; BDS no longer has one)",
         )
     signalling = table.get("nethernet-signalling", DEFAULT_NETHERNET_SIGNALLING)
     if not isinstance(signalling, str) or signalling not in NETHERNET_SIGNALLINGS:

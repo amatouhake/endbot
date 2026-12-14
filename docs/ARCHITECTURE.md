@@ -43,9 +43,9 @@ is queued. A target the runtime rejects (reach/dimension recheck) keeps the loop
 Each loop is bound to a runtime session token and to its initiating controller's identity. Unlike queued commands, a
 loop survives that controller's logoff and is ended only when the controller loses permission. Conditional stop/
 continue messages cannot affect a newer loop, and a runtime lease bounds orphaned mining after plugin/control loss.
-endbotd also sends one controller heartbeat with every poll. Once that lease is armed, every continuing input —
-movement, actions, sprint/sneak and continuous mining — ends as `controller timed out` after 200 input ticks
-without it.
+endbotd also sends one controller heartbeat per second from its own thread, so a slow poll cannot starve it. Once
+that lease is armed, every continuing input — movement, actions, sprint/sneak and continuous mining — ends as
+`controller timed out` after 200 input ticks without it.
 
 A repeating `interact` on a block or the crosshair uses the same worker. The runtime keeps the job (its interval,
 `for`, `count` and job id) in the `interact` input channel and only marks a click as due; the worker reads that from
@@ -132,12 +132,19 @@ send a placement; BDS therefore restores its native state. `spawn`, by contrast,
 plugin applies it when the UUID joins. Any explicit non-spawn lifecycle intent clears an unconsumed spawn placement,
 so a later resume, reconnect, or rename cannot unexpectedly relocate the Bot. This avoids a second location database.
 
-The protocol-2193 schema ships with upstream `minecraft-data`: the legacy-slot presence byte and packed
-`PlayerAuthInput` action-array layout already match the proven wire layouts asserted by the movement and action tests.
-Upstream renamed `InputData` entries 34/35 (`item_interact`, `block_action`) at unchanged ordinals, so the wire bytes
-are identical. Block interaction then follows a player-like start-action, packed authoritative interaction, and
-next-tick stop-action sequence. BDS remains authoritative for target legality and inventory changes. Serialization tests
-pin those byte layouts against the installed schema so a future dependency bump cannot silently change them.
+The runtime speaks the Bedrock 1.26.70 schema, whose protocol is 2259. `bedrock-protocol` 3.62.0 loads
+`minecraft-data`'s `bedrock_1.26.70` data for the configured `gameVersion`; `package-lock.json` pins `minecraft-data`
+3.120.0. Its legacy-slot presence byte and packed `PlayerAuthInput` action-array layout already match the proven wire
+layouts asserted by the movement and action tests, and the transaction/interaction packet layouts Endbot uses are
+unchanged from protocol 2225 in the schema comparison. The `input_mode` map removed `motion_controller` at 4
+and added `game_pad_and_mouse` at 5, while Endbot's `mouse` value remains 1. The input-data bit at 65 is now
+`swap_offhand` and player action 38 was added with the same name; Endbot sends neither. In `ItemStackRequest` only the
+unrelated action 16 changed from `craft_reserved` to `craft_disc_press`; Endbot's probe-only take/place/swap/drop
+builders use actions 0-3 and round-trip under 2259, while product inventory writes use legacy transactions.
+`virtual_container_open` and `virtual_container_close` were added beside the legacy container packets and need live
+observation, but Endbot has no product container-UI transaction path. Block interaction follows a player-like start-action, packed authoritative interaction, and next-tick
+stop-action sequence. BDS remains authoritative for target legality and inventory changes. Serialization tests pin
+those byte layouts against the installed schema so a future dependency bump cannot silently change them.
 
 ## Multi-bot performance considerations
 
@@ -149,7 +156,7 @@ optimization should follow measurement rather than assume that networking or sim
 ### Current behavior and possible improvements
 
 - **Chunk streaming:** `BedrockSession` uses the per-Bot chunk radius when set, otherwise the runtime's configured
-  default (5 chunks with shipped settings). It sets `client.viewDistance` on the pinned `bedrock-protocol@3.61.0`
+  default (5 chunks with shipped settings). It sets `client.viewDistance` on the pinned `bedrock-protocol@3.62.0`
   client and sends `request_chunk_radius` with the chosen value. Because Bots do not render terrain, smaller radii
   (for example, 4 and 2) are worth measuring against the default. Record the actual request, the server-accepted
   radius, and the resulting chunk traffic. A lower streaming radius is not equivalent to lowering the server's
@@ -227,8 +234,9 @@ The runtime is stopped through its `shutdown` control method over the control po
 every ICE candidate in it, to `http://<host>:<server-port>/v1/join/<client network id>` and receives the SDP answer in
 the response (a bare number is a NetherNet error code). Upstream `bedrock-protocol` only signals over LAN or the online
 services, so the runtime replaces the NetherNet client's signal handler with `runtime/src/direct-signalling.js`. BDS
-answers with `Connection: close` and closes first, which is why every join by address leaves `server-port` in
-TIME-WAIT (`cli/endbot/src/endbot_cli/netcheck.py`).
+1.26.70 uses the same `server-port` for this TCP signalling listener and, by default, UDP gameplay. Endstone
+0.11.17's Linux listener uses `SO_REUSEADDR`, so the restart-time TIME-WAIT wait Endbot needed for the previous pair
+has been removed.
 
 **No server identity pin.** rc.1 kept a trust-on-first-use pin (`bds-nethernet.pin`). BDS generates a new NetherNet
 DTLS identity on every start, so the pin failed closed after every BDS restart, and upstream `bedrock-protocol` 3.60.x
@@ -263,9 +271,9 @@ contains:
 
 | File | Contents |
 | --- | --- |
-| `endstone-0.11.16+endbot.1-*-manylinux_*.whl` | Patched Endstone for Linux x86_64 (CPython 3.12), repaired to a `manylinux_*` platform tag. Use it on Linux; it does not install on Windows. |
-| `endstone-0.11.16+endbot.1-*-win_amd64.whl` | Patched Endstone for Windows x64 (CPython 3.12), built by the workflow's Windows job from the same `endstone.lock` + `patches/endstone/` inputs as the Linux wheel. Use it on Windows; it does not install on Linux. |
-| `endstone_endbot-0.8.0-*.whl` | Endbot plugin. Requires exactly `endstone==0.11.16+endbot.1`, so pip cannot substitute official unpatched `0.11.16`, and exactly the `endbot-core` wheel of the same release. |
+| `endstone-0.11.17+endbot.1-*-manylinux_*.whl` | Patched Endstone for Linux x86_64 (CPython 3.12), repaired to a `manylinux_*` platform tag. Use it on Linux; it does not install on Windows. |
+| `endstone-0.11.17+endbot.1-*-win_amd64.whl` | Patched Endstone for Windows x64 (CPython 3.12), built by the workflow's Windows job from the same `endstone.lock` + `patches/endstone/` inputs as the Linux wheel. Use it on Windows; it does not install on Linux. |
+| `endstone_endbot-0.8.0-*.whl` | Endbot plugin. Requires exactly `endstone==0.11.17+endbot.1`, so pip cannot substitute official unpatched `0.11.17`, and exactly the `endbot-core` wheel of the same release. |
 | `endbot_core-0.8.0-*.whl` | Shared, Endstone-free Endbot logic the plugin imports. Platform-independent; not on any package index. |
 | `endbot-0.8.0-*.whl` | The `endbot` operator CLI. |
 | `endbot-0.8.0-windows-x86_64.zip`, `endbot-0.8.0-linux-x86_64.tar.gz` | The operator platform bundles ([INSTALL.md](INSTALL.md)). |
@@ -298,10 +306,10 @@ platform; without a compiler toolchain the install then fails inside the depende
    wheel carries no LLVM runtime dependency:
    ```bash
    python3 -m venv .venv && . .venv/bin/activate
-   python -m pip install ./endstone-0.11.16+endbot.1-*.whl ./endstone_endbot-0.8.0-*.whl ./endbot_core-0.8.0-*.whl
+   python -m pip install ./endstone-0.11.17+endbot.1-*.whl ./endstone_endbot-0.8.0-*.whl ./endbot_core-0.8.0-*.whl
    python -c "import importlib.metadata as m; print(m.version('endstone'))"
    ```
-   Expected: `0.11.16+endbot.1`. Never install official `endstone==0.11.16` into this environment.
+   Expected: `0.11.17+endbot.1`. Never install official `endstone==0.11.17` into this environment.
 2. Unpack the runtime bundle outside the server folder and install its pinned dependencies:
    ```bash
    mkdir -p /opt/endbot && tar -xzf endbot-runtime-0.8.0.tar.gz -C /opt/endbot
@@ -316,14 +324,15 @@ platform; without a compiler toolchain the install then fails inside the depende
    mkdir -p /srv/endbot-server && endstone -s /srv/endbot-server
    ```
    Stop the server, then configure:
-   - `server.properties`: keep `online-mode=true` and `allow-cheats=false`, and set `transport=nethernet` (BDS
-     1.26.60 refuses players on RakNet). Leave `server-udp-ports` unset: since upstream `v0.11.12` the server shares
-     one UDP port across NetherNet sessions. Check safety with `python3 scripts/preflight.py
+   - `server.properties`: keep `online-mode=true` and `allow-cheats=false`. BDS 1.26.70 removed RakNet,
+     `transport` and `server-portv6`; `server-port` is the TCP HTTP-signalling port and, unless `server-udp-ports`
+     says otherwise, the UDP gameplay port as well. Leave `server-udp-ports` unset for the normal one-port shape.
+     Check safety with `python3 scripts/preflight.py
      /srv/endbot-server/server.properties --acknowledge-world-state-unverified` from a checkout, or apply the same
-     values by hand. `preflight` covers only the safety invariants; `endbot doctor` also checks the transport.
+     values by hand. `preflight` covers only the safety invariants; `endbot doctor` also rejects a contradictory legacy transport line.
    - `endstone.toml`: set the `[local-bot-auth]` table from the unpacked `config/endstone.local-auth.example.toml`
      with `enabled = true` and `public-key-file` pointing at the runtime's `owner-public.pem`. Only the public key
-     is ever configured in Endstone. The `[network]` `stun-servers` default needs no change for loopback use.
+     is ever configured in Endstone. Upstream 0.11.17 removed the old `[network]` settings; loopback use needs no proxy or STUN setting.
    - Create an endbotd token (at least 32 random characters, e.g. `python -c "import secrets;
      print(secrets.token_urlsafe(32))"` into `endbotd.token`) and write an `endbotd.toml` (see
      `core/src/endbotd/config.py`): `[link]` port and `token-file`, `[runtime]` port and the runtime's
@@ -346,10 +355,10 @@ Each platform installs its own Endstone wheel from the candidate; the other arti
 1. Install the Windows wheel from the candidate directory into a virtual environment:
    ```powershell
    py -3.12 -m venv .venv; .\.venv\Scripts\Activate.ps1
-   python -m pip install .\endstone-0.11.16+endbot.1-*-win_amd64.whl
+   python -m pip install .\endstone-0.11.17+endbot.1-*-win_amd64.whl
    python -c "import importlib.metadata as m; print(m.version('endstone'))"
    ```
-   Expected: `0.11.16+endbot.1`. Never install official `endstone==0.11.16` into this environment. The workflow
+   Expected: `0.11.17+endbot.1`. Never install official `endstone==0.11.17` into this environment. The workflow
    inspects the wheel for its `win_amd64` tag, locked version and runtime DLL, and install-tests it with the plugin in
    a fresh venv. Building patched Endstone from source is a development path in [WINDOWS_DEV.md](WINDOWS_DEV.md).
 2. Install the plugin and core wheels into the same environment (`python -m pip install
@@ -358,7 +367,7 @@ Each platform installs its own Endstone wheel from the candidate; the other arti
 3. Unpack `endbot-runtime-0.8.0.tar.gz`, run `npm ci` (npm 12 needs `--allow-remote=root` on the command line for
    the pinned tarball dependency URL; see [WINDOWS_DEV.md](WINDOWS_DEV.md)), copy the example runtime configuration
    outside the unpacked tree, and start the runtime with Node 24+.
-4. Create the server folder with `endstone -s` (official Windows BDS `1.26.65.1` build `53624742`, protocol `2225`),
+4. Create the server folder with `endstone -s` (official Windows BDS `1.26.70.3` build `53798458`, protocol `2259`),
    then apply the same `server.properties`, `endstone.toml` and plugin configuration as on Linux. Linux remains the
    CI and release-artifact baseline; what was checked on Windows is in [COMPATIBILITY.md](COMPATIBILITY.md).
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run an opt-in live smoke on a fresh, isolated Endstone/BDS world.
 
-The name is historical: BDS 1.26.60 refuses players on RakNet, so the checks run
+The name is historical: BDS 1.26.70 removed RakNet, so the checks run
 over NetherNet with direct signalling on server-port (the product default).
 
 Uses the active Python's exactly pinned patched Endstone and installed plugin,
@@ -101,6 +101,28 @@ def free_port(kind: int) -> int:
     with socket.socket(socket.AF_INET, kind) as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+def free_tcp_udp_port() -> int:
+    """Return a loopback port free for both TCP signalling and UDP gameplay a moment ago.
+
+    BDS 1.26.70 defaults its UDP gameplay port to ``server-port``, while the same
+    ``server-port`` is also the TCP HTTP-signalling listener.
+    """
+    for _ in range(100):
+        port = free_port(socket.SOCK_STREAM)
+        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            tcp.bind(("127.0.0.1", port))
+            udp.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
+        finally:
+            tcp.close()
+            udp.close()
+    raise RuntimeError("could not find a port free for both TCP and UDP")
 
 
 def console(process: subprocess.Popen, command: str) -> None:
@@ -414,10 +436,7 @@ def exercise(
         server.mkdir()
         report["stage"] = "BDS acquisition"
         install_locked_bds(server)
-    server_port = free_port(socket.SOCK_DGRAM)
-    ipv6_port = free_port(socket.SOCK_DGRAM)
-    while ipv6_port == server_port:
-        ipv6_port = free_port(socket.SOCK_DGRAM)
+    server_port = free_tcp_udp_port()
     control_port = free_port(socket.SOCK_STREAM)
     link_port = free_port(socket.SOCK_STREAM)
     while link_port == control_port:
@@ -428,14 +447,11 @@ def exercise(
             "online-mode": "true",
             "allow-cheats": "false",
             "gamemode": "survival",
-            "transport": transport,
             "server-port": str(server_port),
-            "server-portv6": str(ipv6_port),
             "server-name": SERVER_NAME,
             "level-name": LEVEL_NAME,
             "allow-list": "true",
-            # NetherNet Bots find BDS only through its LAN advertisement.
-            "enable-lan-visibility": str(transport == "nethernet").lower(),
+            "enable-lan-visibility": "false",
         },
     )
     verify_server_properties(server / "server.properties")
@@ -1121,24 +1137,40 @@ def exercise(
 
             def negative_probe(variant):
                 offset = len(logtext())
-                probe = subprocess.run(
-                    [
-                        node,
-                        str(ROOT / "runtime/scripts/raknet-auth-probe.js"),
-                        str(configfile),
-                        variant,
-                    ],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    timeout=45,
-                    check=False,
-                )
+                probe = None
+                result = None
+                # A UDP/ICE setup that closes before Login carries no authentication verdict.
+                # Give BDS the same brief settling room the runtime gives a replacement session,
+                # then retry only that transport-level outcome; any sent Login is decisive evidence.
+                for attempt in range(1, 4):
+                    if attempt > 1:
+                        time.sleep(2)
+                    probe = subprocess.run(
+                        [
+                            node,
+                            str(ROOT / "runtime/scripts/raknet-auth-probe.js"),
+                            str(configfile),
+                            variant,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=45,
+                        check=False,
+                    )
+                    try:
+                        result = json.loads(probe.stdout.splitlines()[-1])
+                    except (IndexError, ValueError):
+                        result = None
+                    if probe.returncode == 0:
+                        break
+                    if result is None or result["loginSent"] or result["kicked"] or result["spawned"]:
+                        break
                 if probe.returncode:
                     raise ConsumerError(
                         f"negative auth {variant} failed: {probe.stdout} {probe.stderr}"
                     )
-                result = json.loads(probe.stdout.splitlines()[-1])
+                result["attempts"] = attempt
                 if not result["ok"]:
                     raise ConsumerError(
                         f"negative auth {variant} did not confirm rejection"
@@ -1301,7 +1333,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--transport",
         choices=("nethernet",),
         default="nethernet",
-        help="Bot/BDS transport (NetherNet with direct signalling on server-port)",
+        help="Bot runtime transport (NetherNet with direct signalling on server-port)",
     )
     return parser
 

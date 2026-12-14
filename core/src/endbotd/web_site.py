@@ -14,6 +14,7 @@ import base64
 import binascii
 import json
 import secrets
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -35,6 +36,7 @@ MODES = ("link", "sign-in")
 TYPE = "endbot-site+jwt"
 NONCE_SECONDS = 120.0
 MAX_NONCES = 100
+MAX_NONCES_PER_BUCKET = 8
 MAX_ASSERTION_BYTES = 8192
 MAX_LIFETIME = 120
 CLOCK_SKEW = 30
@@ -143,27 +145,33 @@ class TrustedSite:
         self._authority = authority
         self._log = log or (lambda level, message: None)
         self._clock = clock
-        # Cookie value -> (nonce, expiry). A restart voids them, so no replay cache has to survive one (S6).
-        self._pending: dict[str, tuple[str, float]] = {}
+        # Cookie value -> (nonce, expiry, bucket). A restart voids them, so no replay cache has to survive one (S6).
+        self._pending: dict[str, tuple[str, float, str]] = {}
         # Registration options waiting for the browser that just came back from the site (mode link).
-        self._registrations: dict[str, tuple[dict, float]] = {}
+        self._registrations: dict[str, tuple[dict, float, str]] = {}
+        self._lock = threading.Lock()
 
     @property
     def info(self) -> dict:
         return {"name": self.config.name, "mode": self.config.mode}
 
-    def _purge(self, now: float) -> None:
+    def _purge_locked(self, now: float) -> None:
         self._pending = {key: entry for key, entry in self._pending.items() if entry[1] > now}
         self._registrations = {key: entry for key, entry in self._registrations.items() if entry[1] > now}
 
-    def start(self) -> dict:
+    def start(self, bucket: str | None = None) -> dict:
         """``GET /auth/site/start``: a redirect to the site and the cookie that binds this browser."""
         now = self._clock()
-        self._purge(now)
-        if len(self._pending) >= MAX_NONCES:
-            return {"status": 429, "body": {"code": "busy"}}
+        bucket = bucket or "unknown"
         cookie, nonce = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-        self._pending[cookie] = (nonce, now + NONCE_SECONDS)
+        with self._lock:
+            self._purge_locked(now)
+            same_bucket = [key for key, entry in self._pending.items() if entry[2] == bucket]
+            if len(same_bucket) >= MAX_NONCES_PER_BUCKET:
+                del self._pending[same_bucket[0]]
+            if len(self._pending) >= MAX_NONCES:
+                del self._pending[next(iter(self._pending))]
+            self._pending[cookie] = (nonce, now + NONCE_SECONDS, bucket)
         query = urlencode({"nonce": nonce, "return": f"{self._auth.origin}/auth/site/return"})
         separator = "&" if urlsplit(self.config.start_url).query else "?"
         return {"status": 303, "location": f"{self.config.start_url}{separator}{query}", "siteCookie": cookie,
@@ -172,9 +180,10 @@ class TrustedSite:
     def finish(self, assertion: object, cookie: object, request_origin: object, token: str | None = None) -> dict:
         """``POST /auth/site/return``. Every outcome is a redirect back to the web, carrying a code at most."""
         now = self._clock()
-        self._purge(now)
-        # One lookup without a started flow: junk POSTs lock nobody out (P12).
-        pending = self._pending.pop(cookie, None) if isinstance(cookie, str) else None
+        with self._lock:
+            self._purge_locked(now)
+            # One lookup without a started flow: junk POSTs lock nobody out (P12).
+            pending = self._pending.pop(cookie, None) if isinstance(cookie, str) else None
         if pending is None:
             return self._back("site_expired")
         try:
@@ -256,7 +265,9 @@ class TrustedSite:
             ceremony = started["body"]["ceremony"]
             # The ceremony id travels in the address; the options go only to the browser holding this cookie.
             binding = secrets.token_urlsafe(16)
-            self._registrations[ceremony] = (started["body"], self._clock() + NONCE_SECONDS, binding)
+            with self._lock:
+                self._purge_locked(self._clock())
+                self._registrations[ceremony] = (started["body"], self._clock() + NONCE_SECONDS, binding)
             return {"status": 303, "location": f"/?site_ceremony={ceremony}", "siteCookie": binding, "body": {}}
         account = self._store.ensure_account(identity.xuid, identity.player_id, identity.gamertag)
         # Signing in again refreshes a recent assertion, as a passkey does; the session it replaces ends.
@@ -271,8 +282,9 @@ class TrustedSite:
         """``POST /auth/site/options``: the options for the ceremony the return redirect named, to the browser the
         return redirect gave its cookie. Used up on the first attempt, right or wrong."""
         ceremony = body.get("ceremony") if isinstance(body, dict) else None
-        self._purge(self._clock())
-        entry = self._registrations.pop(ceremony, None) if isinstance(ceremony, str) else None
+        with self._lock:
+            self._purge_locked(self._clock())
+            entry = self._registrations.pop(ceremony, None) if isinstance(ceremony, str) else None
         if entry is None or not isinstance(cookie, str) or not secrets.compare_digest(cookie.encode(),
                                                                                      entry[2].encode()):
             return {"status": 400, "body": {"code": "site_expired"}}

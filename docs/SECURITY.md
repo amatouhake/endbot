@@ -267,7 +267,8 @@ The runtime's control endpoint is defense in depth for same-host IPC, not an Int
   host.
 - Every bounded JSON request is authenticated with a 256-bit token kept in a separate private file and compared in
   constant time.
-- A missing, corrupt or wrong token fails closed.
+- A missing, corrupt or wrong token fails closed. The `secrets-permissions` doctor check covers this token, the
+  endbotd token, the owner private key and the web link key.
 
 The operator must run BDS and the runtime under restricted service accounts, and must not expose the control port
 through a proxy or port-forward.
@@ -289,13 +290,16 @@ The runtime connects its Bots only to a BDS on the same host: the configuration 
 The runtime does not pin the server's NetherNet identity. BDS generates a new NetherNet DTLS identity on every start,
 so a persistent pin would fail after every restart, and the upstream NetherNet client exposes no hook to verify it.
 
-LAN discovery can surface other NetherNet hosts on the same machine. The runtime logs in only to the host advertising
-the configured `server-name` and world display name (`level.dat` `LevelName`, falling back to `level-name` before the
-world exists). It never falls back to the first host that answers, so another local program is not sent Bot login
-tokens merely by answering discovery first.
+Generated instances use NetherNet direct signalling by default: the runtime exchanges the WebRTC offer and answer
+with the loopback HTTP listener on `server-port` and does not use LAN discovery. When an operator explicitly selects
+LAN discovery, it can surface other NetherNet hosts on the same machine. In that mode the runtime logs in only to the
+host advertising the configured `server-name` and world display name (`level.dat` `LevelName`, falling back to
+`level-name` before the world exists). It never falls back to the first host that answers, so another local program is
+not sent Bot login tokens merely by answering discovery first.
 
-The transport is NetherNet only. BDS 1.26.60 refuses players on RakNet, so the CLI rejects `transport = "raknet"`, and
-doctor requires `transport=nethernet` in BDS.
+The transport is NetherNet only because BDS 1.26.70 removed RakNet. The CLI rejects `transport = "raknet"` in
+`endbot.toml`; BDS no longer has a `transport` property, and doctor rejects a contradictory legacy `transport=raknet`
+line left in `server.properties` so the operator removes it deliberately.
 
 ### What carries the trust instead
 
@@ -329,7 +333,10 @@ is the authority.
 
 - The server PC opens no inbound port. endbotd opens one outbound WebSocket and proves itself with an Ed25519 link key.
 - The private link key stays in `state/secrets/web-link.key`: mode `0600` on POSIX; on Windows it inherits the
-  instance directory's ACL, so restrict that directory. A symlink is refused.
+  instance directory's ACL, so restrict that directory. A symlink is refused. The `secrets-permissions` doctor check
+  warns when a secret is readable or writable by a broad Windows principal (Everyone, Authenticated Users,
+  `BUILTIN\Users`, Guests, or a logon-type group such as INTERACTIVE), when the POSIX instance directory or `state/secrets/` is group/world-accessible,
+  or when a POSIX secret file has group/world permission bits.
 - Only the public half is on Cloudflare. TLS to the operator's own address authenticates the Worker to endbotd.
 - `endbot web rotate-key` replaces the key.
 
@@ -359,7 +366,8 @@ even for the operator's own XUID.
 Linking uses a code issued in game to that player:
 
 - 6 symbols, valid 5 minutes, one use;
-- code entry closes for 10 minutes after 10 wrong codes from one address, or after 60 server-wide.
+- code entry closes for 10 minutes after 10 wrong codes from one client bucket (a full IPv4 address or an IPv6 /64),
+  or after 60 server-wide.
 
 A new passkey always starts in the game or at the trusted site, never from a signed-in browser.
 

@@ -7,6 +7,7 @@ is synthetic and lives in a test-owned temporary directory.
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -33,7 +34,6 @@ control-port = {control_port}
 SERVER_PROPERTIES = """\
 online-mode=true
 allow-cheats=false
-transport=nethernet
 level-name=world
 """
 
@@ -51,7 +51,7 @@ level-name=world
 def build_bds_dir(
     server: Path,
     *,
-    version: str | None = "26.65",
+    version: str | None = "26.70",
     properties: str | None = SERVER_PROPERTIES,
     executable: bool = True,
     packs: bool = True,
@@ -79,7 +79,7 @@ def build_bds_dir(
     return server
 
 
-def simulate_bds_download(server: Path, version: str = "26.65") -> Path:
+def simulate_bds_download(server: Path, version: str = "26.70") -> Path:
     """What Endstone's ``_download`` leaves behind (fresh files plus version.txt).
 
     Like the real step, an existing ``server.properties`` keeps its values.
@@ -164,6 +164,10 @@ def build_instance(root: Path, lock: LockData) -> InstancePaths:
     paths.owner_public_key.write_bytes(public_pem)
     paths.control_token.write_text(CONTROL_TOKEN, encoding="utf-8")
     paths.endbotd_token.write_text(ENDBOTD_TOKEN, encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(paths.state_secrets, 0o700)
+        for secret in paths.state_secrets.iterdir():
+            os.chmod(secret, 0o600)
     write_endstone_toml(server)
     return paths
 

@@ -1,7 +1,7 @@
 // Copyright 2026 amatouhake and Endbot contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Protocol-2193 spike builders only. Product inventory operations do not use
+// Probe-only inventory request builders. Product inventory operations do not use
 // these until the locked BDS has been validated with the opt-in live probe.
 export function stackSlot (container, slot, stackId) {
   const limits = { hotbar_and_inventory: 35, hotbar: 8, inventory: 35, offhand: 0, armor: 3, cursor: 0 }

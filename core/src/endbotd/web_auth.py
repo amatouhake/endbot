@@ -48,6 +48,8 @@ from endbotd.web_store import LinkCodeEntryClosed, LinkCodes, LinkIdentity, WebS
 
 CEREMONY_SECONDS = 120.0
 MAX_CEREMONIES = 100
+MAX_LOGIN_CEREMONIES_PER_BUCKET = 8
+MAX_LINK_CEREMONIES = 20
 RECENT_ASSERTION_SECONDS = 300.0
 SESSION_IDLE_SECONDS = 7 * 86400.0
 SESSION_ABSOLUTE_SECONDS = 30 * 86400.0
@@ -78,6 +80,7 @@ class _Ceremony:
     identity: LinkIdentity | None = None
     # What proved them: a link code ("passkey", the default) or a site assertion ("site").
     via: str = "passkey"
+    bucket: str = "unknown"
 
 
 def _token_hash(token: str) -> str:
@@ -111,6 +114,7 @@ class WebAuth:
         self._on_sessions_removed = on_sessions_removed or (lambda hashes: None)
         self._on_passkey_added = on_passkey_added or (lambda account: None)
         self._ceremonies: dict[str, _Ceremony] = {}
+        self._ceremonies_lock = threading.Lock()
         # From the passkey limit and duplicate checks to the insert: the relay serves requests in parallel.
         self._registering = threading.Lock()
 
@@ -119,9 +123,9 @@ class WebAuth:
     def handle(self, path: str, body: object, token: str | None = None, *, bucket: str | None = None) -> dict:
         """``{status, body}`` plus ``session`` (a new token) or ``clearSession`` for the relay's cookie."""
         routes = {
-            "/auth/link/options": self._link_options,
+            "/auth/link/options": lambda body, token: self._link_options(body, token, bucket),
             "/auth/link/verify": self._link_verify,
-            "/auth/login/options": self._login_options,
+            "/auth/login/options": lambda body, token: self._login_options(body, token, bucket),
             "/auth/login/verify": self._login_verify,
             "/auth/logout": self._logout,
             "/auth/devices": self._devices,
@@ -129,9 +133,6 @@ class WebAuth:
             "/auth/passkey/remove": self._remove_passkey,
         }
         route = routes.get(path)
-        if path == "/auth/link/options":
-            def route(body, token):
-                return self._link_options(body, token, bucket)
         if route is None:
             return {"status": 404, "body": {"code": "not_found"}}
         if not isinstance(body, dict):
@@ -149,24 +150,67 @@ class WebAuth:
 
     # -- ceremonies --------------------------------------------------------------
 
-    def _room(self) -> None:
-        now = self._clock()
+    def _purge_ceremonies_locked(self, now: float) -> None:
         self._ceremonies = {key: entry for key, entry in self._ceremonies.items() if entry.expires > now}
-        if len(self._ceremonies) >= MAX_CEREMONIES:
+
+    @staticmethod
+    def _bucket_key(bucket: str | None) -> str:
+        return bucket or "unknown"
+
+    def _login_room_locked(self, bucket: str) -> None:
+        same_bucket = [key for key, entry in self._ceremonies.items()
+                       if entry.kind == "login" and entry.bucket == bucket]
+        if len(same_bucket) >= MAX_LOGIN_CEREMONIES_PER_BUCKET:
+            del self._ceremonies[same_bucket[0]]
+        logins = [key for key, entry in self._ceremonies.items() if entry.kind == "login"]
+        if len(logins) >= MAX_CEREMONIES:
+            del self._ceremonies[logins[0]]
+
+    def _registration_room_locked(self) -> None:
+        registrations = sum(1 for entry in self._ceremonies.values() if entry.kind in {"register", "reserved"})
+        if registrations >= MAX_LINK_CEREMONIES:
             raise AuthError(429, "busy")
 
-    def _begin(self, kind: str, challenge: bytes, identity: LinkIdentity | None = None,
-               via: str = "passkey") -> str:
+    def _reserve_registration(self) -> str:
         now = self._clock()
-        self._room()
-        ceremony = secrets.token_urlsafe(16)
-        self._ceremonies[ceremony] = _Ceremony(kind, challenge, now + CEREMONY_SECONDS, identity, via)
-        return ceremony
+        with self._ceremonies_lock:
+            self._purge_ceremonies_locked(now)
+            self._registration_room_locked()
+            key = secrets.token_urlsafe(16)
+            self._ceremonies[key] = _Ceremony("reserved", b"", now + CEREMONY_SECONDS)
+            return key
+
+    def _release_reservation(self, key: str) -> None:
+        with self._ceremonies_lock:
+            entry = self._ceremonies.get(key)
+            if entry is not None and entry.kind == "reserved":
+                del self._ceremonies[key]
+
+    def _begin(self, kind: str, challenge: bytes, identity: LinkIdentity | None = None,
+               via: str = "passkey", bucket: str | None = None, reservation: str | None = None) -> str:
+        now = self._clock()
+        bucket = self._bucket_key(bucket)
+        with self._ceremonies_lock:
+            self._purge_ceremonies_locked(now)
+            if reservation is None:
+                if kind == "login":
+                    self._login_room_locked(bucket)
+                elif kind == "register":
+                    self._registration_room_locked()
+                key = secrets.token_urlsafe(16)
+            else:
+                entry = self._ceremonies.get(reservation)
+                if entry is None or entry.kind != "reserved":
+                    raise AuthError(429, "busy")
+                key = reservation
+            self._ceremonies[key] = _Ceremony(kind, challenge, now + CEREMONY_SECONDS, identity, via, bucket)
+            return key
 
     def _finish(self, body: dict, kind: str) -> _Ceremony:
         """Consume the ceremony on the first attempt, valid or not; bound to its kind."""
         key = body.get("ceremony")
-        ceremony = self._ceremonies.pop(key, None) if isinstance(key, str) else None
+        with self._ceremonies_lock:
+            ceremony = self._ceremonies.pop(key, None) if isinstance(key, str) else None
         if ceremony is None or ceremony.kind != kind or ceremony.expires <= self._clock():
             raise AuthError(400, "expired")
         return ceremony
@@ -180,35 +224,44 @@ class WebAuth:
         if not isinstance(code, str) or len(code) > 32:
             raise AuthError(400, "invalid_code")
         # Before the code is used: a busy server must not burn it and send the player back to the game.
-        self._room()
+        reservation = self._reserve_registration()
         try:
-            identity = self.codes.redeem(code, bucket)
-        except LinkCodeEntryClosed:
-            raise AuthError(429, "link_closed") from None
-        if identity is None:
-            raise AuthError(400, "invalid_code")
-        if not self._allowed(identity.gamertag, identity.xuid, identity.player_id):
-            raise AuthError(403, "no_access")
-        return self.registration_options(identity)
+            try:
+                identity = self.codes.redeem(code, bucket)
+            except LinkCodeEntryClosed:
+                raise AuthError(429, "link_closed") from None
+            if identity is None:
+                raise AuthError(400, "invalid_code")
+            if not self._allowed(identity.gamertag, identity.xuid, identity.player_id):
+                raise AuthError(403, "no_access")
+            return self.registration_options(identity, _reservation=reservation)
+        finally:
+            self._release_reservation(reservation)
 
-    def registration_options(self, identity: LinkIdentity, *, via: str = "passkey") -> dict:
+    def registration_options(self, identity: LinkIdentity, *, via: str = "passkey",
+                             _reservation: str | None = None) -> dict:
         """Passkey registration for a proven identity: a link code, or a site assertion (P12)."""
-        account = self.store.ensure_account(identity.xuid, identity.player_id, identity.gamertag)
-        if len(self.store.passkeys(account["id"])) >= MAX_PASSKEYS_PER_ACCOUNT:
-            raise AuthError(409, "passkey_limit")
-        options = generate_registration_options(
-            rp_id=self.rp_id, rp_name="Endbot", user_id=base64url_to_bytes(account["userHandle"]),
-            user_name=identity.gamertag, user_display_name=identity.gamertag,
-            timeout=int(CEREMONY_SECONDS * 1000), attestation=AttestationConveyancePreference.NONE,
-            authenticator_selection=AuthenticatorSelectionCriteria(
-                resident_key=ResidentKeyRequirement.REQUIRED, user_verification=UserVerificationRequirement.REQUIRED,
-            ),
-            exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(entry["id"]))
-                                 for entry in self.store.passkeys(account["id"])],
-            supported_pub_key_algs=ALGORITHMS,
-        )
-        ceremony = self._begin("register", options.challenge, identity, via)
-        return {"status": 200, "body": {"ceremony": ceremony, "options": json.loads(options_to_json(options))}}
+        reservation = _reservation or self._reserve_registration()
+        try:
+            account = self.store.ensure_account(identity.xuid, identity.player_id, identity.gamertag)
+            if len(self.store.passkeys(account["id"])) >= MAX_PASSKEYS_PER_ACCOUNT:
+                raise AuthError(409, "passkey_limit")
+            options = generate_registration_options(
+                rp_id=self.rp_id, rp_name="Endbot", user_id=base64url_to_bytes(account["userHandle"]),
+                user_name=identity.gamertag, user_display_name=identity.gamertag,
+                timeout=int(CEREMONY_SECONDS * 1000), attestation=AttestationConveyancePreference.NONE,
+                authenticator_selection=AuthenticatorSelectionCriteria(
+                    resident_key=ResidentKeyRequirement.REQUIRED,
+                    user_verification=UserVerificationRequirement.REQUIRED,
+                ),
+                exclude_credentials=[PublicKeyCredentialDescriptor(id=base64url_to_bytes(entry["id"]))
+                                     for entry in self.store.passkeys(account["id"])],
+                supported_pub_key_algs=ALGORITHMS,
+            )
+            ceremony = self._begin("register", options.challenge, identity, via, reservation=reservation)
+            return {"status": 200, "body": {"ceremony": ceremony, "options": json.loads(options_to_json(options))}}
+        finally:
+            self._release_reservation(reservation)
 
     def _link_verify(self, body: dict, token: str | None) -> dict:
         ceremony = self._finish(body, "register")
@@ -257,12 +310,12 @@ class WebAuth:
         self._on_passkey_added(account)
         return self._signed_in(account, ceremony.via, body, credential_id)
 
-    def _login_options(self, body: dict, token: str | None) -> dict:
+    def _login_options(self, body: dict, token: str | None, bucket: str | None = None) -> dict:
         options = generate_authentication_options(
             rp_id=self.rp_id, timeout=int(CEREMONY_SECONDS * 1000),
             user_verification=UserVerificationRequirement.REQUIRED,
         )
-        ceremony = self._begin("login", options.challenge)
+        ceremony = self._begin("login", options.challenge, bucket=bucket)
         return {"status": 200, "body": {"ceremony": ceremony, "options": json.loads(options_to_json(options))}}
 
     def _login_verify(self, body: dict, token: str | None) -> dict:

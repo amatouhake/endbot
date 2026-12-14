@@ -75,7 +75,9 @@ class PlanTests(SetupTestCase):
         self.assertIn("Endstone's acquisition path", out)
         self.assertIn("create endbot.toml", out)
         self.assertIn("state/secrets", out)
-        self.assertIn("transport=nethernet", out)
+        self.assertIn("transport = 'nethernet'", out)
+        self.assertIn("online-mode=true and allow-cheats=false", out)
+        self.assertNotIn("transport=nethernet after the BDS download", out)
         self.assertIn("nothing was changed", out)
         self.assertFalse(self.paths.endbot_toml.exists())
         self.assertFalse((self.root / "state").exists())
@@ -83,8 +85,8 @@ class PlanTests(SetupTestCase):
 
     def test_existing_plan_versions(self) -> None:
         cases = {
-            "26.65": ("no BDS change", BDS_NONE),
-            "26.60": ("update BDS", BDS_UPDATE),
+            "26.70": ("no BDS change", BDS_NONE),
+            "26.65": ("update BDS", BDS_UPDATE),
             "26.50": ("update BDS", BDS_UPDATE),
             "1.21.51": ("update BDS", BDS_UPDATE),
         }
@@ -98,7 +100,7 @@ class PlanTests(SetupTestCase):
                 self.assertEqual(plan_bds(server, self.lock).action, action)
 
     def test_existing_plan_equal_version_mentions_the_match(self) -> None:
-        server = build_bds_dir(self.root / "server", version="26.65")
+        server = build_bds_dir(self.root / "server", version="26.70")
         _code, out, _err = self.run_setup(**self.existing_args(server))
         self.assertIn("matching locked", out)
 
@@ -238,12 +240,12 @@ class ApplyTests(SetupTestCase):
         self.assertIn("# Bedrock Dedicated Server properties", properties_text)
         self.assertIn("online-mode = true", properties_text)  # only the value changed
         self.assertIn("allow-cheats = false", properties_text)
-        self.assertIn("transport=nethernet", properties_text)
+        self.assertNotIn("transport=", properties_text)
         self.assertIn("level-name=world", properties_text)
         properties = parse_properties(self.root / "server" / "server.properties")
         self.assertEqual(properties["online-mode"], "true")
         self.assertEqual(properties["allow-cheats"], "false")
-        self.assertEqual(properties["transport"], "nethernet")
+        self.assertNotIn("transport", properties)
 
         self.assertIn("doctor after apply:", out)
         self.assertIn("the first `endbot start` generates the owner keys and control token", out)
@@ -257,22 +259,19 @@ class ApplyTests(SetupTestCase):
         properties = parse_properties(self.root / "server" / "server.properties")
         self.assertEqual(properties["online-mode"], "true")
         self.assertEqual(properties["allow-cheats"], "false")
-        self.assertEqual(properties["transport"], "nethernet")
+        self.assertNotIn("transport", properties)
 
-    def test_existing_without_transport_fails_with_manual_fix_hint(self) -> None:
+    def test_existing_without_transport_passes_on_bds_12670(self) -> None:
         server = build_bds_dir(
             self.root / "server",
             properties="online-mode=true\nallow-cheats=false\nlevel-name=world\n",
         )
         code, out, _err = self.run_setup(**self.existing_args(server))
-        self.assertEqual(code, 0)  # dry-run prints the FAIL
-        self.assertIn("transport", out)
-        self.assertIn("nethernet", out)
-        self.assertIn("never silently changes", out)
+        self.assertEqual(code, 0)
+        self.assertIn("no contradictory legacy transport line", out)
         code, _out, err = self.run_setup(**self.existing_args(server, apply=True))
-        self.assertEqual(code, 1)
-        self.assertIn("refusing to apply", err)
-        self.assertFalse(self.paths.endbot_toml.exists())
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.paths.endbot_toml.exists())
 
     def test_existing_raknet_server_is_refused_without_editing(self) -> None:
         server = build_bds_dir(
@@ -282,7 +281,7 @@ class ApplyTests(SetupTestCase):
         original = (server / "server.properties").read_bytes()
         code, out, _err = self.run_setup(**self.existing_args(server, apply=True))
         self.assertEqual(code, 1)
-        self.assertIn("transport must be nethernet", out)
+        self.assertIn("remove the legacy transport line", out)
         self.assertFalse(self.paths.endbot_toml.exists())
         self.assertEqual((server / "server.properties").read_bytes(), original)
 
@@ -291,12 +290,12 @@ class ApplyTests(SetupTestCase):
         before = (server / "server.properties").read_bytes()
         code, out, _err = self.run_setup(**self.existing_args(server, apply=True, transport="raknet"))
         self.assertEqual(code, 1)
-        self.assertIn("accepts only nethernet", out)
+        self.assertIn("NetherNet-only", out)
         self.assertFalse(self.paths.endbot_toml.exists())
         self.assertEqual((server / "server.properties").read_bytes(), before)
 
     def test_apply_existing_equal_version_skips_bds_and_backs_up(self) -> None:
-        server = build_bds_dir(self.root / "elsewhere", version="26.65", worlds=True)
+        server = build_bds_dir(self.root / "elsewhere", version="26.70", worlds=True)
         (server / "allowlist.json").write_text("[]\n", encoding="utf-8")
         (server / "plugins" / "endbot").mkdir(parents=True)
         (server / "plugins" / "endbot" / "groups.json").write_text("{}\n", encoding="utf-8")
@@ -329,7 +328,7 @@ class ApplyTests(SetupTestCase):
         code, _out, err = self.run_setup(**self.existing_args(server, apply=True, acquire_bds=acquire))
         self.assertEqual(code, 0, err)
         self.assertEqual(acquire.calls, [server])
-        self.assertEqual((server / "version.txt").read_text(encoding="utf-8"), "26.65")
+        self.assertEqual((server / "version.txt").read_text(encoding="utf-8"), "26.70")
 
     def test_apply_fails_when_the_acquisition_step_fails(self) -> None:
         from endbot_cli.bds import BdsError
@@ -349,7 +348,7 @@ class AllowlistTests(SetupTestCase):
     """setup and the BDS allow-list (docs/INSTALL.md, "New server" and "Adopting an existing server")."""
 
     ALLOW_LIST_PROPERTIES = (
-        "online-mode=true\nallow-cheats=false\ntransport=nethernet\nallow-list=true\nlevel-name=world\n"
+        "online-mode=true\nallow-cheats=false\nallow-list=true\nlevel-name=world\n"
     )
 
     @staticmethod
@@ -475,7 +474,7 @@ class BdsPlanTests(SetupTestCase):
         self.assertIn("no server executable found", plan.lines[0])
 
     def test_equal_version_with_missing_executable_downloads(self) -> None:
-        server = build_bds_dir(self.root / "server", version="26.65", executable=False)
+        server = build_bds_dir(self.root / "server", version="26.70", executable=False)
         plan = plan_bds(server, self.lock)
         self.assertEqual(plan.action, BDS_DOWNLOAD)
         self.assertIn("executable is missing", plan.lines[0])

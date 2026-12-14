@@ -592,6 +592,9 @@ export class BotLifecycle extends EventEmitter {
         if (loginTurn) this.#releaseLoginTurn(loginTurn)
         return
       }
+      // The profile may have changed while queued (a rename or radius
+      // change); the attempt logs in with what the store says now.
+      profile = currentProfile
     }
     let loggedIn = false
     try {

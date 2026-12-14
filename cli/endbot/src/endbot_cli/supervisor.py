@@ -83,6 +83,10 @@ class SupervisorOptions:
     keep_log_starts: int = KEEP_LOG_STARTS
     runtime_control_timeout: float = 5.0
     keep_endbotd_after_bds: bool = False
+    # Called right before the runtime is started again after a console `start`
+    # (docs/WEB.md P10): lets the owner refresh the generated runtime config it
+    # reads. A failure warns and the restart keeps the previous file.
+    refresh_runtime_config: Callable[[], None] | None = None
 
 
 class _OutputReader(threading.Thread):
@@ -467,6 +471,13 @@ class Supervisor:
             self._echo(f"[supervisor] FAIL: refusing to start BDS: {problem}")
             return None
         self._runtime.failures.clear()
+        if options.refresh_runtime_config is not None:
+            try:
+                options.refresh_runtime_config()
+            except Exception as error:  # noqa: BLE001 - a broken refresh must not block the restart
+                self._echo(
+                    f"[supervisor] WARN: could not refresh the runtime config: {error}; keeping the previous file"
+                )
         self._echo(f"[supervisor] starting {self._runtime.label}: {options.runtime_command[0]}")
         process = self._start(self._runtime, options.runtime_command)
         if process is None:

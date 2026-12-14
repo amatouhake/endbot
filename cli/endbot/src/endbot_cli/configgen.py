@@ -188,6 +188,25 @@ def read_connection_throttle_ms(server: Path) -> int:
     return DEFAULT_CONNECTION_THROTTLE_MS
 
 
+def refresh_runtime_config_throttle(runtime_config: Path, server: Path) -> None:
+    """Rewrite only ``connectionThrottleMs`` in the generated runtime config.
+
+    A console ``start`` after BDS stopped (docs/WEB.md P10) reuses this file;
+    the operator may have edited ``[settings] connection-throttle`` (or
+    endgate) in ``<server>/endstone.toml`` meanwhile, and the restarted BDS
+    applies the new value. Everything else stays as generated.
+    """
+
+    try:
+        document = json.loads(runtime_config.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ConfigGenerationError(f"{runtime_config} cannot be refreshed: {error}") from error
+    if not isinstance(document, dict):
+        raise ConfigGenerationError(f"{runtime_config} cannot be refreshed: it is not a JSON object")
+    document["connectionThrottleMs"] = read_connection_throttle_ms(server)
+    atomic_write_text(runtime_config, json.dumps(document, indent=2) + "\n")
+
+
 def generate_runtime_config(
     paths: InstancePaths,
     config: EndbotConfig,

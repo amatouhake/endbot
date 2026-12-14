@@ -22,7 +22,12 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from endbot_cli.config import ConfigError, load_config
-from endbot_cli.configgen import ConfigGenerationError, generate_all, uses_lan_discovery
+from endbot_cli.configgen import (
+    ConfigGenerationError,
+    generate_all,
+    refresh_runtime_config_throttle,
+    uses_lan_discovery,
+)
 from endbot_cli.controllers import ControllersError, load_controllers, remove_binding, save_controllers
 from endbot_cli.doctor import FAIL, DoctorContext, check_local_bot_auth, run_doctor
 from endbot_cli.instance import InstancePaths
@@ -173,6 +178,10 @@ def run_start(
         result = check_local_bot_auth(server, paths)
         return None if result.status != FAIL else f"{result.name}: {result.message}"
 
+    def refresh_runtime_config() -> None:
+        # `start` after BDS stopped: endstone.toml may have changed meanwhile (docs/WEB.md P10).
+        refresh_runtime_config_throttle(generated.runtime_config, server)
+
     def recheck_ports() -> str | None:
         # The checks a first start runs before the runtime, for `start` after BDS exited (docs/WEB.md P10).
         problem = lan_port_check() if uses_lan_discovery(config) and lan_port_check is not None else None
@@ -195,6 +204,7 @@ def run_start(
         restart_max_failures=restart_max_failures,
         restart_failure_window=restart_failure_window,
         keep_endbotd_after_bds=config.web.enabled and not exit_with_bds,
+        refresh_runtime_config=refresh_runtime_config,
     )
     stdin_stream = sys.stdin if stdin is _STDIN_DEFAULT else stdin
     supervisor = Supervisor(

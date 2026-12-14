@@ -965,3 +965,22 @@ test('close does not hang while attempts are queued or in flight', async () => {
   // turn; close returns without waiting on either.
   await lifecycle.close()
 })
+
+test('a Bot queued for login connects with the profile as it is at its turn', async () => {
+  const { lifecycle, sessions, advance } = gateFixture()
+  await lifecycle.spawn('Alice')
+  await lifecycle.spawn('Bob')
+  await turn()
+  assert.equal(sessions.length, 1)
+  assert.equal(lifecycle.status('Bob').queuedForLogin, true)
+
+  // The queue can sit long; whatever changed for the Bot in the meantime
+  // applies to the attempt that actually starts, not to the queued snapshot.
+  await lifecycle.radius('Bob', 16)
+  sessions[0].emit('transportUp')
+  sessions[0].finishConnect()
+  await advance(5000)
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[1].profile.chunkRadius, 16)
+  await lifecycle.close()
+})

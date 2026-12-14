@@ -414,6 +414,39 @@ class KeepEndbotdAfterBdsTests(SupervisorTestCase):
         self.assertEqual(self.join(), 0)
         self.assertEqual(self.starts(), 2)
 
+    def start_stopped_with_refresh(self, refresh) -> None:
+        self.set_env(FAKE_BDS_EXIT_AFTER="0.3", FAKE_BDS_EXIT_CODE="7")
+        self.start_supervisor(
+            self.options(keep_endbotd_after_bds=True, refresh_runtime_config=refresh)
+        )
+        self.wait_for("BDS is stopped")
+        os.environ.pop("FAKE_BDS_EXIT_AFTER")
+
+    def test_a_bds_restart_refreshes_the_runtime_config_before_the_runtime_starts(self) -> None:
+        seen: list[int] = []
+        self.start_stopped_with_refresh(lambda: seen.append(self.starts()))
+        # The first start generated the config; nothing refreshes there.
+        self.assertEqual(seen, [])
+        append_console_line(self.run_dir, "start")
+        self.wait_for_second_bds()
+        # The refresh ran after the first runtime start and before the second.
+        self.assertEqual(seen, [1])
+        self.assertEqual(self.starts(), 2)
+        request_stop(self.run_dir)
+        self.assertEqual(self.join(), 0)
+
+    def test_a_refresh_failure_only_warns_and_the_restart_continues(self) -> None:
+        def broken() -> None:
+            raise OSError("generated config is locked")
+
+        self.start_stopped_with_refresh(broken)
+        append_console_line(self.run_dir, "start")
+        self.wait_for("could not refresh the runtime config: generated config is locked")
+        self.wait_for_second_bds()
+        self.assertEqual(self.starts(), 2)
+        request_stop(self.run_dir)
+        self.assertEqual(self.join(), 0)
+
     def test_a_failed_auth_recheck_stops_the_runtime_again(self) -> None:
         answers = [None, "local-bot-auth: broken"]
         self.start_until_bds_stopped(pre_server_check=lambda: answers.pop(0))

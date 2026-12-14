@@ -21,6 +21,7 @@ from endbot_cli.configgen import (
     generate_runtime_config,
     read_server_identity,
     read_server_port,
+    refresh_runtime_config_throttle,
 )
 from endbot_cli.instance import InstancePaths
 from endbot_cli.lock import load_lock
@@ -257,6 +258,23 @@ class RuntimeConfigTests(ConfigGenTestCase):
         # A non-integer value keeps the default rather than breaking generation.
         self.write_endstone('[settings]\nconnection-throttle = "fast"\n')
         self.assertEqual(self.runtime_throttle(), 4000)
+
+    def test_refresh_runtime_config_throttle_rewrites_only_the_throttle(self) -> None:
+        # A console `start` after BDS stopped reuses this file; endstone.toml may have moved on.
+        target = generate_runtime_config(self.paths, self.config(), server_port=19132)
+        before = json.loads(target.read_text())
+        self.assertEqual(before["connectionThrottleMs"], 4000)
+
+        self.write_endstone("[settings]\nconnection-throttle = 0\n")
+        refresh_runtime_config_throttle(target, self.server)
+        after = json.loads(target.read_text())
+        self.assertEqual(after["connectionThrottleMs"], 0)
+        self.assertEqual({key: value for key, value in after.items() if key != "connectionThrottleMs"},
+                         {key: value for key, value in before.items() if key != "connectionThrottleMs"})
+
+        self.write_endstone("[settings]\nconnection-throttle = 4000\n")
+        refresh_runtime_config_throttle(target, self.server)
+        self.assertEqual(json.loads(target.read_text())["connectionThrottleMs"], 4000)
 
 
 class PluginConfigTests(ConfigGenTestCase):

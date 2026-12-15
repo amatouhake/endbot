@@ -15,9 +15,8 @@ Two claims must remain separate:
 | **Achievement-compatible configuration/state** | `online-mode=true`, `allow-cheats=false`, no experiments/Beta APIs/GameTest, no required packs, and no recorded creative/experiment history | This configuration and zeroed history were preserved in the validated baseline with ten concurrent external bots |
 | **Observed Xbox achievement unlock** | A signed-in Bedrock client actually unlocks a previously unearned Xbox achievement in the test world | Observed per package; see [Recorded observations](#recorded-observations) |
 
-The current `0.11.17+endbot.1` / BDS `1.26.70.3` pair is a **candidate with no human or Xbox observation yet**. The
-most recent validated observation is `0.11.16+endbot.1` / BDS `1.26.65.1` below. The recorded M0 observation was
-completed against patched Endstone `0.11.11+endbot.1`. On 2026-10-09 the `0.11.13+endbot.1` candidate (BDS `1.26.52.3`)
+The current pair's observation is the last row of [Recorded observations](#recorded-observations). The recorded M0
+observation was completed against patched Endstone `0.11.11+endbot.1`. On 2026-10-09 the `0.11.13+endbot.1` candidate (BDS `1.26.52.3`)
 observed an unlock of **Rabbit Season** in a session that also used operator `/give`
 ([COMPATIBILITY.md](COMPATIBILITY.md#previous-baselines)).
 
@@ -81,9 +80,10 @@ inherit it, and each compatibility change needs the gate again.
 | 2026-10-09 | `0.11.13+endbot.1` / `1.26.52.3` | **Rabbit Season**, in a session that also used operator `/give` and `/effect` |
 | 2026-10-30 | `0.11.15+endbot.1` / `1.26.60.6` | **Body Guard**, on an instance updated from 0.4.0 |
 | 2026-11-18 | `0.11.16+endbot.1` / `1.26.65.1` | **Sticky Situation**, on an instance updated from 0.7.0, in a session that also used operator `/give` |
+| 2026-12-14 | `0.11.17+endbot.1` / `1.26.70.3` | **Top of the World**, on `0.9.0-rc.1`, on an instance updated from 0.8.0, in a session that also used operator `/give` |
 
 After each session `level.dat` still showed Survival and no creative or experiment history.
 
 - The full records, with the recording digests and what each gate did not exercise, are kept
   [as they stood at 0.7.0](https://github.com/amatouhake/endbot/blob/a02eaf7c63dbeba08c5e6c7ca638a8f3eab70926/docs/ACHIEVEMENTS.md).
-- The current pair's required gate is in [COMPATIBILITY.md](COMPATIBILITY.md#current-candidate).
+- The current pair's gate is in [COMPATIBILITY.md](COMPATIBILITY.md#current-baseline).

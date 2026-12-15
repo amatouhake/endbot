@@ -21,8 +21,8 @@ Current status after PR #4: native Windows hosting has additionally been live-sm
 `0.11.11+endbot.2`, official Windows BDS `1.26.51.1` build `51061361`, protocol `2193`, Alice local Bot alongside a
 normal Microsoft/Xbox human client). Linux nevertheless remains the CI/release-artifact baseline, and the PR #4 smoke
 added no new Xbox-achievement observation for `+endbot.2`. The current package is `0.11.17+endbot.1` on upstream
-`v0.11.17` with BDS `1.26.70.3` (Windows build `53798458`, confirmed in a startup log); it is a compatibility
-candidate until the gates in [`COMPATIBILITY.md`](COMPATIBILITY.md) pass.
+`v0.11.17` with BDS `1.26.70.3` (Windows build `53798458`, confirmed in a startup log); its compatibility
+state is recorded in [`COMPATIBILITY.md`](COMPATIBILITY.md).
 
 ## Prerequisites
 
@@ -193,7 +193,7 @@ BDS generates a new NetherNet DTLS identity on every start. The runtime does not
 Bots resume after a BDS restart without manual steps; an old `bds-nethernet.pin` from rc.1 can be deleted.
 
 Windows and Linux packages of the same BDS release report different `Build ID` values; that is per-platform packaging,
-not a different Minecraft version. For this candidate, real startup logs confirmed `53798458` on Windows and
+not a different Minecraft version. For this pair, real startup logs confirmed `53798458` on Windows and
 `53798479` on Linux.
 
 `endbot.command.control` is attached only to allowlisted players, so the server console cannot run `/bot` (BDS answers
@@ -331,5 +331,4 @@ This guide does not publish Windows release artifacts and does not change the pi
 `endstone.lock`: Linux remains the CI/release-artifact baseline even though native Windows hosting has been
 live-smoked successfully after PR #4 (see [`COMPATIBILITY.md`](COMPATIBILITY.md#compatibility-change-gate)), and the Windows build-ID distinction above is
 per-platform packaging, not a new baseline. The post-PR-#4 Windows smoke added no new Xbox-achievement observation
-for `+endbot.2`; the current `0.11.17+endbot.1` pair is still a candidate, with the prior validated gate recorded in
-`COMPATIBILITY.md`.
+for `+endbot.2`; the current `0.11.17+endbot.1` gate is recorded in `COMPATIBILITY.md`.

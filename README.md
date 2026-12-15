@@ -60,9 +60,9 @@ These settings preserve an achievement-compatible configuration and world state 
 M0 gate and the later M2 Windows-client session each observed an actual Xbox achievement unlock from a normally
 authenticated Bedrock client against historical patched package `0.11.11+endbot.1`, and the `0.11.13+endbot.1` gate
 observed one in a session that used operator commands. The `0.11.15+endbot.1` gate observed the Xbox achievement
-Body Guard on an instance updated from 0.4.0. The most recent validated gate, on the previous `0.11.16+endbot.1`
-package, observed Sticky Situation on an instance updated from 0.7.0 in a session that used operator `/give` (see
-`docs/COMPATIBILITY.md`). The current `0.11.17+endbot.1` pair is a candidate until its own live and human gates pass.
+Body Guard on an instance updated from 0.4.0, and the `0.11.16+endbot.1` gate observed Sticky Situation. The current
+`0.11.17+endbot.1` gate observed Top of the World on an instance updated from 0.8.0, in a session that used operator
+`/give` (see `docs/COMPATIBILITY.md`).
 See [achievement validation](docs/ACHIEVEMENTS.md) for the exact scope and caveats.
 
 ## Compatibility

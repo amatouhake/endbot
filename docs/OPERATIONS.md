@@ -90,8 +90,9 @@ simultaneous logins would refuse each other. Sixteen Bots took about two minutes
 
 - `connection-throttle` lives in `[settings]` in `<server>/endstone.toml` (default 4000 ms). Setting it to `0`
   removes the spacing, and with it the same protection for players joining.
-- A human client on this PC shares the address and can be refused right after a Bot joins; retry after a few
-  seconds.
+- A player whose client runs on this PC shares the address. While Bots are logging in, most of that player's tries to
+  join fail with the game's "could not connect" screen, and BDS logs nothing. Wait until the Bots are online, then
+  join. Each refused try restarts the wait, so quick retries also delay the Bots.
 
 `state/run/instance.lock` serializes `endbot start`, `endbot update` (including rollback) and a mutating
 `endbot setup --apply` on one instance. It is an operating-system lock, not just the presence of the file, so it is
@@ -715,7 +716,7 @@ is written, and running the same command again finishes it. The `stores` doctor 
 What each update needs beyond `endbot update`. A BDS change means `endbot update` moves BDS with a [backup](#backups);
 back up `worlds/` first, because rolling back would put an older BDS in front of a world the newer one has saved.
 
-**0.8.0 to the Endstone 0.11.17 candidate**
+**0.8.0 to 0.9.0**
 
 - Moves to Endstone `0.11.17+endbot.1`, BDS `1.26.70.3` and protocol `2259`. Minecraft 26.70 clients need it;
   26.65 clients cannot join. `endbot update` moves BDS with a [backup](#backups). Back up `worlds/` first, or pass
@@ -730,9 +731,12 @@ back up `worlds/` first, because rolling back would put an older BDS in front of
   the only HTTP listener where the IPv4-loopback-only Bot runtime cannot reach it (`lan` signalling does not use that
   listener). Direct signalling refuses that bind before start and `endbot doctor` reports it.
 - The runtime moves to the Bedrock 1.26.70 schema (`bedrock-protocol` 3.62.0, `minecraft-data` 3.120.0).
-- This pair remains `candidate` until the remaining live and Xbox-achievement gates in
-  [COMPATIBILITY.md](COMPATIBILITY.md) pass. Rolling back after BDS 1.26.70 has saved a world requires the backup
-  from before the update; the older Endbot refuses the newer `version.txt`.
+- Bots now log in one at a time, `connection-throttle` + 1 s apart ([starting](#start)), so many Bots take longer
+  to come online after a start: 16 took about two minutes.
+- `endbot update --rollback` switches the app back to 0.8.0, but 0.8.0 refuses to start on BDS 1.26.70.3 (a
+  `bds-version` FAIL), and Endstone refuses to downgrade BDS. The update's own backup is not enough to go back. Before
+  updating, stop the instance and copy the whole server directory, `worlds/` included, and `state/`; returning to BDS
+  1.26.65.1 means restoring that copy. A world that BDS 1.26.70 has saved may not load on 1.26.65.
 
 **0.7.2 to 0.8.0**
 

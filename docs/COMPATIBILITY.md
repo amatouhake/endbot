@@ -7,17 +7,14 @@ Two checks are always manual and never follow from a green build: the world's ac
 experiment history in `level.dat`) and an actual Xbox achievement unlock. Each package and each pair needs its own
 observation; the procedure is in [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
 
-## Current candidate
+## Current baseline
 
 | Pin in `endstone.lock` | Value |
 | --- | --- |
 | Endstone | `v0.11.17` at `8504e04d2660d616a33fbe0730419e357f27d840` |
 | BDS | `1.26.70.3` (Windows build `53798458` and Linux build `53798479` confirmed in startup logs) |
 | Protocol | `2259` |
-| `support_status` | `"candidate"` — automated local-Bot gates have run; the human Xbox and achievement gates below have not |
-
-This pair is **not yet a supported baseline**. Do not infer world-history or Xbox-achievement safety from the green
-offline checks. The previous validated pair is recorded below for attribution; its observations do not transfer here.
+| `support_status` | `"validated-baseline"`, since the gate below passed on 2026-12-15 |
 
 ### Conan host profile
 
@@ -54,16 +51,14 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
   `craft_reserved` to `craft_disc_press`; Endbot's probe-only take/place/swap/drop builders use actions 0-3 and
   round-trip under 2259, while product inventory writes use legacy transactions. `virtual_container_open` and
   `virtual_container_close` were added beside the legacy container packets and need live observation, but Endbot has
-  no product container-UI transaction path. These are reasons for the live gate, not evidence of failure.
+  no product container-UI transaction path. These were reasons for the live gate.
 - Upstream 0.11.17 also adds connection throttling, login progress timeouts and packet limits. The throttle keys on
   the remote ICE candidate, which is never a loopback one: every Bot presents this PC's LAN address, so the runtime
   spaces Bot logins one at a time, `connection-throttle` + 1 s apart, rather than relying on the exemption.
 - Upstream 0.11.17 also fixes the Linux direct-signalling listener so a closed connection in TIME-WAIT no longer
   blocks a quick restart; Endbot's 75-second pre-start wait was removed with the move.
 
-### 0.11.17 / 1.26.70.3 candidate validation — 2026-12-14
-
-Completed automated checks:
+### 0.11.17 / 1.26.70.3 compatibility gate — 2026-12-14 to 2026-12-15
 
 - **Lock and patches.** `python scripts/prepare_endstone.py --offline --output build/endstone-prepare-v01117-proof`
   resolved `v0.11.17` to the locked commit and applied both patches cleanly. Patch-set revision:
@@ -104,19 +99,52 @@ Completed automated checks:
   and NBT. Modern native stack requests remain partly rejected or inconclusive and are not used by product inventory
   writes.
 
-Still required before `support_status` may leave `"candidate"`:
+- **Release-candidate builds.** Scratch branches that only set the version: `0.9.0-rc.1` (run 49245344625), `rc.2`
+  (run 49280429407) and `rc.3` (run 49320444171). Each cold-built and upstream-tested the patched Endstone, and both
+  bundle consumer E2E jobs passed.
+- **Update and rollback**, on `rc.1`: a Windows instance on 0.8.0 with BDS `1.26.65.1` was updated with
+  `--backup-worlds`. `--rollback` switched the app back, and 0.8.0 then refused to start on the newer BDS. Endstone
+  refused to put the older BDS back, and the updater restored the server files it had changed.
+- **People, on Windows with Minecraft 26.70**, on that updated instance with `rc.1`:
+  - an Xbox-authenticated human joined beside Bots, ran `/bot ping` (pong) and `/bot list`, and watched a Bot spawn,
+    walk and jump; the menu worked with and without the UI pack;
+  - the player unlocked the Xbox achievement **Top of the World** with no achievements-disabled notice. The player was
+    made an operator for the session and used `/give`: `allow-cheats` stayed `false`, and upstream treats every command
+    as not a cheat since 0.11.13. Like the previous gate, this is therefore not evidence of a cheat-free session.
+    `level.dat` stayed clean, and the operator entry was removed afterwards;
+  - a repeating `attack` ended with `controller timed out` after endbotd was killed and did not start again when
+    endbotd came back ([#334](https://github.com/amatouhake/endbot/issues/334));
+  - `attack @cow` hit the visible cow among 404 dropped items, and `entities` listed it
+    ([#335](https://github.com/amatouhake/endbot/issues/335));
+  - the owner of a new Bot and of a new Group was kept across a restart.
+- **Many Bots at once**, Windows, fresh instances, Bots only. On `rc.2` the connection throttle refused Bots: 8 to 11 of
+  16 came back after a restart. `rc.3` spaces the logins ([#364](https://github.com/amatouhake/endbot/pull/364)):
+  16 of 16 joined when spawned one after another and on two restarts (111.6 s and 111.8 s). With
+  `connection-throttle = 0`, 16 of 16 joined on one restart in 26.9 s.
+- **People, on `rc.3`**, with the client on the server's own PC:
+  - with the Bots online, the player joined and drove a Bot (`despawn`, `spawn`, `tp me`, `move`, `jump`, `attack`);
+  - while three Bots kept logging in one after another, about 1 of 10 tries to join got in. With
+    `connection-throttle = 0`, 5 of 5 did. [OPERATIONS.md](OPERATIONS.md#start) says what to do about it.
 
-- a normally authenticated Xbox client on Minecraft 26.70 joining beside a Bot, first controller binding, `/bot
-  ping`, and real-client UI-pack behavior;
-- an actual Xbox achievement observation in that human session, plus clean `level.dat` creative/experiment history;
-- high-concurrency multi-Bot cold-login behavior under the new connection throttle/login timeout/packet limiter;
-- live observation of the new virtual-container packets if Endbot adopts a container-UI transaction path (the current
-  product has none), and any externally visible LAN-signalling/firewall behavior not covered by loopback direct
-  signalling.
+Not run on this pair:
 
-## Most recent validated baseline: 0.11.16 / 1.26.65.1
+- the first binding of a controller by GamerTag on a real client; the human session used an instance whose controller was
+  already bound;
+- more than 16 Bots logging in at once, and a client on another device joining while Bots log in;
+- LAN signalling and firewall behaviour beyond direct signalling on the server's own PC.
 
-The gate below is the reason the previous pair was `"validated-baseline"`. It remains evidence only for the packages
+The new virtual-container packets need a live observation only if Endbot adopts a container-UI transaction path; the
+product has none.
+
+### Releases on this pair
+
+| Release | Gate and achievement observation | Release pass |
+| --- | --- | --- |
+| 0.9.0 | The gate above and its Top of the World observation, on `0.9.0-rc.1`, with `rc.2` and `rc.3` rechecking what changed after it | The [release notes](https://github.com/amatouhake/endbot/releases/tag/v0.9.0) say what was run on the release files |
+
+## Previous validated baseline: 0.11.16 / 1.26.65.1
+
+The gate below is why the previous pair was `"validated-baseline"`. It remains evidence only for the packages
 and pair named there.
 
 <a id="0-11-16-gate"></a>
@@ -236,7 +264,7 @@ The gates, their negative controls and what each left open are in the records as
 
 ## Validation status
 
-What people checked on the current candidate and earlier baselines, and what they did not. A green build never stands in for these checks.
+What people checked on the current baseline and earlier ones, and what they did not. A green build never stands in for these checks.
 Each area links to the dated record of its runs, kept at the commit that last held it.
 
 No entry in this section has run on the current 0.11.17 / 1.26.70.3 candidate yet. Unless an entry names the

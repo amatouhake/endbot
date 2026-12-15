@@ -179,7 +179,9 @@ While endbotd restarts:
 
 - every Endbot command is refused with "Endbot service is restarting";
 - the plugin keeps the control permissions it last applied and reconnects on its own;
-- script runs and mining loops end (mining stops at the runtime lease).
+- script runs and mining loops end (mining stops at the runtime lease);
+- a `move`, `jump`, `use`, `sprint` or `sneak` that a player started goes on if endbotd is back within 10 seconds, and
+  ends with `controller timed out` if it is not.
 
 ### With the web enabled
 

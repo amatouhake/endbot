@@ -124,7 +124,7 @@ ends 10 seconds after endbotd stops renewing it.
 | Down | Effect | Recovery |
 |---|---|---|
 | runtime | Bot operations fail with a temporary-failure code | supervisor restarts it |
-| endbotd | in-game commands refused with a reason; runs and jobs end; every continuing input stops at the runtime controller lease | supervisor restarts it; the plugin reconnects and sends a snapshot; endbotd ends what the journal lists (below) |
+| endbotd | in-game commands refused with a reason; runs and jobs end; mining and repeated clicks stop at their own lease; `move`, `jump`, `use`, `sprint` and `sneak` stop only if endbotd stays away for the controller lease (10 seconds) | supervisor restarts it; the plugin reconnects and sends a snapshot; endbotd ends what the journal lists (below) |
 | plugin link (BDS restarting or crashed) | world calls fail with a temporary-failure code; no player principal is online; runs keep running and see those failures | the plugin reconnects with a new epoch |
 | BDS exits | the supervisor stops runtime and endbotd and exits with BDS's code; with `[web] enabled`, endbotd and the runtime keep running ([WEB.md P10](WEB.md#p10-endbotd-keeps-running-while-bds-is-stopped)) | — |
 

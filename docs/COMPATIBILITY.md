@@ -121,6 +121,9 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
   16 came back after a restart. `rc.3` spaces the logins ([#364](https://github.com/amatouhake/endbot/pull/364)):
   16 of 16 joined when spawned one after another and on two restarts (111.6 s and 111.8 s). With
   `connection-throttle = 0`, 16 of 16 joined on one restart in 26.9 s.
+- **endbotd stopping**, on `rc.3`, Windows, one Bot moving, jumping and sneaking: all three went on when endbotd was
+  killed and the supervisor restarted it at once. With endbotd frozen for 16 seconds, all three ended, the move and the
+  jump with `controller timed out`, and they did not start again when it came back.
 - **People, on `rc.3`**, with the client on the server's own PC:
   - with the Bots online, the player joined and drove a Bot (`despawn`, `spawn`, `tp me`, `move`, `jump`, `attack`);
   - while three Bots kept logging in one after another, about 1 of 10 tries to join got in. With
@@ -264,12 +267,13 @@ The gates, their negative controls and what each left open are in the records as
 
 ## Validation status
 
-What people checked on the current baseline and earlier ones, and what they did not. A green build never stands in for these checks.
-Each area links to the dated record of its runs, kept at the commit that last held it.
+What people checked on earlier pairs, and what they did not. A green build never stands in for these checks. Each area
+links to the dated record of its runs, kept at the commit that last held it.
 
-No entry in this section has run on the current 0.11.17 / 1.26.70.3 candidate yet. Unless an entry names the
-0.11.16 pair, it ran on the 0.11.15 / 1.26.60.6 pair. The 0.11.16 gate above re-ran the Bot smoke that covers Bot
-operations, Groups and scripts, but not every case below.
+No entry in this section ran on the current 0.11.17 / 1.26.70.3 pair; what did is in
+[its gate](#01117--126703-compatibility-gate--2026-12-14-to-2026-12-15). Unless an entry names the 0.11.16 pair, it
+ran on the 0.11.15 / 1.26.60.6 pair, which the entries call the current pair. The 0.11.16 and 0.11.17 gates re-ran the
+Bot smoke that covers Bot operations, Groups and scripts, but not every case below.
 
 ### Web
 

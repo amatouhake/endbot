@@ -641,6 +641,7 @@ Rearrange stacks or bring an item into the hand.
 ```text
 /bot <name> swap <a> <b>
 /bot <name> hold <item>
+/bot <name> hold best [for <block type>] [spare <uses>]
 ```
 
 `swap <a> <b>` exchanges two whole stacks in slots 1–36.
@@ -659,6 +660,27 @@ same: `hold Stone` is `hold stone`.
 
 Replies describe requests, not results, for example `hold diamond_pickaxe: selected hotbar 3 requested` or
 `hold diamond_pickaxe: moved slot 14 to hotbar 1 requested`.
+
+#### Holding the best tool
+
+`hold best` holds the item that breaks the block in sight best; `hold best for <block type>` asks for a block type
+instead, such as `hold best for oak_log`.
+
+- Endbot works out how long each item in the inventory would take, with its Efficiency level, as a player's client
+  predicts the break.
+- Items that make the block drop come first. Among those no more than one tick slower than the fastest, it takes the
+  cheapest: the least durability when new (a hand, a block or any item without durability counts as none), then the
+  least durability left. A diamond pickaxe is not worn on stone that a stone pickaxe breaks as fast.
+- An empty hotbar slot stands for a bare hand. A tie keeps the selected slot, then prefers the hotbar.
+- `spare <uses>` leaves tools with that many uses left or fewer, so they are not broken. With every item left out
+  and no empty hotbar slot, it is an error.
+- Holding works as `hold <item>`: a hotbar slot is selected, a main slot swaps into the selected hotbar slot.
+- A block Endbot has no break data for (see [the tool table](COMPATIBILITY.md#tool-table)) keeps the held item.
+- Haste, Mining Fatigue, water and standing in the air slow every item alike, so they do not change the choice.
+
+The reply names the choice and its predicted time, for example
+`hold best for stone: moved stone_pickaxe from slot 14 to hotbar 1 (about 12 ticks)`. BDS still decides the real
+break time and drops.
 
 In forms, **Inventory... / Hold item...** takes an item ID and **Swap slots...** offers two 1-36 dropdowns. They echo
 the typed command, including any item prefix. Group targets accept swap and hold too.
@@ -876,6 +898,7 @@ Break blocks with ordinary Survival mining: hold left-click on a block, or keep 
 /bot <name> destroy count <blocks>
 /bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
+/bot <name> destroy ... tool auto [spare <uses>]
 ```
 
 | Form | What it mines |
@@ -904,10 +927,24 @@ is no `interval` mode, because `continuous` already waits for the next block.
 
 #### Before you start
 
-- Select the tool with `hotbar` first; mining does not walk or pick tools.
+- Select the tool with `hotbar` first, or add `tool auto` ([below](#choosing-the-tool)); mining does not walk.
 - Starting clears movement, attack and item-use inputs.
 - Relative coordinates are measured from the Bot, also for commands from the server console.
 - A face uses the same names as `interact`.
+
+#### Choosing the tool
+
+`tool auto` holds the best item for the block before it is broken, as [`hold best`](#holding-the-best-tool) does.
+It goes with every form that breaks something: `destroy tool auto`, `destroy <x> <y> <z> tool auto`,
+`destroy oak_log tool auto`, `destroy continuous count 64 tool auto spare 10`.
+
+- A continuous loop picks again for every new block, so a loop that meets stone, then dirt, then a log changes tools
+  as it goes. A block that is still breaking keeps its tool.
+- `spare <uses>` keeps tools with that many uses left or fewer, as for `hold best`. When nothing is left to hold, a
+  single block is refused and a loop ends with a message.
+- A block Endbot has no break data for keeps the held item.
+- Changing the item restarts the block, as any change of the held item does, so the switch happens before the first
+  hit.
 
 #### What counts as in the way
 
@@ -1279,12 +1316,14 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice hotbar <1-9>
 /bot Alice swap <a> <b>
 /bot Alice hold <item>
+/bot Alice hold best [for <block type>] [spare <uses>]
 /bot Alice interact [<x> <y> <z> [face] | <block type> [within <area>] [except <area>] | @<type|id|nearest>]
 /bot Alice interact [<target>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice attack @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+/bot Alice destroy ... tool auto [spare <uses>]
 /bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target

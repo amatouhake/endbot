@@ -70,7 +70,8 @@ const COMMAND_ONLY = new Set(["facing", "facingX", "facingY", "facingZ"]);
 // Each mode takes only its own clauses: `interval` replaces once and continuous, and `once` has no duration.
 // A shape is asked only for those it has: `destroy` has no interval, and only `use` a hold.
 const MODE_FIELDS: Record<Mode, string[]> = {
-  once: ["hold"], continuous: ["hold", "ticks", "count"], interval: ["interval", "hold", "ticks", "count"], stop: [],
+  once: ["hold", "tool", "spare"], continuous: ["hold", "ticks", "count", "tool", "spare"],
+  interval: ["interval", "hold", "ticks", "count"], stop: [],
 };
 
 export function shownOptions(item: Variant): [string, Spec][] {
@@ -119,11 +120,13 @@ export function operationFields(item: Variant, mode: Mode | null, entityTarget =
  * scripts, not another form.
  */
 export function formShapes(shapes: Variant[]): Variant[] {
-  const words = (item: Variant, names: string[]) => [...item.prefix, ...names].join(" ");
+  const words = (item: Variant, names: string[]) => [...item.prefix, ...names];
   const asked = (item: Variant) => words(item, operationFields(item, null).map((field) => field.name));
   const named = (item: Variant) => words(item, item.positional.map(([name]) => name));
+  // The other form asks every value this shape requires, in order; what it asks after them is optional.
+  const covers = (other: Variant, item: Variant) => named(item).every((word, index) => asked(other)[index] === word);
   return shapes.filter((item) => !shapes.some((other) => other !== item
-    && other.positional.length < item.positional.length && asked(other) === named(item)));
+    && other.positional.length < item.positional.length && covers(other, item)));
 }
 
 /**

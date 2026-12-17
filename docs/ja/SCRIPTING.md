@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 9a96d5db8d4d1ddf11c03fb22d7a2fdb48b9dda9 -->
+<!-- source: docs/SCRIPTING.md 1a01a1ae835918641ab1d530ac3b14dd5aa88a72 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -498,6 +498,7 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 - エンティティの `selector` (`"@9"`) を `:interact(e.selector)` や `:attack(e.selector)` に渡してください。エンティティには常に `@` を付けます。
 - 繰り返しは、最後のオプションテーブルで指定します: `bot:interact("@cow", {count=5})`、`bot:attack("@zombie", {interval=20, ticks=200})`、`bot:destroy("oak_log", {count=10})`。
 - `interact` は、どの対象でも同じように繰り返せます。照準なら `bot:interact({mode="continuous", count=16})`、座標なら `bot:interact(1, 64, 2, {interval=20})`、ブロックの種類なら `bot:interact("chest", {interval=20, ticks=200})` です。どれも `interact` のジョブを返します。ブロックと照準へのクリックは 4 tick に 1 回までです ([理由](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities))。
+- アイテムを指定しない `bot:hold()` は、見ているブロックにいちばん合う道具を持ちます。`bot:hold{block="stone", spare=5}` はブロックを指定し、残り 5 回以下の道具を残します。`bot:destroy("stone", {tool="auto"})` と `bot:destroy({mode="continuous", tool="auto"})` は、ブロックごとに先に道具を選びます ([しくみ](COMMANDS.md#holding-the-best-tool))。
 - `count` は、繰り返しの `jump` (跳んだ回数)、照準への `attack` (当たった回数)、`hold` か `interval` を付けた `use` (押した回数) も終わらせます: `bot:jump({interval=10, count=3})`、`bot:use({mode="continuous", hold=30, count=3})`。
 
 <a id="world-queries"></a>
@@ -905,6 +906,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | なし |
 | `:look()` | target: player | なし |
 | `:swap()` | a: integer, b: integer | なし |
+| `:hold()` | なし | block: string, spare: integer |
 | `:hold()` | item: string | なし |
 | `:hotbar()` | なし | なし |
 | `:hotbar()` | slot: integer | なし |
@@ -914,10 +916,10 @@ runtime に届かないと、後片付けができないことがあります。
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
-| `:destroy()` | なし | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | なし |
-| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
+| `:destroy()` | なし | mode: once / continuous / stop, ticks: integer, count: integer, tool: auto, spare: integer, area: area |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, tool: auto, spare: integer |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | tool: auto, spare: integer |
+| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, tool: auto, spare: integer, area: area |
 | `:drop()` | なし | なし |
 | `:drop()` | selector: stringOrInteger | count: integer |
 | `:jump()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |

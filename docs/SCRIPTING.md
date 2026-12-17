@@ -555,6 +555,10 @@ Queries about Bots and the world, and how blocks and areas are chosen.
   `bot:interact(1, 64, 2, {interval=20})`, `bot:interact("chest", {interval=20, ticks=200})`. Each returns an
   `interact` job. A block or the crosshair is clicked at most once every 4 ticks
   ([why](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities)).
+- `bot:hold()` with no item holds the best tool for the block in sight, and `bot:hold{block="stone", spare=5}`
+  names the block and keeps tools with 5 uses or fewer. `bot:destroy("stone", {tool="auto"})` and
+  `bot:destroy({mode="continuous", tool="auto"})` pick the tool for each block first
+  ([how](COMMANDS.md#holding-the-best-tool)).
 - `count` also ends a repeating `jump` (jumps), a crosshair `attack` (hits) and a `use` with `hold` or `interval`
   (presses): `bot:jump({interval=10, count=3})`, `bot:use({mode="continuous", hold=30, count=3})`.
 
@@ -1020,6 +1024,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:look()` | target: player | none |
 | `:swap()` | a: integer, b: integer | none |
+| `:hold()` | none | block: string, spare: integer |
 | `:hold()` | item: string | none |
 | `:hotbar()` | none | none |
 | `:hotbar()` | slot: integer | none |
@@ -1029,10 +1034,10 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
-| `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | none |
-| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
+| `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, tool: auto, spare: integer, area: area |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, tool: auto, spare: integer |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | tool: auto, spare: integer |
+| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, tool: auto, spare: integer, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |

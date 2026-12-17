@@ -558,6 +558,26 @@ A proposed Endstone/BDS update is not supported merely because it compiles. It m
 
 Only after reviewed evidence should `endstone.lock`, the compatibility manifest, and support documentation change.
 
+### Tool table
+
+`hold best` and `destroy ... tool auto` choose by a table of block hardness, the tool each block's material is mined
+with, the tools that make a block drop, and tool speeds: `core/src/endbot_core/tool_table.py`. BDS does not tell a
+plugin how fast an item breaks a block, and Endstone has no API for it, so the table comes from minecraft-data, which
+the runtime already pins. `python scripts/generate_tool_table.py` writes it from the runtime's minecraft-data
+(`runtime/node_modules`, or `--data <dir>`). It holds Bedrock 1.26.70 blocks with 1.26.51 tool speeds, the newest
+minecraft-data 3.120.0 has. `tests/test_tool_table.py` fails when the runtime's game version or the pinned
+minecraft-data moves away from the table.
+
+On a new BDS version:
+
+1. Regenerate the table after the runtime's minecraft-data moves, and read the diff: new blocks, changed hardness,
+   new tool tiers.
+2. In game, with a Bot, check a few blocks against what BDS does: `hold best for stone` with a wooden and a diamond
+   pickaxe (wooden is chosen), `obsidian` (only diamond or netherite), `oak_log` with an axe, `dirt` with a shovel,
+   `oak_leaves` (no tool spent), and one block new in that version.
+3. A block missing from the table keeps the held item, so a gap costs a slower choice, never a wrong break: BDS still
+   decides break time, drops and durability.
+
 Platform coverage:
 
 - Linux remains the CI/release-artifact baseline.

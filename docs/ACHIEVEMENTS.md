@@ -81,6 +81,7 @@ inherit it, and each compatibility change needs the gate again.
 | 2026-10-30 | `0.11.15+endbot.1` / `1.26.60.6` | **Body Guard**, on an instance updated from 0.4.0 |
 | 2026-11-18 | `0.11.16+endbot.1` / `1.26.65.1` | **Sticky Situation**, on an instance updated from 0.7.0, in a session that also used operator `/give` |
 | 2026-12-14 | `0.11.17+endbot.1` / `1.26.70.3` | **Top of the World**, on `0.9.0-rc.1`, on an instance updated from 0.8.0, in a session that also used operator `/give` |
+| 2026-12-17 | `0.11.18+endbot.1` / `1.26.71.1` | **Dry Spell**, on `0.9.1-rc.1`, on an instance updated from 0.9.0, in a session with items given from the server console; no operator |
 
 After each session `level.dat` still showed Survival and no creative or experiment history.
 

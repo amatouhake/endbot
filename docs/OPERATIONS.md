@@ -718,6 +718,19 @@ is written, and running the same command again finishes it. The `stores` doctor 
 What each update needs beyond `endbot update`. A BDS change means `endbot update` moves BDS with a [backup](#backups);
 back up `worlds/` first, because rolling back would put an older BDS in front of a world the newer one has saved.
 
+**0.9.0 to 0.9.1**
+
+- Moves to Endstone `0.11.18+endbot.1` and BDS `1.26.71.1`. The protocol stays `2259`. `endbot update` moves BDS with a
+  [backup](#backups); back up `worlds/` first, or pass `--backup-worlds`.
+- Upstream fixed joining a server behind NAT from outside the network, which 0.9.0 had broken. Endbot did not check such
+  a join on this release. Each start of BDS now asks a public STUN server for the server's address;
+  [SECURITY.md](SECURITY.md#public-address-discovery-stun) says how to turn that off. Without an answer BDS logs a warning
+  and starts anyway.
+- `endbot.toml`, the stores and the web protocol are unchanged.
+- `endbot update --rollback` switches the app back to 0.9.0, but 0.9.0 refuses to start on BDS 1.26.71.1 (a `bds-version`
+  FAIL). To be able to go back, stop the instance before updating and copy the whole server directory, `worlds/`
+  included, and `state/`; returning to BDS 1.26.70.3 means restoring that copy.
+
 **0.8.0 to 0.9.0**
 
 - Moves to Endstone `0.11.17+endbot.1`, BDS `1.26.70.3` and protocol `2259`. Minecraft 26.70 clients need it;

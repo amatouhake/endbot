@@ -358,6 +358,16 @@ On the current pair:
 - 2026-11-02, one human Windows client
   ([record](https://github.com/amatouhake/endbot/blob/a02eaf7c63dbeba08c5e6c7ca638a8f3eab70926/docs/MINING_VALIDATION.md#human-windows-client-pass-2026-11-02-jst)):
   the Japanese help pages, the Find blocks form, `look` then crosshair `destroy`, and the removed spelling refused.
+- 2026-12-17, Bots only, Windows, BDS 1.26.70.3 (`scripts/raknet_spike.py --containers`): `container`, `take` and
+  `put` typed as `/bot` commands, with the Bot's slots read back from BDS:
+  - single, two adjacent, trapped, ender and two copper chests, a barrel, an undyed and a red shulker box, a hopper, a
+    dispenser and a dropper;
+  - a full chest, a full inventory, partial moves, renamed items and tools kept apart, and a shulker box refused inside
+    another;
+  - a chest covered by a block, a sneaking Bot, a chest broken during a visit, and a visit after a reconnect.
+
+  Not checked: two players at one container, a plugin that cancels the opening, the forms on a real client, and
+  enchanted or damaged items.
 
 On the earlier pair (`1.26.52.3`), not repeated since:
 

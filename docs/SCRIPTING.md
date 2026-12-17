@@ -543,6 +543,7 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 | --- | --- |
 | `bot:inventory()` | `slots`: non-empty slots as `{slot, name, count}`; slots `"1"`-`"36"`, `offhand`, `head`, `chest`, `legs`, `feet` |
 | `bot:hotbar()` | `selectedSlot` and the hotbar `slots` |
+| `bot:container("chest")` | `container`: `{type, x, y, z, size}`; `slots`: its non-empty slots as `{slot, name, count}`; also `(x, y, z)`, or no argument for what the Bot looks at |
 | `bot:entities()` | `entities`: up to 10 nearby non-player entities, nearest first (`{type = "@zombie"}` for one type, `{limit = 64}` for more), as `{runtimeId, type, distance, position, health, maxHealth, nameTag}`; `health` is nil for non-mobs |
 | `bot:entity("@cow")` | `entity`: one such entry within 16 blocks; also `"@9"`, `"@nearest"` or no argument |
 
@@ -1055,11 +1056,26 @@ combinations are checked exactly as for the typed command. Methods are available
 Named options are a final table: `:move("forward", {ticks=20})`, `:destroy{mode="continuous",count=64}`,
 `:drop("all")`, `:use{interval=40,hold=20,ticks=120}`.
 
+`take` and `put` answer when the items have moved, unlike most operations:
+
+```lua
+local r = b:take("iron_ingot", {count = 32, from = "chest"})
+if r.ok then log(r.data.count .. " moved") end          -- may be fewer than 32
+b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
+```
+
+- `data` has `count` (how many moved), `asked`, `moved` (a list of `{item, count}`), `container`, `slots` (what the
+  container holds afterwards) and `reason` when something stayed: `missing`, `full`, `refused` or `time`.
+- Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, or `conflict` (no room, or BDS refused).
+- The Bot's running inputs end with the reason `container opened`. Another action during the visit gets `conflict`.
+
 How options map to the typed command:
 
 - `ticks` maps to `for`; an action's `interval` replaces `mode`.
 - Teleport and spawn options pair `yaw,pitch`, or use `facing` for a player, or all of `facingX,facingY,facingZ`.
   `dimension` becomes the `in` clause.
+- `from` and `into` take a block type, which `area` may narrow; a position is all of `fromX,fromY,fromZ` or
+  `intoX,intoY,intoZ`.
 - Three-argument `look(x, y, z)` is `look at`, relative to the Bot as in commands. One-argument `look(target)` is
   `look at <player>`, or `look at @<type|id|nearest>` when the text starts with `@`.
 - `"me"` in place of a player's name (`tp("me")`, `spawn("me")`, `{facing = "me"}`, `look("me")`) is the player the

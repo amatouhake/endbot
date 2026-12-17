@@ -491,6 +491,7 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 | --- | --- |
 | `bot:inventory()` | `slots`: 空でないスロットを `{slot, name, count}` で並べます。スロットは `"1"`-`"36"`、`offhand`、`head`、`chest`、`legs`、`feet` |
 | `bot:hotbar()` | `selectedSlot` とホットバーの `slots` |
+| `bot:container("chest")` | `container`: `{type, x, y, z, size}`。`slots`: 中の空でないスロットを `{slot, name, count}` で並べます。`(x, y, z)` も使え、引数なしは Bot が見ているものです |
 | `bot:entities()` | `entities`: 近くのプレイヤー以外のエンティティを近い順に最大 10 件 (`{type = "@zombie"}` で 1 つの種類だけ、`{limit = 64}` で件数を増やせます)、`{runtimeId, type, distance, position, health, maxHealth, nameTag}` で並べます。Mob でなければ `health` は nil |
 | `bot:entity("@cow")` | `entity`: 16 ブロック以内のそうした要素 1 つ。`"@9"`、`"@nearest"`、引数なしも使えます |
 
@@ -920,6 +921,11 @@ runtime に届かないと、後片付けができないことがあります。
 | `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | なし | なし |
 | `:drop()` | selector: stringOrInteger | count: integer |
+| `:container()` | なし | なし |
+| `:container()` | x: coordinate, y: coordinate, z: coordinate | なし |
+| `:container()` | target: string | area: area |
+| `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
 | `:jump()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -934,10 +940,23 @@ runtime に届かないと、後片付けができないことがあります。
 
 名前付きのオプションは、最後のテーブルで渡します: `:move("forward", {ticks=20})`、`:destroy{mode="continuous",count=64}`、`:drop("all")`、`:use{interval=40,hold=20,ticks=120}`。
 
+`take` と `put` は、ほとんどの操作と違い、アイテムが動いた後に結果を返します:
+
+```lua
+local r = b:take("iron_ingot", {count = 32, from = "chest"})
+if r.ok then log(r.data.count .. " moved") end          -- 32 より少ないことがあります
+b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
+```
+
+- `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`refused`、`time` のどれかになります。
+- 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否) のどれかです。
+- Bot が続けていた入力は、`container opened` という理由で終わります。操作中のほかのアクションは `conflict` になります。
+
 オプションと入力するコマンドの対応:
 
 - `ticks` は `for` に対応します。アクションの `interval` は `mode` の代わりになります。
 - テレポートと spawn のオプションは、`yaw,pitch` を組で使うか、プレイヤーには `facing` を使うか、`facingX,facingY,facingZ` をすべて使います。`dimension` は `in` 句になります。
+- `from` と `into` はブロックの種類を取り、`area` で範囲を絞れます。座標で指定するときは `fromX,fromY,fromZ` または `intoX,intoY,intoZ` をすべて使います。
 - 引数 3 つの `look(x, y, z)` は `look at` で、コマンドと同じく Bot からの相対です。引数 1 つの `look(target)` は `look at <player>` で、文字列が `@` で始まるときは `look at @<type|id|nearest>` です。
 - プレイヤーの名前の代わりに `"me"` を渡すと (`tp("me")`、`spawn("me")`、`{facing = "me"}`、`look("me")`)、その実行の主であるプレイヤーを指します。実行を始めたプレイヤー、トリガーならその持ち主です。そのプレイヤーがゲーム内にいる間だけ使えます。いないときや、コンソールが始めた実行では失敗します。
 - ブロックの面は、`interact` でも `destroy` でも、4 つ目の引数か `face` オプションで指定します。`:destroy(x, y, z, "up")` は `:destroy(x, y, z, {face="up"})` と同じです。

@@ -30,6 +30,7 @@
   - [インベントリとホットバー](#inventory-and-hotbar)
   - [swap と hold](#swap-and-hold)
   - [アイテムを落とす](#dropping-items)
+  - [コンテナ](#containers)
 - [ブロックとエンティティ](#blocks-and-entities)
   - [対象: 照準、座標、ブロックの種類、`@` のエンティティ](#targets-crosshair-coordinates-block-types-and--entities)
   - [範囲: `within` と `except`](#areas-within-and-except)
@@ -227,7 +228,7 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 | 向きを変える (look) | look |
 | テレポート | tp |
 | ゲームプレイ | 攻撃、アイテムを使う、ブロックを壊す、ブロックを操作、近くのエンティティ (**周囲を確認...**)、エンティティを操作、降りる |
-| インベントリ | 持ち物を表示、hotbar、hold、swap、drop |
+| インベントリ | 持ち物を表示、hotbar、hold、swap、drop、コンテナ |
 | Bot | resume / spawn、reconnect、確認つきの despawn、radius と状態 |
 
 - オフラインの Bot では、resume / spawn、radius、Bot の設定の分類が使えます。
@@ -655,6 +656,51 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - フォームでは、**インベントリ... / アイテムを捨てる (drop)...** に、1 個かスタック、スロット、アイテムと任意の個数、すべて落とすがあります。フォームは drop all の前に確認を求めます。入力したコマンドはすぐに実行されます。
 - グループを対象にしても同じ書き方を使います。
 
+<a id="containers"></a>
+### コンテナ
+
+チェストなどの中身を見て、アイテムを取り出したり入れたりします。
+
+```text
+/bot <name> container [<container>]
+/bot <name> take <item|slot|all> [count] [from <container>]
+/bot <name> put <item|slot|all> [count] [into <container>]
+```
+
+`<container>` の書き方:
+
+| 書き方 | コンテナ |
+| --- | --- |
+| 省略 | Bot が見ているもの |
+| `<x> <y> <z>` | その位置のもの。`~` は Bot からの相対です |
+| `<block type> [within <area>] [except <area>]` | 届く範囲でいちばん近い、その種類のもの。例: `chest`、`barrel within 4` |
+
+動かすアイテムの書き方:
+
+| 書き方 | アイテム |
+| --- | --- |
+| `<item> [count]` | そのアイテム。必要なだけ複数のスロットから動かします。個数を省略するとすべてです |
+| `<slot> [count]` | そのスロット。`take` ではコンテナのスロット (`container` の表示の番号)、`put` では `inventory` と同じ 1–36 です |
+| `all` | すべて。`put all` はホットバーと道具も含みます。防具とオフハンドは残ります |
+
+例:
+
+```text
+/bot Alice container chest
+/bot Alice take iron_ingot 32 from chest
+/bot Alice put all into barrel within 4
+```
+
+- 1 つのコマンドで、コンテナを開き、アイテムを動かし、閉じます。Bot は歩きません。コンテナは 6 ブロック以内にあり、ほかのブロックに隠れていない必要があります。
+- 使えるのは、チェスト (ラージチェスト、トラップチェスト、銅のチェストも)、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパーです。かまどなど、ほかのブロックはクリックしません。
+- 返事は、BDS が受け付けて実際に動いた個数です。例: `chest から iron_ingot x20 を取り出しました (指定は 32 個、残りがありません)`。一部だけ動いたときは、理由を付けて成功になります。1 つも動かなければエラーです。
+- 1 回の操作は最長 6 秒です。途中で終わっても、それまでに動いたアイテムは戻りません。
+- コンテナを開くと、移動、採掘、繰り返しのアクションは止まります。閉じるまで、ほかのアクションは `Bot はコンテナを使用中です` で断られます。`stop` で操作を終えられます。
+- スニーク中の Bot はコンテナを開けません。先に `sneak off` を使ってください。上に固体ブロックがあるチェストのように、プレイヤーにも開けないものは `コンテナが開きませんでした` になります。
+- 数字はスロット、`all` はキーワードで、それ以外はアイテムです。`take chest` はアイテムのチェストを取り出します。
+- フォームでは、**インベントリ... / コンテナ...** に 3 つともあります。
+- グループでは、`container` は[問い合わせ](#queries)で、`take` と `put` はメンバーが 1 人ずつ順に実行します。
+
 <a id="blocks-and-entities"></a>
 ## ブロックとエンティティ
 
@@ -1047,7 +1093,7 @@ Bot の近くに何があるかを調べます。どれも BDS を読むだけ�
 <a id="queries"></a>
 #### 問い合わせ
 
-`/bot #miners status`、`inventory`、`hotbar`、`radius` は、各メンバーの結果を `#group[index]` と Bot の名前を付けて表示します。
+`/bot #miners status`、`inventory`、`hotbar`、`container`、`radius` は、各メンバーの結果を `#group[index]` と Bot の名前を付けて表示します。
 
 - 失敗はそのメンバーの行に入り、残りのメンバーも引き続き問い合わせます。
 - 番号付きの問い合わせも同じです。
@@ -1191,6 +1237,11 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice drop <1-36|offhand|head|chest|legs|feet>
 /bot Alice drop <item> [count]
 /bot Alice drop all
+/bot Alice container [<x> <y> <z> | <block type> [within <area>] [except <area>]]
+/bot Alice take <item|slot> [count] [from <x> <y> <z> | from <block type> [within <area>]]
+/bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
+/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
+/bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice stop
 ```
 

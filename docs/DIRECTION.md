@@ -304,8 +304,7 @@ Nothing is scheduled by release number. Open work is tracked as [issues](https:/
 - **The interface guide's registry rules** ([#286](https://github.com/amatouhake/endbot/issues/286)): one registry for help, examples and forms, and the
   equivalent command and Luau line on the web.
 - **An upstream login-verifier hook** ([#281](https://github.com/amatouhake/endbot/issues/281)), which would remove the Endstone patch.
-- **Deferred** ([#283](https://github.com/amatouhake/endbot/issues/283)): container operations such as crafting and trading, command completion, sneak edge
-  protection.
+- **Deferred** ([#283](https://github.com/amatouhake/endbot/issues/283)): furnaces, crafting and trading, command completion, sneak edge protection.
 - **Manual checks never run**, above all those that need a second Xbox account ([#272](https://github.com/amatouhake/endbot/issues/272)); the full list is
   under [validation status](COMPATIBILITY.md#validation-status).
 

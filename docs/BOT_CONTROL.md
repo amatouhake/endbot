@@ -119,6 +119,23 @@ wider selectors use the same legacy container-to-world path with exact observed 
 transaction per non-empty slot, and BDS validates each. Group drops remain mutations with bounded summaries, audit and
 history.
 
+### Containers
+
+`container`, `take` and `put` are one visit each: the runtime clicks the block, waits for `container_open` and its
+contents, moves stacks with `item_stack_request`, and closes the window. The module is `runtime/src/containers.js`.
+
+- Opening a window makes BDS send the container and the whole inventory with stack IDs, so each visit starts from fresh
+  contents and keeps no ledger between visits. BDS may send them again while items move; the latest contents count.
+- One move is in flight at a time. The result counts only the moves BDS accepted, and a stack is given up after three
+  refused destinations. Client request IDs are negative and odd; BDS disconnects a client that sends an even one.
+- A visit is capped at 6 seconds, inside the control request's 8. A death, teleport, dimension change, disconnect or
+  `stop` ends it.
+- `swap`, `hold` and `drop` use legacy transactions, which renumber stacks. The runtime therefore refuses them, and
+  other actions, while a window is open.
+- Only blocks on the allowlist in `containers.js` are clicked. A block type needs its window's container name there
+  and a live check before it is added.
+- `scripts/raknet_spike.py --containers` runs every supported block through `/bot` against a real BDS.
+
 ### Interacting with blocks
 
 `interact` sends the protocol-2259 press, server-authoritative item-interaction tick, and release sequence; BDS decides

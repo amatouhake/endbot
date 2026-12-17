@@ -16,6 +16,9 @@ export const GRIDS = {
 export const MAX_CRAFT_COUNT = 36 * 64
 const ANY_METADATA = 32767
 const ITEM_NAME = /^minecraft:[a-z0-9_./-]+$/
+// BDS writes some ingredients with their data value after the name, `minecraft:milk_bucket:0`, and repeats the value in
+// `metadata`.
+const INGREDIENT_NAME = /^(minecraft:[a-z0-9_./-]+)(?::\d+)?$/
 
 export function craftingStation (blockName) {
   return String(blockName).replace(/^minecraft:/, '') === 'crafting_table' ? 'crafting_table' : undefined
@@ -33,8 +36,11 @@ export function checkCraft ({ item, count } = {}, blockName) {
 // The vanilla item tags crafting recipes use. BDS sends recipes that name a tag but not which items carry it, so the
 // members are read from item names; a tag not listed here matches nothing and its recipes are never used.
 const WOODS = ['acacia', 'bamboo', 'birch', 'cherry', 'crimson', 'dark_oak', 'jungle', 'mangrove', 'oak', 'pale_oak',
-  'spruce', 'warped']
-const isLog = name => /^(?:stripped_)?[a-z_]+_(?:log|wood|stem|hyphae)$/.test(name) && !name.startsWith('petrified')
+  'poplar', 'spruce', 'warped']
+const isLog = name => {
+  const wood = /^(?:stripped_)?([a-z_]+)_(?:log|wood|stem|hyphae)$/.exec(name)?.[1]
+  return WOODS.includes(wood)
+}
 const STONES = new Set(['cobblestone', 'cobbled_deepslate', 'blackstone'])
 const TAGS = {
   planks: name => name.endsWith('_planks'),
@@ -45,7 +51,10 @@ const TAGS = {
   coals: name => name === 'coal' || name === 'charcoal',
   stone_tool_materials: name => STONES.has(name),
   stone_crafting_materials: name => STONES.has(name),
-  soul_fire_base_blocks: name => name === 'soul_sand' || name === 'soul_soil'
+  soul_fire_base_blocks: name => name === 'soul_sand' || name === 'soul_soil',
+  egg: name => ['egg', 'brown_egg', 'blue_egg'].includes(name),
+  metal_nuggets: name => ['iron_nugget', 'gold_nugget', 'copper_nugget'].includes(name),
+  mushrooms_for_stew: name => ['brown_mushroom', 'red_mushroom', 'shelf_mushroom'].includes(name)
 }
 
 export function tagHas (tag, itemName) {
@@ -61,8 +70,9 @@ function ingredient (entry) {
   if (entry?.type !== 'valid' || entry.descriptor_type === 'empty') return null
   const count = Number(entry.count)
   if (!Number.isInteger(count) || count < 1 || count > 64) return undefined
-  if (entry.descriptor_type === 'name' && ITEM_NAME.test(entry.name)) {
-    return { name: entry.name, metadata: Number(entry.metadata), count }
+  if (entry.descriptor_type === 'name') {
+    const name = INGREDIENT_NAME.exec(entry.name)?.[1]
+    return name && { name, metadata: Number(entry.metadata), count }
   }
   if (entry.descriptor_type === 'item_tag' && typeof entry.tag === 'string') return { tag: entry.tag, count }
   // MoLang descriptors and anything newer are not understood, so their recipes are left out.
@@ -90,7 +100,8 @@ export function readRecipes (packet, itemName) {
     const entry = {
       id: recipe.recipe_id, networkId, shaped, width, height, cells, priority: Number(recipe.priority ?? 0),
       output: { name, networkId: Number(output.network_id), count: Number(output.count),
-        metadata: Number(output.metadata), blockRuntimeId: Number(output.block_runtime_id ?? 0) }
+        // Block IDs are hashes: signed here, unsigned in every other packet.
+        metadata: Number(output.metadata), blockRuntimeId: Number(output.block_runtime_id ?? 0) >>> 0 }
     }
     if (!Number.isInteger(entry.output.count) || entry.output.count < 1 || entry.output.count > 64) return
     book.set(name, [...(book.get(name) ?? []), entry])

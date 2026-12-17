@@ -428,10 +428,17 @@ On the current pair:
 
   Not checked live: Luau calls, the web, the forms on a real client, two players at one container, a plugin that
   cancels the opening, and enchanted or damaged items.
-- `craft` has not been run against a real BDS yet; it is checked against recorded protocol-2259 packets and a fake
-  server only. `scripts/raknet_spike.py --crafting` runs it through `/bot`: the Bot's own 2x2 grid, a crafting table,
-  recipes that take any planks or either coal, rounding, running out, a big batch, refusals, a sneaking Bot, swap and
-  drop after a craft, and a Group of one Bot.
+- `craft`, with `scripts/raknet_spike.py --crafting` through `/bot`, with BDS reporting what the Bot then held: 140
+  cases, all as expected.
+  - The Bot's own 2x2 grid and a crafting table, rounding up, running out, a batch of 64 crafts, a full inventory, and
+    refusals: no recipe, no table, a chest instead of a table, a sneaking Bot;
+  - every item the runtime counts as a tag's member (planks, logs, wooden slabs, wool and the rest), one craft each;
+  - swap and drop after a craft, and a Group of one Bot.
+
+  Of the 2695 crafting-table recipes BDS sent, the runtime reads 2635. The rest have several outputs, or an output with
+  its own data such as a banner or a firework star.
+
+  Not checked live: Luau calls, the web, the forms on a real client, and most recipes one by one.
 
 On the earlier pair (`1.26.52.3`), not repeated since:
 

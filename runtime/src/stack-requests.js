@@ -44,13 +44,15 @@ export function stackAction (type, source, destination, count) {
 const ITEM_NAME = /^minecraft:[a-z0-9_./-]+$/
 const int32 = value => Number.isInteger(value) && value >= -2147483648 && value <= 2147483647
 
+// `legacy_type_id` repeats an action's number in an older list, which differs from `type_id` after `create`. BDS 1.26.71
+// closes the connection as malformed unless it is 12 and 20 here; the schema does not check it.
 /** The first action of a craft: which recipe from `crafting_data`, made once per request. */
 export function craftRecipeAction (recipeNetworkId, timesCrafted = 1) {
   if (!Number.isInteger(recipeNetworkId) || recipeNetworkId < 1 || recipeNetworkId > 2147483647) {
     throw new Error('Invalid recipe network ID')
   }
   if (timesCrafted !== 1) throw new Error('A craft request makes one craft')
-  return { type_id: 'craft_recipe', legacy_type_id: 10, recipe_network_id: recipeNetworkId, times_crafted: timesCrafted }
+  return { type_id: 'craft_recipe', legacy_type_id: 12, recipe_network_id: recipeNetworkId, times_crafted: timesCrafted }
 }
 
 /** What the craft makes, as vanilla clients still send it after `craft_recipe`. */
@@ -60,14 +62,14 @@ export function craftResultsAction (items, timesCrafted = 1) {
   const result_items = items.map(({ name, metadata, count, blockRuntimeId }) => {
     if (typeof name !== 'string' || !ITEM_NAME.test(name)) throw new Error('Invalid crafted item name')
     if (!int32(metadata) || !Number.isInteger(count) || count < 1 || count > 64 || !Number.isInteger(blockRuntimeId) ||
-        blockRuntimeId < 0 || blockRuntimeId > 2147483647) {
+        blockRuntimeId < 0 || blockRuntimeId > 0xffffffff) {
       throw new Error('Invalid crafted item')
     }
     // Recipes whose output carries data are not crafted, so the extra data is always empty.
     return { type: 'name', legacy_type: 1, name, metadata, count, block_runtime_id: blockRuntimeId,
       extra: { has_nbt: 0, can_place_on: [], can_destroy: [] } }
   })
-  return { type_id: 'results_deprecated', legacy_type_id: 18, result_items, times_crafted: timesCrafted }
+  return { type_id: 'results_deprecated', legacy_type_id: 20, result_items, times_crafted: timesCrafted }
 }
 
 export function createStackRequest (requestId, actions) {

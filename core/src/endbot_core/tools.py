@@ -14,6 +14,13 @@ block drop (every item, when none does), those no more than one tick slower than
 the least durability when new (a hand, an empty slot or any item that takes no damage is zero), then the least
 durability left. A diamond pickaxe is not worn on stone a stone pickaxe breaks as fast. Ties keep the held slot,
 then prefer the hotbar, so a choice moves nothing it does not have to.
+
+The table only says which tool tier a block needs. A few blocks drop themselves only to Silk Touch or to shears and
+drop nothing otherwise, which the data does not record; they are listed here by hand, so an item with Silk Touch
+(the plugin reports ``"silkTouch"``) or shears counts as the only item that makes them drop.
+
+``spare`` counts uses a break would spend: none on a block that breaks at once, two for a sword (as a player's
+sword wears on blocks), one for any other damageable item.
 """
 
 from __future__ import annotations
@@ -27,6 +34,14 @@ from endbot_core.tool_table import BLOCKS, HARVEST, MATERIALS
 SLOWER_TICKS = 1
 HOTBAR = range(1, 10)
 INVENTORY = range(1, 37)
+SHEARS = "minecraft:shears"
+# Blocks that drop nothing unless broken with Silk Touch (tinted glass drops itself to any tool).
+SILK_TOUCH_ONLY = frozenset(
+    {f"minecraft:{name}" for name in ("ice", "packed_ice", "blue_ice", "bee_nest", "turtle_egg")}
+    | {name for name in BLOCKS if name.endswith(("glass", "glass_pane")) and name != "minecraft:tinted_glass"}
+)
+# Blocks that drop nothing unless broken with shears.
+SHEARS_ONLY = frozenset(f"minecraft:{name}" for name in ("glow_lichen", "vine", "seagrass"))
 
 
 @dataclass(frozen=True)
@@ -48,16 +63,31 @@ def _block_type(block_type: str) -> str:
     return block_type if ":" in block_type else f"minecraft:{block_type}"
 
 
-def break_ticks(block_type: str, item: str | None, efficiency: int = 0) -> tuple[int, bool]:
+def break_ticks(
+    block_type: str, item: str | None, efficiency: int = 0, silk_touch: bool = False
+) -> tuple[int, bool]:
     """(ticks, drops) for breaking ``block_type`` with ``item`` (None: a hand); the block must be in the table."""
-    hardness, material, harvest = BLOCKS[_block_type(block_type)]
-    drops = harvest is None or item in HARVEST[harvest]
+    block_type = _block_type(block_type)
+    hardness, material, harvest = BLOCKS[block_type]
+    harvests = harvest is None or item in HARVEST[harvest]
+    drops = harvests
+    if block_type in SILK_TOUCH_ONLY:
+        drops = silk_touch
+    elif block_type in SHEARS_ONLY:
+        drops = item == SHEARS
     if hardness == 0:
         return 0, drops
     speed = MATERIALS.get(material, {}).get(item) if material is not None else None
     speed = 1.0 if speed is None else speed + (efficiency * efficiency + 1 if efficiency > 0 else 0)
-    progress = speed / hardness / (30 if drops else 100)
+    progress = speed / hardness / (30 if harvests else 100)
     return (0 if progress > 1 else math.ceil(round(1 / progress, 9))), drops
+
+
+def wear(block_type: str, item: str | None) -> int:
+    """Uses one break of ``block_type`` spends from a damageable ``item``."""
+    if item is None or BLOCKS[_block_type(block_type)][0] == 0:
+        return 0
+    return 2 if item.endswith("_sword") else 1
 
 
 def _slot(entry) -> int | None:
@@ -69,8 +99,8 @@ def choose(block_type: str, slots: list[dict], held: int, spare: int | None = No
     """The best slot for ``block_type``, or None when the block is not in the table (keep what is held).
 
     ``slots`` is the plugin's inventory list; ``held`` the selected hotbar slot (1-9). With ``spare``, a tool with
-    that many uses left or fewer is not taken, so it is not broken; an empty hotbar slot is taken in its place, and
-    LookupError says there is none.
+    fewer than that many uses left after this break is not taken, so it is not broken; an empty hotbar slot is taken
+    in its place, and LookupError says there is none.
     """
     block_type = _block_type(block_type)
     if block_type not in BLOCKS:
@@ -84,10 +114,10 @@ def choose(block_type: str, slots: list[dict], held: int, spare: int | None = No
         occupied.add(slot)
         durability = entry.get("durability") or {}
         maximum, remaining = int(durability.get("max") or 0), int(durability.get("remaining") or 0)
-        if maximum and spare is not None and remaining <= spare:
+        if maximum and spare is not None and remaining - wear(block_type, entry["name"]) < spare:
             continue
         efficiency = int(entry.get("efficiency") or 0)
-        ticks, drops = break_ticks(block_type, entry["name"], efficiency)
+        ticks, drops = break_ticks(block_type, entry["name"], efficiency, bool(entry.get("silkTouch")))
         choice = Choice(slot, entry["name"], ticks, drops, slot == held)
         candidates.append(((maximum, remaining if maximum else 0), choice))
     ticks, drops = break_ticks(block_type, None)

@@ -419,6 +419,9 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(item_summary(enchanted)["efficiency"], 3)
         plain = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:unbreaking": 2}))
         self.assertNotIn("efficiency", item_summary(plain))
+        self.assertNotIn("silkTouch", item_summary(plain))
+        silky = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:silk_touch": 1}))
+        self.assertEqual(item_summary(silky)["silkTouch"], 1)
 
         def broken(key):
             raise RuntimeError("unreadable enchantment")

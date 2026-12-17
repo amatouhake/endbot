@@ -10,8 +10,10 @@ from plain_service import PlainCommandService
 from test_command_service import FakeControl, FakeWorld
 
 
-def tool(slot, name, remaining=None, maximum=None, efficiency=0):
+def tool(slot, name, remaining=None, maximum=None, efficiency=0, silk_touch=0):
     entry = {"slot": str(slot), "name": f"minecraft:{name}", "count": 1}
+    if silk_touch:
+        entry["silkTouch"] = silk_touch
     if maximum is not None:
         entry["durability"] = {"remaining": maximum if remaining is None else remaining, "max": maximum}
     if efficiency:
@@ -94,6 +96,34 @@ class ChoiceTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             tools.choose("stone", worn, held=1, spare=1)
         self.assertEqual(tools.choose("stone", worn[:8], held=1, spare=1).slot, 9)
+
+    def test_silk_touch_and_shears_blocks_drop_only_to_those_items(self):
+        silk = tool(1, "iron_pickaxe", maximum=IRON, silk_touch=1)
+        plain = tool(3, "stone_pickaxe", maximum=STONE)
+        for block in ("glass", "red_stained_glass_pane", "ice", "blue_ice"):
+            choice = tools.choose(block, [silk, plain], held=3)
+            self.assertEqual((choice.slot, choice.drops), (1, True), block)
+        # Without Silk Touch nothing drops, so the cheapest item, a hand, breaks it.
+        self.assertEqual(tools.choose("glass", [plain], held=3), tools.Choice(1, None, 9, False, False))
+        self.assertTrue(tools.break_ticks("tinted_glass", None)[1])
+        shears = tool(2, "shears", maximum=238)
+        axe = tool(4, "golden_axe", maximum=32)
+        for block in ("glow_lichen", "vine", "seagrass"):
+            choice = tools.choose(block, [axe, shears], held=4)
+            self.assertEqual((choice.item, choice.drops), ("minecraft:shears", True), block)
+
+    def test_spare_counts_two_uses_for_a_sword_and_none_for_an_instant_block(self):
+        self.assertEqual(tools.wear("bamboo", "minecraft:wooden_sword"), 2)
+        self.assertEqual(tools.wear("stone", "minecraft:wooden_pickaxe"), 1)
+        self.assertEqual(tools.wear("short_grass", "minecraft:wooden_sword"), 0)
+        worn = tool(1, "wooden_sword", remaining=2, maximum=WOODEN)
+        self.assertIsNone(tools.choose("bamboo", [worn], held=1, spare=1).item)
+        sound = tool(1, "wooden_sword", remaining=3, maximum=WOODEN)
+        self.assertEqual(tools.choose("bamboo", [sound], held=1, spare=1).item, "minecraft:wooden_sword")
+        full = [tool(slot, "wooden_sword", remaining=5, maximum=WOODEN) for slot in range(1, 10)]
+        self.assertEqual(tools.choose("short_grass", full, held=1, spare=5).slot, 1)  # breaking it wears nothing
+        with self.assertRaises(LookupError):
+            tools.choose("bamboo", full, held=1, spare=5)
 
     def test_blocks_not_in_the_table_keep_the_held_item(self):
         self.assertIsNone(tools.choose("minecraft:bedrock", [tool(1, "diamond_pickaxe", maximum=DIAMOND)], held=1))
@@ -181,7 +211,7 @@ class ServiceTests(unittest.TestCase):
         self.slots = [tool(slot, "wooden_pickaxe", remaining=1, maximum=WOODEN) for slot in range(1, 10)]
         result = self.service.execute(["Alice", "hold", "best", "spare", "2"])
         self.assertFalse(result.accepted)
-        self.assertIn("2 uses or fewer", result.message)
+        self.assertIn("would drop below 2 uses left", result.message)
 
     def test_destroy_tool_auto_holds_the_tool_before_it_starts_breaking(self):
         self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "auto"])

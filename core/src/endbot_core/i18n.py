@@ -96,8 +96,8 @@ JA: dict[str, str] = {
     "best holds the cheapest item that breaks the block in sight (or the block type) about as fast as any.":
         "best は、見ているブロック (または指定したブロックの種類) をほぼ最速で壊せるアイテムのうち、"
         "いちばん安いものを持ちます。",
-    "spare leaves tools with that many uses left or fewer. Blocks Endbot does not know keep the held item.":
-        "spare を付けると、残りの耐久値がその回数以下の道具は使いません。"
+    "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.":
+        "spare を付けると、壊した後の残りの耐久値がその回数を下回る道具は使いません。"
         "Endbot が知らないブロックでは持ち替えません。",
     "tool auto holds the best item for each block first, as hold best does; spare keeps worn tools.":
         "tool auto を付けると、ブロックごとに hold best と同じ選び方で持ち替えてから壊します。"
@@ -111,8 +111,8 @@ JA: dict[str, str] = {
         "destroy stop は採掘を止めます。tool auto はブロックを壊す destroy に付けてください",
     "No block in sight; use hold best for <block type>":
         "見ている先にブロックがありません。hold best for <ブロックの種類> を使用してください",
-    "No item to hold for {block}: every tool has {spare} uses or fewer left and the hotbar is full":
-        "{block} 用に持てるアイテムがありません。どの道具も残り耐久が {spare} 以下で、ホットバーに空きがありません",
+    "No item to hold for {block}: every tool would drop below {spare} uses left and the hotbar is full":
+        "{block} 用に持てるアイテムがありません。どの道具も残り耐久が {spare} を下回り、ホットバーに空きがありません",
     "hold best: no break data for {block}; kept the held item":
         "hold best: {block} の壊し方のデータがないため、持っているアイテムのままにしました",
     "hold best for {block}: {item} in hotbar {slot} is already held (about {ticks} ticks)":

@@ -556,7 +556,7 @@ Queries about Bots and the world, and how blocks and areas are chosen.
   `interact` job. A block or the crosshair is clicked at most once every 4 ticks
   ([why](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities)).
 - `bot:hold()` with no item holds the best tool for the block in sight, and `bot:hold{block="stone", spare=5}`
-  names the block and keeps tools with 5 uses or fewer. `bot:destroy("stone", {tool="auto"})` and
+  names the block and never wears a tool below 5 uses. `bot:destroy("stone", {tool="auto"})` and
   `bot:destroy({mode="continuous", tool="auto"})` pick the tool for each block first
   ([how](COMMANDS.md#holding-the-best-tool)).
 - `count` also ends a repeating `jump` (jumps), a crosshair `attack` (hits) and a `use` with `hold` or `interval`

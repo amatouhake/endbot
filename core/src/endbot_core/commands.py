@@ -411,7 +411,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("Selects the lowest matching hotbar slot, or swaps the lowest main stack into the selected hotbar slot.",
          "Item IDs accept minecraft: or no prefix. Replies describe the request; BDS validates it.",
          "best holds the cheapest item that breaks the block in sight (or the block type) about as fast as any.",
-         "spare leaves tools with that many uses left or fewer. Blocks Endbot does not know keep the held item.",),
+         "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.",),
     ),
     "inventory": HelpTopic(
         "inventory",
@@ -2069,7 +2069,7 @@ class BotCommandService:
             choice = tools.choose(block_type, slots, held, spare)
         except LookupError:
             raise LocalizedError(
-                "No item to hold for {block}: every tool has {spare} uses or fewer left and the hotbar is full",
+                "No item to hold for {block}: every tool would drop below {spare} uses left and the hotbar is full",
                 block=block_type.removeprefix("minecraft:"), spare=spare,
             ) from None
         if choice is None or choice.held:

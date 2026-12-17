@@ -8,7 +8,7 @@ CPython with the patched Endstone, the Endbot plugin and CLI, a private Node.js,
 script runner.
 
 No release file contains the official Bedrock Dedicated Server (BDS). Endstone's normal acquisition path downloads the
-pinned BDS (`1.26.70.3`, protocol `2259`) during `endbot setup`.
+pinned BDS (`1.26.71.1`, protocol `2259`) during `endbot setup`.
 
 **Contents**
 

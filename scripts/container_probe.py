@@ -106,10 +106,12 @@ def exercise_containers(output: Path, console, control, wait, report, logtext):
     counter = 0
 
     def state():
-        try:
-            return json.loads((output / "container-state.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
+        for _ in range(50):
+            try:
+                return json.loads((output / "container-state.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):  # Not written yet, or Windows is replacing it this moment.
+                time.sleep(0.02)
+        return {}
 
     def fixture(**request):
         nonlocal counter

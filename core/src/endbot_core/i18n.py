@@ -365,6 +365,7 @@ JA: dict[str, str] = {
     "count <blocks> (optional; per Bot)": "count <blocks> (任意、各 Bot あたりのブロック数)",
     "count <n> (optional; per Bot)": "count <n> (任意、各 Bot あたりの回数)",
     "missing Bot profile": "Bot プロファイルなし",
+    "not enough items": "アイテムが足りない",
     "other errors": "その他のエラー",
     "permission revoked or plugin stopped": "権限取消またはプラグイン停止",
     "runtime unavailable": "runtime と通信できない",

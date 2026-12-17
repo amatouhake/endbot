@@ -12,6 +12,7 @@ HISTORY_SIZE = 20
 REASONS = {
     "not_online": Text("offline"), "offline": Text("offline"),
     "not_found": Text("missing Bot profile"), "missing_profile": Text("missing Bot profile"),
+    "missing_items": Text("not enough items"),
     "identity_changed": Text("Bot identity changed"), "canceled": Text("permission revoked or plugin stopped"),
     "unavailable": Text("runtime unavailable"), "unknown": Text("acceptance unknown"),
     "unauthorized": Text("not permitted"), "other": Text("other errors"),

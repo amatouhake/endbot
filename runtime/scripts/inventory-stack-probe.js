@@ -107,7 +107,7 @@ export function installStackProbe (session, directory, { openWaitMs = 1000, resp
       if (!sourceItem || !Number(sourceItem.network_id)) throw new Error('Native source item unavailable')
       const count = request.count ?? Number(sourceItem.count)
       const source = reference(request.source)
-      const requestId = nextRequestId--
+      const requestId = (nextRequestId -= 2)
       const actions = request.operation === 'cursor-move' ? [
         stackAction('take', source, stackSlot('cursor', 0, 0), count),
         stackAction('place', stackSlot('cursor', 0, requestId), reference(request.destination), count)

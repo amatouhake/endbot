@@ -284,7 +284,7 @@ export class BotLifecycle extends EventEmitter {
   }
 
   move (name, direction, durationTicks) {
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = direction === 'stop' ? this.#requireOnline(name) : this.#requireIdle(name)
     state.inputs.setMovement(direction, durationTicks)
     state.session.applyInputs(state.inputs)
     return this.#status(profile)
@@ -302,7 +302,7 @@ export class BotLifecycle extends EventEmitter {
     visible = undefined) {
     const selector = target === undefined ? undefined : target?.supplied === true ? suppliedTarget(target) : entitySelector(target)
     const sight = sightList(visible)
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = mode === 'stop' ? this.#requireOnline(name) : this.#requireIdle(name)
     state.inputs.setAction(action, mode, intervalTicks, durationTicks, holdTicks,
       selector && Object.fromEntries(Object.entries(selector).filter(([, value]) => value !== undefined)), count,
       undefined, sight)
@@ -318,7 +318,7 @@ export class BotLifecycle extends EventEmitter {
   }
 
   hotbar (name, slot) {
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = slot === undefined ? this.#requireOnline(name) : this.#requireIdle(name)
     if (slot !== undefined) state.session.selectHotbar(slot - 1)
     return { ...this.#status(profile), selectedHotbarSlot: state.session.selectedHotbarSlot() + 1 }
   }
@@ -337,7 +337,7 @@ export class BotLifecycle extends EventEmitter {
   }
 
   interact (name, interaction) {
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     state.session.interactBlock(interaction)
     return this.#status(profile)
   }
@@ -386,7 +386,7 @@ export class BotLifecycle extends EventEmitter {
   interactEntity (name, selector = {}, visible = undefined) {
     const { runtimeId, type } = entitySelector(selector)
     const sight = sightList(visible)
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     return { ...this.#status(profile),
       entity: state.session.interactEntity({ runtimeId, type, ...(sight && { visible: new Set(sight) }) }) }
   }
@@ -394,7 +394,7 @@ export class BotLifecycle extends EventEmitter {
   attackEntity (name, selector = {}, visible = undefined) {
     const { runtimeId, type } = entitySelector(selector)
     const sight = sightList(visible)
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     return { ...this.#status(profile),
       entity: state.session.attackEntity({ runtimeId, type, ...(sight && { visible: new Set(sight) }) }) }
   }
@@ -403,13 +403,13 @@ export class BotLifecycle extends EventEmitter {
     if (exit !== undefined && !(exit && typeof exit === 'object' && ['x', 'y', 'z'].every(axis => Number.isFinite(exit[axis])))) {
       throw new Error('Invalid dismount exit')
     }
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     const position = exit && { x: exit.x, y: exit.y, z: exit.z }
     return { ...this.#status(profile), vehicle: state.session.dismount(position) }
   }
 
   mine (name, parameters) {
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = parameters.mode === 'stop' ? this.#requireOnline(name) : this.#requireIdle(name)
     if (parameters.mode === 'stop') {
       if (parameters.loopId === undefined || state.session.miningStatus()?.loopId === parameters.loopId) state.session.stopMining()
     } else if (parameters.mode === 'continue') {
@@ -440,20 +440,37 @@ export class BotLifecycle extends EventEmitter {
     return this.#status(profile)
   }
 
+  // Open a container, move items when `move` asks for it, and close it. A player can do nothing else meanwhile,
+  // so whatever the Bot was doing stops, as it does for `destroy`.
+  async container (name, { blockPosition, blockRuntimeId, face, blockName, move } = {}) {
+    const { profile, state } = this.#requireIdle(name)
+    // A sneaking player places a block against the container instead of opening it.
+    if (state.inputs.sneak) throw new Error('Bot is sneaking; sneak off opens containers')
+    const reason = 'container opened'
+    for (const action of ['jump', 'attack', 'use', 'interact']) {
+      state.inputs.setAction(action, 'stop', undefined, undefined, undefined, undefined, undefined, reason)
+    }
+    state.inputs.setMovement('stop', undefined, reason)
+    state.session.stopMining(reason)
+    state.session.applyInputs(state.inputs)
+    const container = await state.session.visitContainer({ blockPosition, blockRuntimeId, face, blockName, move })
+    return { ...this.#status(profile), container }
+  }
+
   swap (name, a, b) {
     if (![a, b].every(slot => Number.isSafeInteger(slot) && slot >= 1 && slot <= 36)) throw new Error('Inventory slots must be from 1 to 36')
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     return { ...this.#status(profile), ...state.session.swap(a, b) }
   }
 
   hold (name, item) {
     if (typeof item !== 'string' || !/^(?:minecraft:)?[a-z0-9_./-]+$/.test(item)) throw new Error('Invalid hold item identifier')
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     return { ...this.#status(profile), ...state.session.hold(item) }
   }
 
   drop (name, options = {}) {
-    const { profile, state } = this.#requireOnline(name)
+    const { profile, state } = this.#requireIdle(name)
     const result = state.session.drop(typeof options === 'boolean' ? { stack: options } : options)
     return { ...this.#status(profile), ...result }
   }
@@ -464,6 +481,7 @@ export class BotLifecycle extends EventEmitter {
     if (!state) throw new ProfileError('not_online', `Bot ${profile.name} has no active session`)
     state.inputs.stopAll()
     state.session?.stopMining?.()
+    state.session?.cancelContainer?.('stopped')
     state.session?.applyInputs(state.inputs)
     return this.#status(profile)
   }
@@ -479,6 +497,15 @@ export class BotLifecycle extends EventEmitter {
     const state = this.sessions.get(profile.identityId)
     if (!state || state.state !== 'online') throw new ProfileError('not_online', `Bot ${profile.name} is not online`)
     return { profile, state }
+  }
+
+  // While a container is open the Bot's hands are in it: another action would renumber the stacks being moved.
+  #requireIdle (name) {
+    const online = this.#requireOnline(name)
+    if (online.state.session.usingContainer) {
+      throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
+    }
+    return online
   }
 
   #newState (state, previous = {}) {

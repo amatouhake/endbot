@@ -30,6 +30,7 @@ the [validation status](COMPATIBILITY.md#bot-operations).
   - [Inventory and hotbar](#inventory-and-hotbar)
   - [Swap and hold](#swap-and-hold)
   - [Dropping items](#dropping-items)
+  - [Containers](#containers)
 - [Blocks and entities](#blocks-and-entities)
   - [Targets: crosshair, coordinates, block types and `@` entities](#targets-crosshair-coordinates-block-types-and--entities)
   - [Areas: `within` and `except`](#areas-within-and-except)
@@ -225,7 +226,7 @@ Category names follow Minecraft's control settings. An online Bot has:
 | Look | look |
 | Teleport | tp |
 | Gameplay | attack, use item, destroy, interact, nearby entities (**Look around...**), interact with entity, dismount |
-| Inventory | list inventory, hotbar, hold, swap, drop |
+| Inventory | list inventory, hotbar, hold, swap, drop, containers |
 | Bot | resume/spawn, reconnect, confirmed despawn, radius and status |
 
 - An offline Bot offers resume/spawn, radius and the Bot settings category.
@@ -722,6 +723,58 @@ asked for, the reply gives both, for example `drop stone x3 requested (asked for
   form asks before drop all; typed commands run immediately.
 - Group targets use the same grammar.
 
+### Containers
+
+See what is in a chest, take items out and put items in.
+
+```text
+/bot <name> container [<container>]
+/bot <name> take <item|slot|all> [count] [from <container>]
+/bot <name> put <item|slot|all> [count] [into <container>]
+```
+
+`<container>` is one of:
+
+| Form | Container |
+| --- | --- |
+| left out | The one the Bot looks at |
+| `<x> <y> <z>` | The one at that position; `~` is relative to the Bot |
+| `<block type> [within <area>] [except <area>]` | The nearest one of that type in reach, for example `chest` or `barrel within 4` |
+
+What to move is one of:
+
+| Form | Items |
+| --- | --- |
+| `<item> [count]` | That item, from as many slots as needed; without a count, all of it |
+| `<slot> [count]` | That slot: for `take` a slot of the container, as `container` numbers them; for `put` 1–36, as for `inventory` |
+| `all` | Everything. `put all` includes the hotbar and tools; armor and the offhand stay |
+
+Example:
+
+```text
+/bot Alice container chest
+/bot Alice take iron_ingot 32 from chest
+/bot Alice put all into barrel within 4
+```
+
+- One command opens the container, moves the items and closes it. The Bot does not walk: the container must be within
+  6 blocks and not hidden behind another block.
+- It works with chests (large, trapped and copper ones too), ender chests, barrels, shulker boxes, hoppers,
+  dispensers and droppers. Other blocks, such as furnaces, are not clicked.
+- The reply says what really moved, after BDS accepted it: `took iron_ingot x20 from chest (asked for 32; there are no
+  more)`. Moving only a part is a success that names the reason; moving nothing is an error.
+- A visit lasts at most 6 seconds. A visit that ends early, for example because the chest breaks or the Bot dies,
+  keeps what already moved and reports it.
+- Trying to open a container stops movement, mining and repeated actions, also when it does not open. A block that is
+  not one of these containers, or one out of reach, leaves them alone.
+- Commands run in order, so one typed during a visit, `stop` included, runs after it.
+- A sneaking Bot cannot open containers; use `sneak off` first. A container that a player could not open either, such
+  as a chest under a solid block, reports `The container did not open`.
+- Numbers are slots and `all` is a keyword; anything else is an item, so `take chest` takes the chest item.
+- In forms, **Inventory... / Containers...** has all three.
+- For a Group, `container` is a [query](#queries) and the members of `take` and `put` run one after another.
+  `/botgroup result #group` shows what each member moved.
+
 ## Blocks and entities
 
 How to point at a block or an entity, then interacting, mining, looking around and riding (help page 3).
@@ -1187,7 +1240,7 @@ The menu shows the same results with `/botgroup menu #miners result [history]`, 
 
 #### Queries
 
-`/bot #miners status`, `inventory`, `hotbar` and `radius` print every member's result, labeled with `#group[index]`
+`/bot #miners status`, `inventory`, `hotbar`, `container` and `radius` print every member's result, labeled with `#group[index]`
 and the Bot name.
 
 - A failure fills that member's line; the other members are still queried.
@@ -1338,6 +1391,11 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice drop <1-36|offhand|head|chest|legs|feet>
 /bot Alice drop <item> [count]
 /bot Alice drop all
+/bot Alice container [<x> <y> <z> | <block type> [within <area>] [except <area>]]
+/bot Alice take <item|slot> [count] [from <x> <y> <z> | from <block type> [within <area>]]
+/bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
+/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
+/bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice stop
 ```
 

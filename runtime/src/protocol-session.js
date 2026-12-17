@@ -9,6 +9,7 @@ import { attachDirectSignalling, DIRECT_SERVER_NETWORK_ID, directSignallingBase,
 import { discoverServer } from './discovery.js'
 import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-sync.js'
 import { dropPlan } from './inventory-drops.js'
+import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
   addJumpInputFlags,
@@ -102,6 +103,9 @@ export class BedrockSession extends EventEmitter {
     this.vehicle = undefined
     this.pendingEntityInteraction = undefined
     this.attributes = {}
+    this.openWindow = undefined
+    this.containerVisit = undefined
+    this.stackRequestId = -1
   }
 
   connect () {
@@ -716,6 +720,48 @@ export class BedrockSession extends EventEmitter {
     return { found: true, sourceSlot: source + 1, selectedHotbarSlot: this.hotbarSlot + 1 }
   }
 
+  get usingContainer () { return this.containerVisit !== undefined }
+
+  // Open a container, move items when `move` asks for it, and close it: one visit, like a player's.
+  async visitContainer ({ blockPosition, blockRuntimeId, face, blockName, move }) {
+    if (this.containerVisit) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
+    const slots = checkVisit(blockName, move)
+    this.inputs?.cancelTimedUse()
+    this.#releaseItemUse()
+    this.facts ??= itemFacts(this.options.gameVersion)
+    const names = new Map([...this.itemPalette].map(([name, id]) => [id, name]))
+    const center = { x: blockPosition[0] + 0.5, y: blockPosition[1] + 0.5, z: blockPosition[2] + 0.5 }
+    const visit = new ContainerVisit({
+      slots,
+      openWindow: this.openWindow,
+      facts: this.facts,
+      itemName: id => names.get(id),
+      send: (name, packet) => {
+        if (this.client.status === 4 && !this.transportClosed) this.client.queue(name, packet)
+      },
+      click: () => this.interactBlock({ blockPosition, blockRuntimeId, face }),
+      nextRequestId: () => { this.stackRequestId -= 2; return this.stackRequestId },
+      // BDS keeps a window open however far its player is moved, so the reach is kept here.
+      near: () => Math.hypot(center.x - this.position.x, center.y - this.position.y, center.z - this.position.z) <=
+        BLOCK_REACH + 1,
+      onInventory: (slot, item) => {
+        this.inventory[slot] = item
+        if (slot !== this.hotbarSlot) return
+        this.#selectHeldItem()
+        this.#announceHeldItem()
+      }
+    })
+    this.containerVisit = visit
+    try {
+      return await visit.run(move)
+    } finally {
+      this.openWindow = undefined
+      this.containerVisit = undefined
+    }
+  }
+
+  cancelContainer (message, code) { this.containerVisit?.cancel(message, code) }
+
   dropSelected (stack) {
     return this.drop({ stack })
   }
@@ -837,6 +883,7 @@ export class BedrockSession extends EventEmitter {
       this.client.queue('serverbound_loading_screen', { type: 1 })
     })
     this.#onPacket('change_dimension', packet => {
+      this.cancelContainer('The dimension changed')
       this.inputs?.cancelTimedUse()
       this.stopMining('dimension changed', 'canceled', true, true)
       // Discard all old-dimension prediction/targets before acknowledging the
@@ -894,6 +941,7 @@ export class BedrockSession extends EventEmitter {
         this.onGround = Boolean(packet.on_ground)
         this.jumpedFrom = undefined
         if (packet.mode === 'teleport') {
+          this.cancelContainer('The Bot was teleported')
           this.stopMining('teleported', 'canceled', false, true)
           this.horizontalVelocity = { x: 0, z: 0 }
           this.pendingHandledTeleport = true
@@ -992,6 +1040,15 @@ export class BedrockSession extends EventEmitter {
         this.#announceHeldItem()
       }
     })
+    // After the handlers above, so that a visit and the inventory cache see the same packets.
+    this.#onPacket('container_open', packet => { this.openWindow = packet })
+    this.#onPacket('container_close', packet => {
+      if (this.openWindow?.window_id === packet.window_id) this.openWindow = undefined
+    })
+    for (const name of ['container_open', 'container_close', 'inventory_content', 'inventory_slot',
+      'inventory_transaction', 'item_stack_response']) {
+      this.#onPacket(name, packet => this.containerVisit?.handle(name, packet))
+    }
     this.#onPacket('player_hotbar', packet => {
       if (!this.#isPlayerInventory(packet.window_id)) return
       this.hotbarSlot = packet.selected_slot
@@ -1029,6 +1086,7 @@ export class BedrockSession extends EventEmitter {
       }
       clearInterval(this.timer)
       this.transportClosed = true
+      this.cancelContainer('Bot is not online', 'not_online')
       this.#emitClose(this.terminalError ?? new Error(`Connection closed: ${reason || 'unknown reason'}`))
     })
   }
@@ -1081,6 +1139,7 @@ export class BedrockSession extends EventEmitter {
     this.respawnPending = true
     this.respawnReadySent = false
     this.inputs?.stopAll('died')
+    this.cancelContainer('The Bot died')
     this.stopMining('respawning', 'canceled', true)
     this.activeItemUse = undefined
     this.releaseItemUseNextTick = false

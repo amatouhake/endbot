@@ -888,6 +888,123 @@
         "prefix": []
       }
     ],
+    "container": [
+      {
+        "positional": [],
+        "options": {},
+        "prefix": []
+      },
+      {
+        "positional": [
+          [
+            "x",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "y",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "z",
+            {
+              "type": "coordinate"
+            }
+          ]
+        ],
+        "options": {},
+        "prefix": []
+      },
+      {
+        "positional": [
+          [
+            "target",
+            {
+              "type": "string"
+            }
+          ]
+        ],
+        "options": {
+          "area": {
+            "type": "area"
+          }
+        },
+        "prefix": []
+      }
+    ],
+    "take": [
+      {
+        "positional": [
+          [
+            "selector",
+            {
+              "type": "stringOrInteger"
+            }
+          ]
+        ],
+        "options": {
+          "count": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "string",
+            "clause": "from"
+          },
+          "fromX": {
+            "type": "coordinate",
+            "clause": "from"
+          },
+          "fromY": {
+            "type": "coordinate"
+          },
+          "fromZ": {
+            "type": "coordinate"
+          },
+          "area": {
+            "type": "area"
+          }
+        },
+        "prefix": []
+      }
+    ],
+    "put": [
+      {
+        "positional": [
+          [
+            "selector",
+            {
+              "type": "stringOrInteger"
+            }
+          ]
+        ],
+        "options": {
+          "count": {
+            "type": "integer"
+          },
+          "into": {
+            "type": "string",
+            "clause": "into"
+          },
+          "intoX": {
+            "type": "coordinate",
+            "clause": "into"
+          },
+          "intoY": {
+            "type": "coordinate"
+          },
+          "intoZ": {
+            "type": "coordinate"
+          },
+          "area": {
+            "type": "area"
+          }
+        },
+        "prefix": []
+      }
+    ],
     "jump": [
       {
         "positional": [],
@@ -1100,6 +1217,9 @@
     "interact": "act.bot",
     "destroy": "act.bot",
     "drop": "act.bot",
+    "container": "act.bot",
+    "take": "act.bot",
+    "put": "act.bot",
     "jump": "act.bot",
     "attack": "act.bot",
     "use": "act.bot",

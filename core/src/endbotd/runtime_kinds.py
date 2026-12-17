@@ -41,7 +41,7 @@ JOB_KIND = "job.finished"
 # Ends a command asked for (``mining started``: a destroy command stopped the job). They raise nothing: the next
 # command is already the controller's answer to them, and a trigger whose script starts the job again would
 # otherwise start itself.
-COMMANDED_ENDS = frozenset({"stopped", "replaced", "mining started"})
+COMMANDED_ENDS = frozenset({"stopped", "replaced", "mining started", "container opened"})
 # job.ended names the operation; both mining operations are one mining job to a script.
 JOB_KINDS = {"destroy": "mining", "destroy continuous": "mining"}
 

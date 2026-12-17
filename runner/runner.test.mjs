@@ -402,6 +402,36 @@ b:entities({type = "@zombie", limit = 64})`;
   ]);
 });
 
+test('containers take a target, what to move and named places from the registry', async () => {
+  const events = [];
+  const source = `params{}
+local b = bot("Alice")
+b:container()
+b:container("chest", {area = area.sphere(4)})
+b:container(1, 64, 2)
+b:take("iron_ingot", {count = 32, from = "chest"})
+b:take(3)
+b:put("all", {intoX = 1, intoY = "~1", intoZ = 2})
+b:put("stone", {into = "barrel"})`;
+  const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
+  assert.equal((await run.done).type, 'done');
+  assert.ok(events[1].params.area);
+  delete events[1].params.area;
+  assert.deepEqual(events.map(e => [e.operation, e.params]), [
+    ['container', {}],
+    ['container', { target: 'chest' }],
+    ['container', { x: 1, y: 64, z: 2 }],
+    ['take', { selector: 'iron_ingot', count: 32, from: 'chest' }],
+    ['take', { selector: 3 }],
+    ['put', { selector: 'all', intoX: 1, intoY: '~1', intoZ: 2 }],
+    ['put', { selector: 'stone', into: 'barrel' }],
+  ]);
+  for (const call of ['b:take()', 'b:take("stone", {into = "chest"})', 'b:put("stone", {count = "x"})']) {
+    const refused = startRun('params{}\nlocal b = bot("Alice")\n' + call, {}, { onOperation: () => ({ ok: true }) });
+    assert.equal((await refused.done).type, 'error', call);
+  }
+});
+
 test('a block face is a fourth argument or an option in both interact and destroy', async () => {
   const events = [];
   const source = `params{}

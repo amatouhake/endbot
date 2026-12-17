@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 import {
-  batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, readRecipes, tagHas
+  batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, possibleCrafts, readRecipes, tagHas
 } from '../src/crafting.js'
 import { ContainerVisit, itemFacts } from '../src/containers.js'
 import { createStackRequest } from '../src/stack-requests.js'
@@ -332,4 +332,30 @@ test('a visit with nothing to craft says what is missing', async () => {
   assert.deepEqual(result, { item: 'minecraft:iron_pickaxe', wanted: 1, made: 0, crafts: 0, reason: 'missing',
     needs: [{ item: 'iron_ingot', count: 3 }, { item: 'stick', count: 2 }] })
   assert.equal(server.sent.filter(([name]) => name === 'item_stack_request').length, 0)
+})
+
+test('a stack without room for a whole output is passed over for an empty slot', async () => {
+  const server = bench({ player: { 0: ['minecraft:stick', 62], 1: ['minecraft:oak_planks', 2] } })
+  const result = await server.start('minecraft:stick', 4)
+  assert.deepEqual([result.made, result.reason], [4, undefined])
+  assert.deepEqual(server.counts(), { 0: ['minecraft:stick', 62], 1: ['minecraft:stick', 4] })
+})
+
+test('the output never takes the room that ingredients left in the grid need to go back', async () => {
+  const given = { 0: ['minecraft:oak_log', 64] }
+  for (let slot = 2; slot < 36; slot++) given[slot] = ['minecraft:cobblestone', 64]
+  const server = bench({ player: given })
+  const result = await server.start('minecraft:oak_planks', 256)
+  assert.deepEqual([result.made, result.crafts, result.reason, result.returned], [64, 16, 'full', true])
+  assert.deepEqual([server.counts()[0], server.counts()[1]], [['minecraft:oak_planks', 64], ['minecraft:oak_log', 48]])
+  assert.equal(server.grid.size, 0)
+})
+
+test('the recipe choice counts refills of the grid', () => {
+  const [stick] = BOOK.get('minecraft:stick')
+  const held = inventory({ 0: ['minecraft:oak_planks', 64], 1: ['minecraft:oak_planks', 64],
+    2: ['minecraft:oak_planks', 64], 3: ['minecraft:oak_planks', 8] })
+  assert.equal(batchPlan(stick, GRIDS.inventory, held, itemName, stackSize, 100).batch, 64)
+  assert.equal(possibleCrafts(stick, GRIDS.inventory, held, itemName, stackSize, 100), 100)
+  assert.equal(possibleCrafts(stick, GRIDS.inventory, held, itemName, stackSize, 500), 100)
 })

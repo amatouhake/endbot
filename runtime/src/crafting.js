@@ -178,6 +178,21 @@ export function batchPlan (recipe, grid, inventory, itemName, stackSize, wanted)
   return undefined
 }
 
+/** How many of `wanted` crafts the inventory pays for, refilling the grid as the crafting does. */
+export function possibleCrafts (recipe, grid, inventory, itemName, stackSize, wanted) {
+  const left = [...inventory]
+  let crafts = 0
+  while (crafts < wanted) {
+    const plan = batchPlan(recipe, grid, left, itemName, stackSize, wanted - crafts)
+    if (!plan) break
+    for (const { sources } of plan.cells) {
+      for (const { index, count } of sources) left[index] = { ...left[index], count: Number(left[index].count) - count }
+    }
+    crafts += plan.batch
+  }
+  return crafts
+}
+
 /** How many crafts make at least `count` of the recipe's item. */
 export function craftsFor (recipe, count) {
   return Math.ceil(count / recipe.output.count)
@@ -185,6 +200,7 @@ export function craftsFor (recipe, count) {
 
 /**
  * Pick the recipe for `count` of `item`. Of those that fit the grid, the one the inventory can make most of wins,
+ * counting refills of the grid,
  * then the lower priority BDS gave it. `reason` explains an empty choice: no recipe, a 3x3 recipe in the 2x2, or not
  * enough ingredients for even one craft.
  */
@@ -193,10 +209,9 @@ export function chooseRecipe (book, item, grid, inventory, itemName, stackSize, 
   if (!recipes.length) return { reason: 'no_recipe' }
   const fitting = recipes.filter(recipe => fits(recipe, grid))
   if (!fitting.length) return { reason: 'needs_crafting_table' }
-  const ranked = fitting.map(recipe => {
-    const plan = batchPlan(recipe, grid, inventory, itemName, stackSize, craftsFor(recipe, count))
-    return { recipe, made: (plan?.batch ?? 0) * recipe.output.count }
-  }).sort((a, b) => b.made - a.made || a.recipe.priority - b.recipe.priority)
+  const ranked = fitting.map(recipe => ({
+    recipe, made: possibleCrafts(recipe, grid, inventory, itemName, stackSize, craftsFor(recipe, count)) * recipe.output.count
+  })).sort((a, b) => b.made - a.made || a.recipe.priority - b.recipe.priority)
   const [best] = ranked
   if (!best.made) return { reason: 'missing', needs: needs(fitting[0]) }
   return { recipe: best.recipe }

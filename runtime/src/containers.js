@@ -212,11 +212,12 @@ export class ContainerVisit {
       movedCount: [...moved.values()].reduce((total, value) => total + value, 0), ...(reason && { reason }) }
   }
 
-  // Stacks fill up first, then the first empty slot. Items with their own data are never merged.
-  #destination (item, to, refused) {
+  // Stacks fill up first, then the first empty slot. Items with their own data are never merged. `need` skips stacks
+  // with less room than that, for a crafted output that cannot be split.
+  #destination (item, to, refused, need = 1) {
     const { stackSize } = this.facts(this.itemName(item.network_id))
     if (stackSize > 1 && !item.extra?.has_nbt) {
-      const index = to.findIndex((other, slot) => !refused.has(slot) && filled(other) && other.count < stackSize &&
+      const index = to.findIndex((other, slot) => !refused.has(slot) && filled(other) && stackSize - other.count >= need &&
         sameItem({ ...other, count: 1 }, { ...item, count: 1 }))
       if (index >= 0) return { index, space: stackSize - to[index].count }
     }
@@ -301,8 +302,14 @@ export class ContainerVisit {
         if (ended) return ended
         const cells = plan.cells.map(({ slot, cell }) => ({ slot, item: this.container[slot], count: cell.count }))
         if (cells.some(({ item, count }) => !filled(item) || Number(item.count) < count)) return 'refused'
-        const target = this.#destination(output, this.player, new Set())
-        if (!target || target.space < recipe.output.count) return 'full'
+        const target = this.#destination(output, this.player, new Set(), recipe.output.count)
+        if (!target) return 'full'
+        // The output must not take the room that the ingredients left in the grid need to go back.
+        const after = this.player.map((entry, index) => (index === target.index
+          ? { ...output, count: Number(filled(entry) ? entry.count : 0) + recipe.output.count } : entry))
+        const leftovers = cells.flatMap(({ item, count }) => (Number(item.count) > count
+          ? [{ ...item, count: Number(item.count) - count }] : []))
+        if (!this.#roomFor(leftovers, after)) return 'full'
         const other = this.player[target.index]
         let accepted
         try {
@@ -316,6 +323,22 @@ export class ContainerVisit {
         result.made += recipe.output.count
       }
     }
+  }
+
+  // Whether every item fits into the slots, merging into stacks first as #clearGrid moves them.
+  #roomFor (items, slots) {
+    const left = [...slots]
+    for (const item of items) {
+      let count = Number(item.count)
+      while (count > 0) {
+        const target = this.#destination(item, left, new Set())
+        if (!target) return false
+        const moved = Math.min(count, target.space)
+        left[target.index] = { ...item, count: Number(filled(left[target.index]) ? left[target.index].count : 0) + moved }
+        count -= moved
+      }
+    }
+    return true
   }
 
   #ended (deadline, result) {

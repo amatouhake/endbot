@@ -145,6 +145,7 @@ JA: dict[str, str] = {
     "any {item}": "任意の {item}",
     "Nothing was crafted: {reason}": "何も作れませんでした: {reason}",
     "the ingredients ran out": "材料がなくなりました",
+    "Some ingredients could not go back into the inventory": "材料の一部をインベントリに戻せませんでした",
     "crafted {item} x{count}": "{item} を {count} 個作りました",
     "Craft...": "クラフト (craft)...",
     "Crafting table (crafting_table or x y z; blank = the Bot's own 2x2 grid)":

@@ -2170,8 +2170,9 @@ class BotCommandService:
         result = control.request("craft", name=command.name, **request)
         found, name, short = result["craft"], result["name"], item.removeprefix("minecraft:")
         made, reason = found["made"], found.get("reason")
+        returned = found.get("returned") is not False
         data = {"name": name, "item": item, "made": made, "crafts": found["crafts"], "asked": asked,
-                "reason": reason, **({"craftingTable": table} if table else {})}
+                "reason": reason, "returned": returned, **({"craftingTable": table} if table else {})}
         why = {"missing": "the ingredients ran out", "time": "it took too long",
                "refused": "the server refused the rest", "interrupted": "the visit ended early",
                "full": "the inventory is full"}.get(reason)
@@ -2198,6 +2199,8 @@ class BotCommandService:
         if reason is not None:
             text += " " + (tr(lang, "({reason})", reason=Text(why)) if asked is None else
                            tr(lang, "(asked for {asked}; {reason})", asked=asked, reason=Text(why)))
+        if not returned:
+            text += " " + tr(lang, "Some ingredients could not go back into the inventory")
         return CommandResult(True, (reply(text, name),), data=data)
 
     def _reachable_block(self, identity: str, block_type: str, area: dict | None) -> list[int]:

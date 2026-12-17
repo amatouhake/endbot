@@ -122,6 +122,11 @@ class CraftTests(unittest.TestCase):
                 self.assertTrue(result.accepted)
                 self.assertTrue(result.message.endswith(expected), result.message)
                 self.assertEqual((result.data["made"], result.data["reason"]), (4, reason))
+        kept = self.run_command("craft stick 8", reason="full", made=4, returned=False)
+        self.assertTrue(kept.message.endswith("Some ingredients could not go back into the inventory"), kept.message)
+        self.assertFalse(kept.data["returned"])
+        japanese = self.run_command("craft stick 8", "ja", reason="full", made=4, returned=False)
+        self.assertIn("材料の一部をインベントリに戻せませんでした", japanese.message)
 
     def test_crafting_nothing_is_an_error_with_its_own_code(self):
         for found, code, english, japanese in (

@@ -1081,8 +1081,9 @@ local t = b:craft("iron_pickaxe", {at = "crafting_table"})
 if not t.ok and t.code == "not_found" then log(t.reason) end  -- names what one craft takes
 ```
 
-- `data` has `item`, `made`, `crafts`, `asked`, `craftingTable` when one was used, and `reason` when fewer were made
-  than asked: `missing`, `full`, `refused`, `time` or `interrupted`.
+- `data` has `item`, `made`, `crafts`, `asked`, `returned` (false when some ingredients could not go back),
+  `craftingTable` when one was used, and `reason` when fewer were made than asked: `missing`, `full`, `refused`,
+  `time` or `interrupted`.
 - Nothing made is `ok=false`: `invalid_argument` (no recipe makes it, it needs a crafting table, or `at` is not one),
   `not_found` (not enough ingredients), `timeout` or `conflict`.
 

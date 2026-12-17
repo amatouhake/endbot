@@ -145,13 +145,15 @@ contents, moves stacks with `item_stack_request`, and closes the window. The mod
 - Ingredient tags such as `planks` or `logs` are matched by item name, since the packet names tags without listing
   their items. A tag the runtime does not know matches nothing, so such a recipe is skipped, not guessed.
 - The runtime picks a recipe that the grid fits and the inventory can pay for, preferring one that makes the most
-  of what was asked. It places the ingredients from the inventory into the crafting slots with `place`, then sends
+  of what was asked, counting refills of the grid. Recipes that make or take items outside `minecraft:` are skipped. It places the ingredients from the inventory into the crafting slots with `place`, then sends
   one request per craft: `craft_recipe`, `results_deprecated`, a `consume` for each ingredient cell, and a `place`
   of the output from the created-output slot into the inventory. A batch fills the grid once and repeats the craft;
   no cell holds more than one stack. Recipes with more than one output or with NBT on the output are skipped.
 - Without a table the window is the Bot's own inventory, opened with `interact` `open_inventory`, and the 2x2 grid
   is slots 28-31 of `crafting_input`; at a table it is slots 32-40. BDS sends the inventory with stack IDs on opening.
-- Whatever stays in the grid is moved back before the window closes, with three tries per cell.
+- The output goes to a stack with room for all of it or an empty slot, and only if what would stay in the grid
+  still fits back afterwards; otherwise the visit stops with `full`. Whatever stays in the grid is moved back before
+  the window closes, with three tries per cell, and `returned: false` reports a cell that could not go back.
 - The core resolves `at`, checks that the block is a crafting table and words the reply; the runtime only reports
   `made`, `crafts`, a `reason` and, for missing ingredients, what one craft needs.
 - Not checked against a real BDS yet: the action layout BDS accepts, the inventory window's answer, and tag rules

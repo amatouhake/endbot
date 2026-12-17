@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 0aa3c7ef08617de82c86827ee80b502a2704a1e8 -->
+<!-- source: docs/SCRIPTING.md df80dae902fb43ed9d4938fae99132cab828795f -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -962,7 +962,7 @@ local t = b:craft("iron_pickaxe", {at = "crafting_table"})
 if not t.ok and t.code == "not_found" then log(t.reason) end  -- 1 回のクラフトに要る材料が分かります
 ```
 
-- `data` には、`item`、`made`、`crafts`、`asked`、作業台を使ったときは `craftingTable` があります。指定より少なかったときは `reason` が `missing`、`full`、`refused`、`time`、`interrupted` のどれかになります。
+- `data` には、`item`、`made`、`crafts`、`asked`、`returned` (材料の一部を戻せなかったときは false)、作業台を使ったときは `craftingTable` があります。指定より少なかったときは `reason` が `missing`、`full`、`refused`、`time`、`interrupted` のどれかになります。
 - 1 つも作れなければ `ok=false` です。`code` は `invalid_argument` (作るレシピがない、作業台が必要、または `at` が作業台でない)、`not_found` (材料が足りない)、`timeout`、`conflict` のどれかです。
 
 オプションと入力するコマンドの対応:

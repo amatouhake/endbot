@@ -773,13 +773,17 @@ Example:
   that need 3x3, such as tools, need `at` and a crafting table within 6 blocks and not hidden behind another block.
 - `count` is how many items to make, rounded up to whole crafts: `craft stick 6` crafts twice and makes 8. Without a
   count, the Bot crafts once. At most 2304.
-- The Bot uses the recipes BDS sends when it joins, so recipes of the server's version and its add-ons count. Where
-  a recipe takes any planks, logs, wool and so on, the Bot picks what it carries, keeping to one kind where it can.
+- The Bot uses the recipes BDS sends when it joins, so they match the server's version. Only `minecraft:` items can be
+  crafted for now: recipes that make or take an add-on's own items are skipped. Where a recipe takes any planks, logs,
+  wool and so on, the Bot picks what it carries, keeping to one kind where it can.
 - The reply says what was made, after BDS accepted it: `crafted stick x4`, or `crafted stick x4 (asked for 8; the
   ingredients ran out)`. Making only a part is a success that names the reason.
 - Nothing made is an error: `No crafting recipe makes <item>`, `<item> needs a crafting table: add at crafting_table`,
   or `Not enough ingredients for <item>: one craft takes ...` with what one craft needs.
-- The crafted items go into the inventory. What stays in the grid when the visit ends goes back too.
+- The crafted items go into the inventory. What stays in the grid when the visit ends goes back too, and the Bot stops
+  early (`the inventory is full`) rather than fill the room those ingredients need. If something still cannot go
+  back, the reply adds `Some ingredients could not go back into the inventory`; BDS then returns or drops them when the
+  window closes.
 - Like a container, crafting is one visit of at most 6 seconds that stops movement, mining and repeated actions
   first. A sneaking Bot cannot use a crafting table. Furnaces, smithing tables, stonecutters and other stations are
   not used.

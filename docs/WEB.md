@@ -16,7 +16,7 @@ The operator bundle installs `endbot-core[web]` in its private Python environmen
 the web extra into the environment that runs endbotd (Python 3.12 or later). From a matching wheel, for example:
 
 ```sh
-python -m pip install "endbot-core[web] @ file:///absolute/path/to/endbot_core-0.9.0-py3-none-any.whl"
+python -m pip install "endbot-core[web] @ file:///absolute/path/to/endbot_core-0.9.1-py3-none-any.whl"
 ```
 
 ## Overview

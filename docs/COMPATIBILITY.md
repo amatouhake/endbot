@@ -78,7 +78,9 @@ Not run on this pair:
 
 ### Releases on this pair
 
-No release yet.
+| Release | Gate and achievement observation | Release pass |
+| --- | --- | --- |
+| 0.9.1 | The gate above and its Dry Spell observation, on `0.9.1-rc.1` | The [release notes](https://github.com/amatouhake/endbot/releases/tag/v0.9.1) say what was run on the release files |
 
 ## Previous validated baseline: 0.11.17 / 1.26.70.3
 

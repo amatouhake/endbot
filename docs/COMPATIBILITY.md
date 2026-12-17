@@ -11,10 +11,10 @@ observation; the procedure is in [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
 
 | Pin in `endstone.lock` | Value |
 | --- | --- |
-| Endstone | `v0.11.17` at `8504e04d2660d616a33fbe0730419e357f27d840` |
-| BDS | `1.26.70.3` (Windows build `53798458` and Linux build `53798479` confirmed in startup logs) |
+| Endstone | `v0.11.18` at `d90d27a2add4991c5fd24c6440bf80f3bedc92e5` |
+| BDS | `1.26.71.1` (Windows build `54583804` and Linux build `54583820` confirmed in startup logs) |
 | Protocol | `2259` |
-| `support_status` | `"validated-baseline"`, since the gate below passed on 2026-12-15 |
+| `support_status` | `"validated-baseline"`, since the gate below passed on 2026-12-17 |
 
 ### Conan host profile
 
@@ -26,10 +26,68 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
   its host profile.
 - It is part of the pair: change it only with a compatibility pass, like `endstone.lock`.
 - The direct requirements' own recipe revisions are not pinned yet.
-- Endstone 0.11.17 changed `conanfile.py` (RakNet and devtools left the graph and fmt became direct); the profile's
-  transitive pins still apply and the Windows build below resolved with them.
+- Endstone 0.11.18 resolved with the same profile.
 
 ### Why Endbot moved to this pair
+
+- Endstone 0.11.18 lets players outside the network join a NetherNet server behind NAT again, which 0.11.17 (Endbot
+  0.9.0) had broken. It asks a STUN server for the public address at each start
+  ([SECURITY.md](SECURITY.md#public-address-discovery-stun)).
+- It fixes upstream memory leaks while players explore, when commands run and when projectiles spawn.
+- BDS 1.26.71 keeps protocol `2259`. The runtime keeps the 1.26.70 schema, because minecraft-data has no 1.26.71 data.
+- The Endbot patch series is unchanged.
+
+### 0.11.18 / 1.26.71.1 compatibility gate — 2026-12-17
+
+On `0.9.1-rc.1`, a scratch branch that only set the version (run 49958189588).
+
+- **Lock and patches.** `prepare_endstone.py` resolved `v0.11.18` to the locked commit and applied both patches cleanly.
+  Patch-set revision: `4aa5155b494b6c272dea72960d15a154af074ea897d5528cd3d8144a063f2e9a`; patched commit:
+  `52bf355907ea656afc5b57ba685a441b8255114b`.
+- **Builds and tests.** The run cold-built the patched Endstone on Windows and Linux; the upstream tests passed on Linux
+  (283 of 283), and both jobs passed with the plugin, contract, runtime and Luau runner suites in them.
+- **Bundle consumer E2E.** Both CI jobs passed. The Linux bundle also passed under WSL2, which logged build `54583820`.
+- **Windows live smoke.** `scripts/raknet_spike.py` passed on build `54583804` with
+  `--mining --inventory --item-use --entity --groups` and, in a second run, with `--scripting`. Both include the
+  wrong-key, wrong-issuer, wrong-audience and auth-disabled refusals, a clean shutdown, and `level.dat` with no creative,
+  cheat or experiment history. The runs used a local merge with the container operations of
+  [#368](https://github.com/amatouhake/endbot/pull/368), not the candidate's own plugin and runtime.
+- **Update and rollback**, Windows, the candidate's bundle: an instance on 0.9.0 with 16 Bots was updated with
+  `--backup-worlds`. All 16 came back on two restarts, in 113.8 s and 106.7 s (111.2 s twice on 0.9.0). `--rollback`
+  switched the app back, and 0.9.0 refused to start on the newer BDS.
+- **STUN.** An updated instance logged its public address. With an unreachable STUN server, BDS logged a warning and
+  started, and all 16 Bots joined.
+- **A person, on Windows with Minecraft 26.71**, on another instance updated from 0.9.0, with the client on the server's
+  own PC:
+  - joined beside three Bots, ran `/bot ping` and `/bot list`, despawned and spawned a Bot, moved it, made it jump and
+    opened the menu;
+  - unlocked the Xbox achievement **Dry Spell**. The furnace, wet sponges and coal came from `give` on the server
+    console; nobody was an operator and `allow-cheats` stayed `false`. As upstream treats every command as not a cheat,
+    this is not evidence of a session without commands. `level.dat` stayed clean;
+  - got in on 3 of 5 tries while three Bots kept logging in one after another. The others ended with the client's
+    NetherNet connection error, as on 0.9.0; [OPERATIONS.md](OPERATIONS.md#start) says what to do about it.
+
+Not run on this pair:
+
+- a join from outside the network, through NAT: nobody had such a connection to test with, so the upstream fix is
+  unconfirmed here;
+- a client on another device joining while Bots log in;
+- the UI pack against 1.26.71.1 vanilla files: bedrock-samples has not published them. The pack was last checked against
+  1.26.70.3;
+- the first binding of a controller by GamerTag on a real client.
+
+### Releases on this pair
+
+| Release | Gate and achievement observation | Release pass |
+| --- | --- | --- |
+| 0.9.1 | The gate above and its Dry Spell observation, on `0.9.1-rc.1` | The [release notes](https://github.com/amatouhake/endbot/releases/tag/v0.9.1) say what was run on the release files |
+
+## Previous validated baseline: 0.11.17 / 1.26.70.3
+
+The gate below is why the previous pair was `"validated-baseline"`. It remains evidence only for the packages and pair
+named there.
+
+### Why Endbot moved to 0.11.17 / 1.26.70.3
 
 - Endstone 0.11.17 adds BDS 1.26.70. The protocol moves from `2225` to `2259`, so Minecraft 26.70 clients need the
   move and 26.65 clients cannot join the new server.
@@ -129,7 +187,7 @@ Endstone pins its direct Conan requirements, but some transitive ones are versio
   - while three Bots kept logging in one after another, about 1 of 10 tries to join got in. With
     `connection-throttle = 0`, 5 of 5 did. [OPERATIONS.md](OPERATIONS.md#start) says what to do about it.
 
-Not run on this pair:
+Not run on that pair:
 
 - the first binding of a controller by GamerTag on a real client; the human session used an instance whose controller was
   already bound;
@@ -139,15 +197,15 @@ Not run on this pair:
 The new virtual-container packets need a live observation only if Endbot adopts a container-UI transaction path; the
 product has none.
 
-### Releases on this pair
+### Releases on 0.11.17 / 1.26.70.3
 
 | Release | Gate and achievement observation | Release pass |
 | --- | --- | --- |
 | 0.9.0 | The gate above and its Top of the World observation, on `0.9.0-rc.1`, with `rc.2` and `rc.3` rechecking what changed after it | The [release notes](https://github.com/amatouhake/endbot/releases/tag/v0.9.0) say what was run on the release files |
 
-## Previous validated baseline: 0.11.16 / 1.26.65.1
+## Earlier validated baseline: 0.11.16 / 1.26.65.1
 
-The gate below is why the previous pair was `"validated-baseline"`. It remains evidence only for the packages
+The gate below is why that pair was `"validated-baseline"`. It remains evidence only for the packages
 and pair named there.
 
 <a id="0-11-16-gate"></a>
@@ -270,9 +328,9 @@ The gates, their negative controls and what each left open are in the records as
 What people checked on earlier pairs, and what they did not. A green build never stands in for these checks. Each area
 links to the dated record of its runs, kept at the commit that last held it.
 
-No entry in this section ran on the current 0.11.17 / 1.26.70.3 pair; what did is in
-[its gate](#01117--126703-compatibility-gate--2026-12-14-to-2026-12-15). Unless an entry names the 0.11.16 pair, it
-ran on the 0.11.15 / 1.26.60.6 pair, which the entries call the current pair. The 0.11.16 and 0.11.17 gates re-ran the
+Except for the container check of 2026-12-17, no entry in this section ran on the current 0.11.18 / 1.26.71.1 pair;
+what else did is in [its gate](#01118--126711-compatibility-gate--2026-12-17). Unless an entry names the 0.11.16 pair,
+it ran on the 0.11.15 / 1.26.60.6 pair, which the entries call the current pair. The gates from 0.11.16 to 0.11.18 re-ran the
 Bot smoke that covers Bot operations, Groups and scripts, but not every case below.
 
 ### Web
@@ -358,8 +416,9 @@ On the current pair:
 - 2026-11-02, one human Windows client
   ([record](https://github.com/amatouhake/endbot/blob/a02eaf7c63dbeba08c5e6c7ca638a8f3eab70926/docs/MINING_VALIDATION.md#human-windows-client-pass-2026-11-02-jst)):
   the Japanese help pages, the Find blocks form, `look` then crosshair `destroy`, and the removed spelling refused.
-- 2026-12-17, Bots only, Windows, BDS 1.26.70.3 (`scripts/raknet_spike.py --containers`): `container`, `take` and
-  `put` typed as `/bot` commands, with the Bot's slots read back from BDS:
+- 2026-12-17, Bots only, Windows, on BDS 1.26.70.3 and again on 1.26.71.1 with Endstone 0.11.18
+  (`scripts/raknet_spike.py --containers`, 107 cases each): `container`, `take` and `put` typed as `/bot` commands, with
+  the Bot's slots read back from BDS:
   - single, two adjacent, trapped, ender and two copper chests, a barrel, an undyed and a red shulker box, a hopper, a
     dispenser and a dropper;
   - a full chest, a full inventory, partial moves, renamed items and tools kept apart, and a shulker box refused inside

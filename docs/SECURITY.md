@@ -301,6 +301,17 @@ The transport is NetherNet only because BDS 1.26.70 removed RakNet. The CLI reje
 `endbot.toml`; BDS no longer has a `transport` property, and doctor rejects a contradictory legacy `transport=raknet`
 line left in `server.properties` so the operator removes it deliberately.
 
+### Public address discovery (STUN)
+
+Endstone 0.11.18 asks a public STUN server for the server's public address each time BDS starts, so that players
+outside the network can join a server behind NAT. The defaults are Google's and Cloudflare's servers, which see the
+server's public IP address. Endstone adds the setting to an existing `endstone.toml` on the next start.
+
+- To send no such request, set `server-public-ip` in `server.properties` to the address players connect to, or put an
+  empty list in `endstone.toml`: `stun-servers = []` under `[network]`.
+- With the empty list and no `server-public-ip`, players outside the network may be unable to join through NAT.
+- Bots connect over loopback and do not need it.
+
 ### What carries the trust instead
 
 Trust in this connection rests on the loopback path and on the local-bot token. A same-host process that impersonates

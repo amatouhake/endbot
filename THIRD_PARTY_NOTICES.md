@@ -28,8 +28,8 @@ Endbot prepares a modified Endstone build from:
 
 - Project: Endstone
 - Upstream: <https://github.com/EndstoneMC/endstone>
-- Tag: `v0.11.17`
-- Commit: `8504e04d2660d616a33fbe0730419e357f27d840`
+- Tag: `v0.11.18`
+- Commit: `d90d27a2add4991c5fd24c6440bf80f3bedc92e5`
 - License: Apache License 2.0
 - Copyright: The Endstone Project contributors
 

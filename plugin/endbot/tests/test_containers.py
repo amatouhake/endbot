@@ -116,6 +116,8 @@ class ContainerTests(unittest.TestCase):
              "took iron_ingot x20 from chest (asked for 32; the inventory is full)", "full"),
             ("put all into chest", {"available": 64, "reason": "full"},
              "put iron_ingot x20 into chest (the container is full)", "full"),
+            ("put all into chest", {"available": 64, "reason": "interrupted"},
+             "put iron_ingot x20 into chest (the visit ended early)", "interrupted"),
         ):
             with self.subTest(text=text, found=found):
                 result = self.run_command(text, moved=moved, movedCount=20, **found)

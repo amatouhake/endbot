@@ -114,6 +114,11 @@ def operation_argv(target, operation, parameters):
         allowed = {**required, **shape["options"]}
         if not required.keys() <= parameters.keys() or not parameters.keys() <= allowed.keys():
             continue
+        clauses = [spec["clause"] for key, spec in shape["options"].items() if key in parameters and "clause" in spec]
+        for clause in clauses:
+            # A name and a position are two ways to say one thing: `from chest from 1 2 3` is no command.
+            if clauses.count(clause) > 1:
+                raise ValueError(f"Give only one {clause}")
         tokens = list(shape["prefix"])
         # Teleport's dimension is a leading clause, unlike spawn's suffix.
         if operation == "tp" and "dimension" in parameters:

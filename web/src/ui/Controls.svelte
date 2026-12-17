@@ -5,7 +5,7 @@
   import type { Connection } from "./api";
   import { confirmDialog } from "./dialogs.svelte";
   import {
-    formShapes, modesOf, operationFields, operationParams, runsAtOnce, shownOptions, type Field, type Mode,
+    formShapes, modesOf, operationFields, operationParams, placeFields, runsAtOnce, shownOptions, type Field, type Mode,
     type Variant,
   } from "./fields";
   import FieldInput from "./FieldInput.svelte";
@@ -97,7 +97,7 @@
   const shapes = $derived(formShapes(OPERATIONS[active] ?? []));
   const shape = $derived(variant !== null ? shapes[variant] : shapes[0] && hasFields(shapes[0]) ? shapes[0] : undefined);
   const toggle = $derived(shapes.length === 1 && shapes[0].positional.length === 1 && shapes[0].positional[0][1].type === "boolean");
-  const inputs = $derived(toggle || !shape ? [] : inputsOf(shape));
+  const inputs = $derived(toggle || !shape ? [] : placeFields(inputsOf(shape), fields));
   const entityTarget = $derived(String(fields.target ?? "").trim().startsWith("@"));
   // The server paces a repeat on a block or the crosshair; an entity is clicked as often as asked.
   const paced = $derived(active === "interact" && !entityTarget && !!shape

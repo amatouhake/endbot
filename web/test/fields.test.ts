@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import registry from "../../core/src/endbot_core/operations.json";
 import {
   areaClause, choicesOf, defaultValues, filterFields, filterValues, formShapes, modesOf, operationFields,
-  operationParams, runsAtOnce, SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode,
+  operationParams, placeFields, runsAtOnce, SCRIPT_NAME, scriptFields, splitArea, storedArguments, triggerArguments, type Mode,
   type Variant,
 } from "../src/ui/fields";
 
@@ -177,6 +177,25 @@ describe("the operation forms", () => {
     expect(namesOf(shapeOf("destroy", "x", "y", "z"), null)).toEqual(["x", "y", "z", "face", "tool", "spare"]);
     expect(namesOf(shapeOf("take", "selector"), null)).toEqual(["selector", "count", "from", "fromX", "fromY", "fromZ", "area"]);
     expect(namesOf(shapeOf("craft", "item"), null)).toEqual(["item", "count", "with", "at", "atX", "atY", "atZ", "area"]);
+  });
+
+  it("takes a container or a crafting table by name or by position, not both", () => {
+    for (const [op, first, named, axis] of [["take", "selector", "from", "from"], ["put", "selector", "into", "into"],
+      ["craft", "item", "at", "at"]] as const) {
+      const all = operationFields(shapeOf(op, first), null);
+      const position = ["X", "Y", "Z"].map((letter) => `${axis}${letter}`);
+      const names = (values: Record<string, string>) => placeFields(all, values).map((field) => field.name);
+      expect(names({}), op).toEqual(all.map((field) => field.name));
+      expect(names({ [named]: "chest" }), op).toEqual(all.map((field) => field.name).filter((name) => !position.includes(name)));
+      const values = { [position[1]!]: "0", area: "within 4" };
+      expect(names(values), op).not.toContain(named);
+      expect(names(values), op).not.toContain("area");
+      expect(placeFields(all, values).filter((field) => field.required).map((field) => field.name), op)
+        .toEqual([first, ...position]);
+    }
+    // Another operation's fields stay as they are.
+    const destroy = operationFields(shapeOf("destroy", "x", "y", "z"), null);
+    expect(placeFields(destroy, { x: "1" })).toBe(destroy);
   });
 
   it("offers one form per thing to ask, not one per script spelling", () => {

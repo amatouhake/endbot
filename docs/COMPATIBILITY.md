@@ -328,9 +328,9 @@ The gates, their negative controls and what each left open are in the records as
 What people checked on earlier pairs, and what they did not. A green build never stands in for these checks. Each area
 links to the dated record of its runs, kept at the commit that last held it.
 
-No entry in this section ran on the current 0.11.18 / 1.26.71.1 pair; what did is in
-[its gate](#01118--126711-compatibility-gate--2026-12-17). Unless an entry names the 0.11.16 pair, it ran on the
-0.11.15 / 1.26.60.6 pair, which the entries call the current pair. The gates from 0.11.16 to 0.11.18 re-ran the
+Except for the container check of 2026-12-17, no entry in this section ran on the current 0.11.18 / 1.26.71.1 pair;
+what else did is in [its gate](#01118--126711-compatibility-gate--2026-12-17). Unless an entry names the 0.11.16 pair,
+it ran on the 0.11.15 / 1.26.60.6 pair, which the entries call the current pair. The gates from 0.11.16 to 0.11.18 re-ran the
 Bot smoke that covers Bot operations, Groups and scripts, but not every case below.
 
 ### Web
@@ -416,8 +416,9 @@ On the current pair:
 - 2026-11-02, one human Windows client
   ([record](https://github.com/amatouhake/endbot/blob/a02eaf7c63dbeba08c5e6c7ca638a8f3eab70926/docs/MINING_VALIDATION.md#human-windows-client-pass-2026-11-02-jst)):
   the Japanese help pages, the Find blocks form, `look` then crosshair `destroy`, and the removed spelling refused.
-- 2026-12-17, Bots only, Windows, BDS 1.26.70.3 (`scripts/raknet_spike.py --containers`): `container`, `take` and
-  `put` typed as `/bot` commands, with the Bot's slots read back from BDS:
+- 2026-12-17, Bots only, Windows, on BDS 1.26.70.3 and again on 1.26.71.1 with Endstone 0.11.18
+  (`scripts/raknet_spike.py --containers`, 107 cases each): `container`, `take` and `put` typed as `/bot` commands, with
+  the Bot's slots read back from BDS:
   - single, two adjacent, trapped, ender and two copper chests, a barrel, an undyed and a red shulker box, a hopper, a
     dispenser and a dropper;
   - a full chest, a full inventory, partial moves, renamed items and tools kept apart, and a shulker box refused inside

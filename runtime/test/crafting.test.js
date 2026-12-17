@@ -228,7 +228,11 @@ test('a craft request survives the locked protocol', () => {
 function bench ({ player = {}, table = false, answersResync = true, opens = true } = {}) {
   let stack = 900
   const server = { player: inventory(player), grid: new Map(), sent: [], crafted: [], refuse: () => false }
-  const later = (name, packet) => queueMicrotask(() => visit.handle(name, packet))
+  const later = (name, packet) => {
+    if (server.silent?.()) return
+    if (server.delay && name === 'item_stack_response') setTimeout(() => visit.handle(name, packet), server.delay)
+    else queueMicrotask(() => visit.handle(name, packet))
+  }
   const where = slot => (slot.slot_type.container_id === 'crafting_input' ? 'grid' : 'player')
   const read = slot => (where(slot) === 'grid' ? server.grid.get(slot.slot) ?? EMPTY_ITEM : server.player[slot.slot])
   const write = (slot, item) => (where(slot) === 'grid'
@@ -427,6 +431,28 @@ test('the smallest stack of a kind is used up first, which frees a slot in a ful
   const result = await server.start('minecraft:stick', 4)
   assert.deepEqual([result.made, result.reason, result.returned], [4, undefined, true])
   assert.deepEqual([server.counts()[0], server.counts()[1]], [['minecraft:oak_planks', 64], ['minecraft:stick', 4]])
+})
+
+test('a visit ends before the control connection does, however slowly BDS answers', async t => {
+  for (const { delay, silentFrom = Infinity } of [{ delay: 700 }, { delay: 900 }, { delay: 440, silentFrom: 5700 }]) {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+    const server = bench({ table: true, player: {
+      0: ['minecraft:iron_ingot', 64], 1: ['minecraft:iron_ingot', 64], 2: ['minecraft:stick', 64]
+    } })
+    server.delay = delay
+    server.silent = () => Date.now() >= silentFrom
+    let ended
+    const visit = server.start('minecraft:iron_pickaxe', 20).finally(() => { ended = Date.now() })
+    while (ended === undefined && Date.now() < 20_000) {
+      t.mock.timers.tick(10)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    const result = await visit
+    t.mock.timers.reset()
+    assert.ok(ended <= 7_600, `${delay} ms answers: ended after ${ended} ms`)
+    assert.ok(result.made >= 1 && result.made < 20 && result.reason, JSON.stringify(result))
+    assert.equal(server.sent.at(-1)[0], 'container_close')
+  }
 })
 
 test('block items keep their hashed ID, which recipes send signed', () => {

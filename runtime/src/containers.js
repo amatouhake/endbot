@@ -27,8 +27,12 @@ export function containerSlots (blockName) {
 const OPEN_TIMEOUT_MS = 2000
 const RESPONSE_TIMEOUT_MS = 1000
 const CLOSE_TIMEOUT_MS = 750
-// Opening, every move and closing must end before the control connection does (8 seconds by default).
+// The whole visit must end before the control connection does (8 seconds by default). After VISIT_TIME_MS nothing new
+// is moved or crafted, and only a crafting grid is still emptied; after REQUEST_TIME_MS no request is waited for; the
+// window has closed by END_TIME_MS.
 const VISIT_TIME_MS = 6000
+const REQUEST_TIME_MS = 7000
+const END_TIME_MS = 7500
 export const MAX_MOVE_COUNT = 54 * 64
 const PLAYER_SLOTS = 36
 
@@ -89,7 +93,8 @@ export class ContainerVisit {
   }
 
   async run (move) {
-    const deadline = Date.now() + VISIT_TIME_MS
+    this.began = Date.now()
+    const deadline = this.began + VISIT_TIME_MS
     try {
       if (this.window) await this.#close()
       this.#check()
@@ -238,7 +243,8 @@ export class ContainerVisit {
     this.#pending = { id, item }
     this.send('item_stack_request', request)
     // Even a canceled visit waits for this answer: BDS may already have moved the items.
-    const answered = await this.#until(() => this.#pending.response, RESPONSE_TIMEOUT_MS, true)
+    const answered = await this.#until(() => this.#pending.response,
+      Math.min(RESPONSE_TIMEOUT_MS, this.#left(REQUEST_TIME_MS)), true)
     const { response } = this.#pending
     this.#pending = undefined
     if (!answered) throw this.#cancelled ?? failure('The server did not answer the item move', 'timeout')
@@ -387,6 +393,8 @@ export class ContainerVisit {
     if (this.#cancelled || !this.window) return !this.container.some(filled)
     for (let slot = 0; slot < this.container.length; slot++) {
       for (let tries = 0; tries < 3 && filled(this.container[slot]); tries++) {
+        // BDS returns or drops what is left when the window closes.
+        if (this.#left(REQUEST_TIME_MS) === 0) return false
         const item = this.container[slot]
         const target = this.#destination(item, this.player, new Set())
         if (!target) return false
@@ -415,10 +423,13 @@ export class ContainerVisit {
   async #close () {
     this.closing = true
     this.send('container_close', { window_id: this.window.window_id, window_type: this.window.window_type, server: false })
-    await this.#until(() => !this.window, CLOSE_TIMEOUT_MS, true)
+    await this.#until(() => !this.window, Math.min(CLOSE_TIMEOUT_MS, this.#left(END_TIME_MS)), true)
     this.window = undefined
     this.closing = false
   }
+
+  /** Milliseconds until that point of the visit, never negative. */
+  #left (time) { return Math.max(0, this.began + time - Date.now()) }
 
   #check () { if (this.#cancelled) throw this.#cancelled }
 

@@ -128,7 +128,8 @@ contents, moves stacks with `item_stack_request`, and closes the window. The mod
   contents and keeps no ledger between visits. BDS may send them again while items move; the latest contents count.
 - One move is in flight at a time. The result counts only the moves BDS accepted, and a stack is given up after three
   refused destinations. Client request IDs are negative and odd; BDS disconnects a client that sends an even one.
-- A visit is capped at 6 seconds, inside the control request's 8. A death, teleport, dimension change, disconnect or
+- Nothing new is moved or crafted after 6 seconds of a visit. Emptying a crafting grid and closing the window may take
+  it to 7.5 seconds when BDS answers slowly, inside the control request's 8. A death, teleport, dimension change, disconnect or
   `stop` ends it.
 - `swap`, `hold` and `drop` use legacy transactions, which renumber stacks. The runtime therefore refuses them, and
   other actions, while a window is open.

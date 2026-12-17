@@ -140,6 +140,25 @@ export function runsAtOnce(shapes: Variant[]): boolean {
     && operationFields(only, null).every((field) => !field.required);
 }
 
+// A container or a crafting table is named or given by its position, never both, and an area goes with the name.
+const POSITIONS: Record<string, string[]> = {
+  from: ["fromX", "fromY", "fromZ"], into: ["intoX", "intoY", "intoZ"], at: ["atX", "atY", "atZ"],
+};
+
+/** The inputs left to fill once the place was started one way: the other way goes, and a position needs all three. */
+export function placeFields(fields: Field[], values: Record<string, any>): Field[] {
+  const filled = (name: string) => values[name] !== undefined && String(values[name]).trim() !== "";
+  for (const [named, position] of Object.entries(POSITIONS)) {
+    if (!fields.some((field) => field.name === named) || !fields.some((field) => field.name === position[0])) continue;
+    if (filled(named)) return fields.filter((field) => !position.includes(field.name));
+    if (position.some(filled)) {
+      return fields.filter((field) => field.name !== named && field.name !== "area")
+        .map((field) => (position.includes(field.name) ? { ...field, required: true } : field));
+    }
+  }
+  return fields;
+}
+
 /** The params of the typed operation a form sends. `interval` is said by its own clause, so it is no mode word. */
 export function operationParams(fields: Field[], mode: Mode | null, values: Record<string, any>): Record<string, unknown> {
   const given: Record<string, unknown> = mode && mode !== "interval" ? { mode } : {};

@@ -98,6 +98,20 @@ class PlayerNameTests(unittest.TestCase):
             operations.operation_argv("A", "rename", {"name": "Major Nelson"})
 
 
+class PlaceTests(unittest.TestCase):
+    def test_a_place_is_a_name_or_a_position_not_both(self):
+        for op, params, name, axis in (
+            ("take", {"selector": "stone"}, "chest", "from"), ("put", {"selector": "stone"}, "chest", "into"),
+            ("craft", {"item": "stick"}, "crafting_table", "at"), ("tp", {"x": 1, "y": 2, "z": 3}, "Alice", "facing"),
+        ):
+            position = {f"{axis}X": 1, f"{axis}Y": 2, f"{axis}Z": 3}
+            with self.subTest(op=op):
+                for one in ({axis: name}, position):
+                    parse_command(operations.operation_argv("A", op, {**params, **one}))
+                with self.assertRaisesRegex(ValueError, f"Give only one {axis}"):
+                    operations.operation_argv("A", op, {**params, axis: name, **position})
+
+
 class BotNameTests(unittest.TestCase):
     def test_a_bot_name_may_start_with_a_digit_as_the_runtime_allows(self):
         self.assertEqual(operations.operation_argv("2b", "status", {}), ["2b", "status"])

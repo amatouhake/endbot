@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md a0e40b5b4e3251ad9b0db45fb266cea7f22bc708 -->
+<!-- source: docs/COMMANDS.md f74e0836abd5ef1de6ad1e645e3881a752aee7cb -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド

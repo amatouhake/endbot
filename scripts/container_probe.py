@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 BOT = "RakNetSpike"
+GROUP = "#boxes"
 CONTAINERS = ("chest", "trapped_chest", "ender_chest", "barrel", "undyed_shulker_box", "red_shulker_box", "hopper",
               "dispenser", "dropper", "copper_chest", "waxed_oxidized_copper_chest")
 
@@ -240,10 +241,28 @@ def exercise_containers(output: Path, console, control, wait, report, logtext):
     fixture(blocks=[[0, 0, 2, "minecraft:air"]])
     broken = answer(offset, "put all into a chest that breaks")
     results.append({"case": "the chest breaks during a visit", "reply": broken,
-                    "ok": re.search("closed|did not answer|put stone x1728", broken) is not None})
+                    "ok": re.search(r"put stone x\d+ into chest", broken) is not None})
     setup("chest", [(1, "stone", 5)])
     case("the next visit works", "put all into chest", "put stone x5 into chest$", {})
 
+    setup("chest", [(1, "stone", 5)])
+    for command in (f"create {GROUP}", f"add {GROUP} {BOT}"):
+        console(f"botgroup {command}")
+        time.sleep(0.5)
+    for label, text, reply, left in (("put", "put all into chest", "accepted 1, failed 0", {}),
+                                     ("container", "container chest", "1: stone x5", {}),
+                                     ("take", "take all from chest", "accepted 1, failed 0", {"1": ["stone", 5]})):
+        offset = len(logtext())
+        console(f"bot {GROUP} {text}")
+        wait(f"{GROUP} {text}", lambda offset=offset, reply=reply: reply in logtext()[offset:], 15)
+        time.sleep(0.4)
+        held = state()["slots"]
+        results.append({"case": f"group: {label}", "reply": reply, "slots": held, "ok": held == left,
+                        **({} if held == left else {"expected": left})})
+    console(f"botgroup delete {GROUP}")
+
+    setup("chest", [(1, "stone", 5)])
+    case("before a reconnect", "put all into chest", "put stone x5 into chest$", {})
     control("reconnect")
     time.sleep(2)
     wait("the Bot is back", lambda: control("status")["connectionState"] == "online", 60)

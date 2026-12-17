@@ -9,7 +9,7 @@ import { attachDirectSignalling, DIRECT_SERVER_NETWORK_ID, directSignallingBase,
 import { discoverServer } from './discovery.js'
 import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-sync.js'
 import { dropPlan } from './inventory-drops.js'
-import { checkMove, containerSlots, ContainerVisit, itemFacts } from './containers.js'
+import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
   addJumpInputFlags,
@@ -725,9 +725,7 @@ export class BedrockSession extends EventEmitter {
   // Open a container, move items when `move` asks for it, and close it: one visit, like a player's.
   async visitContainer ({ blockPosition, blockRuntimeId, face, blockName, move }) {
     if (this.containerVisit) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
-    checkMove(move)
-    const slots = containerSlots(blockName)
-    if (!slots) throw new Error('Not a container Bots can use')
+    const slots = checkVisit(blockName, move)
     this.inputs?.cancelTimedUse()
     this.#releaseItemUse()
     this.facts ??= itemFacts(this.options.gameVersion)

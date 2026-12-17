@@ -57,6 +57,14 @@ export function checkMove (move) {
   }
 }
 
+/** Refuse a block or a move no visit can serve; return the stack-request name of the block's slots. */
+export function checkVisit (blockName, move) {
+  checkMove(move)
+  const slots = containerSlots(blockName)
+  if (!slots) throw new Error('Not a container Bots can use')
+  return slots
+}
+
 /**
  * One visit to a container: click it, read what BDS sends, move items, close it.
  *
@@ -166,8 +174,9 @@ export class ContainerVisit {
       const refused = new Set()
       while (left > 0 && wanted(source)) {
         if (Date.now() >= deadline) { reason = 'time'; break }
-        if (this.#cancelled) throw this.#partial(moved, this.#cancelled)
-        if (!this.near()) throw this.#partial(moved, failure('The Bot moved away from the container', 'out_of_reach'))
+        const ended = this.#cancelled ?? (this.near() ? undefined
+          : failure('The Bot moved away from the container', 'out_of_reach'))
+        if (ended) { if (!moved.size) throw ended; reason = 'interrupted'; break }
         const item = from()[source]
         const target = this.#destination(item, to(), refused)
         if (!target) { reason = refused.size ? 'refused' : 'full'; break }
@@ -177,22 +186,19 @@ export class ContainerVisit {
         try {
           accepted = await this.#place(direction, source, target.index, item, to()[target.index], amount)
         } catch (error) {
-          throw this.#partial(moved, error)
+          // What already moved stays moved, so only a visit that moved nothing is an error.
+          if (!moved.size) throw error
+          reason = 'interrupted'
+          break
         }
         if (!accepted) { refused.add(target.index); if (refused.size > 2) { reason = 'refused'; break } else continue }
         moved.set(name, (moved.get(name) ?? 0) + amount)
         left -= amount
       }
-      if (reason === 'time' || left <= 0) break
+      if (reason === 'time' || reason === 'interrupted' || left <= 0) break
     }
     return { available, moved: [...moved].map(([item, total]) => ({ item, count: total })),
       movedCount: [...moved.values()].reduce((total, value) => total + value, 0), ...(reason && { reason }) }
-  }
-
-  // What already moved stays moved, so an error part-way says how much that was.
-  #partial (moved, error) {
-    const total = [...moved.values()].reduce((sum, value) => sum + value, 0)
-    return total ? failure(`${error.message} (${total} moved before that)`, error.code) : error
   }
 
   // Stacks fill up first, then the first empty slot. Items with their own data are never merged.

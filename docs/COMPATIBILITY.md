@@ -364,10 +364,11 @@ On the current pair:
     dispenser and a dropper;
   - a full chest, a full inventory, partial moves, renamed items and tools kept apart, and a shulker box refused inside
     another;
-  - a chest covered by a block, a sneaking Bot, a chest broken during a visit, and a visit after a reconnect.
+  - a chest covered by a block, a sneaking Bot, a chest broken during a visit, and a visit after a reconnect;
+  - the same three for a Group of one Bot.
 
-  Not checked: two players at one container, a plugin that cancels the opening, the forms on a real client, and
-  enchanted or damaged items.
+  Not checked live: Luau calls, the web, the forms on a real client, two players at one container, a plugin that
+  cancels the opening, and enchanted or damaged items.
 
 On the earlier pair (`1.26.52.3`), not repeated since:
 

@@ -738,7 +738,8 @@ Example:
   dispensers and droppers. Other blocks, such as furnaces, are not clicked.
 - The reply says what really moved, after BDS accepted it: `took iron_ingot x20 from chest (asked for 32; there are no
   more)`. Moving only a part is a success that names the reason; moving nothing is an error.
-- A visit lasts at most 6 seconds. What moved before a visit ends early stays moved.
+- A visit lasts at most 6 seconds. A visit that ends early, for example because the chest breaks or the Bot dies,
+  keeps what already moved and reports it.
 - Opening a container stops movement, mining and repeated actions. Until it closes, other actions are refused with
   `Bot is using a container`; `stop` ends the visit.
 - A sneaking Bot cannot open containers; use `sneak off` first. A container that a player could not open either, such
@@ -746,6 +747,7 @@ Example:
 - Numbers are slots and `all` is a keyword; anything else is an item, so `take chest` takes the chest item.
 - In forms, **Inventory... / Containers...** has all three.
 - For a Group, `container` is a [query](#queries) and the members of `take` and `put` run one after another.
+  `/botgroup result #group` shows what each member moved.
 
 ## Blocks and entities
 

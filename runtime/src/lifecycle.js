@@ -4,6 +4,7 @@
 import { EventEmitter } from 'node:events'
 
 import { ControllerLease, InputState } from './actions.js'
+import { checkVisit } from './containers.js'
 import { botChunkRadius } from './config.js'
 import { ProfileError, validateBotName } from './profile-store.js'
 
@@ -446,6 +447,8 @@ export class BotLifecycle extends EventEmitter {
     const { profile, state } = this.#requireIdle(name)
     // A sneaking player places a block against the container instead of opening it.
     if (state.inputs.sneak) throw new Error('Bot is sneaking; sneak off opens containers')
+    // A refused request must leave what the Bot is doing alone.
+    checkVisit(blockName, move)
     const reason = 'container opened'
     for (const action of ['jump', 'attack', 'use', 'interact']) {
       state.inputs.setAction(action, 'stop', undefined, undefined, undefined, undefined, undefined, reason)

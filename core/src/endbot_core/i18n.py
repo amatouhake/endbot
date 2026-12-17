@@ -112,6 +112,7 @@ JA: dict[str, str] = {
     "the server refused the items": "サーバーが受け付けませんでした",
     "there are no more": "残りがありません",
     "it took too long": "時間がかかりすぎました",
+    "the visit ended early": "途中で終わりました",
     "the server refused the rest": "残りはサーバーが受け付けませんでした",
     "the inventory is full": "持ち物がいっぱいです",
     "the container is full": "コンテナがいっぱいです",

@@ -340,6 +340,7 @@ assert(r.ok, r.reason)
 | `not_found` | その Bot や対象がない |
 | `invalid_argument` | 要求を直す |
 | `unavailable` | 後でもう一度試す |
+| `timeout` | 時間内に答えが来なかった。操作は行われているかもしれない |
 | `conflict` | 今の Bot の状態ではできない。たとえばオフライン、名前が使用中 |
 | `not_a_target`、`out_of_reach`、`blocked`、`unbreakable` | Bot がそのブロックを狙えない。[ブロックの狙い方](#targeting-blocks)を参照。`blocked` は、届く範囲の一致するエンティティがすべてブロックに隠れているときの `attack("@...")` と `interact("@...")` のコードでもあります |
 
@@ -948,8 +949,8 @@ if r.ok then log(r.data.count .. " moved") end          -- 32 より少ないこ
 b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
 ```
 
-- `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`refused`、`time` のどれかになります。
-- 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否) のどれかです。
+- `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`refused`、`time`、`interrupted` (途中で終わった) のどれかになります。
+- 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否)、または `blocked` や `out_of_reach` のようにコンテナを使えなかった理由です。
 - Bot が続けていた入力は、`container opened` という理由で終わります。操作中のほかのアクションは `conflict` になります。
 
 オプションと入力するコマンドの対応:

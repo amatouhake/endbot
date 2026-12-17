@@ -132,26 +132,27 @@ test('a chest that does not open is reported and nothing is sent', async t => {
   assert.deepEqual(server.sent, [])
 })
 
-test('every way out closes the window and reports what moved', async t => {
-  for (const [prepare, code, message] of [
-    [server => { server.near = false }, 'out_of_reach', /moved before/],
-    [server => server.visit.cancel('The Bot died'), 'canceled', /died.*moved before/],
-    [server => { server.answer = false }, 'timeout', /moved before/]
-  ]) {
+test('a visit that ends early closes the window and reports what moved', async t => {
+  for (const prepare of [server => { server.near = false }, server => server.visit.cancel('The Bot died'),
+    server => { server.answer = false }]) {
     const server = world({ chest: { 0: [1, 5], 1: [3, 2] } })
     server.onRequest = request => {
       if (request.request_id !== -5) { queueMicrotask(() => queueMicrotask(() => prepare(server))); return }
       server.answer = false
     }
     const started = Date.now()
-    await assert.rejects(server.visit.run({ direction: 'take', selector: 'all' }), error => {
-      assert.equal(error.code, code)
-      assert.match(error.message, message)
-      return true
-    })
+    const result = await server.visit.run({ direction: 'take', selector: 'all' })
+    assert.deepEqual([result.movedCount, result.reason], [5, 'interrupted'])
     assert.ok(Date.now() - started < 3000)
     assert.equal(server.sent.at(-1)[0], 'container_close')
   }
+})
+
+test('a visit that ends before anything moved is an error', async () => {
+  const server = world({ chest: { 0: [1, 5] } })
+  server.near = false
+  await assert.rejects(server.visit.run({ direction: 'take', selector: 'all' }), { code: 'out_of_reach' })
+  assert.equal(server.sent.at(-1)[0], 'container_close')
 })
 
 test('a window BDS closes, such as a broken chest, ends the visit without another close', async () => {

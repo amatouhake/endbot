@@ -367,6 +367,7 @@ assert(r.ok, r.reason)
 | `not_found` | No such Bot or target |
 | `invalid_argument` | Fix the request |
 | `unavailable` | Try again later |
+| `timeout` | The answer did not come in time, so the operation may still have happened |
 | `conflict` | The Bot's state does not allow it now, for example offline or a name in use |
 | `not_a_target`, `out_of_reach`, `blocked`, `unbreakable` | The Bot cannot target the block; see [targeting blocks](#targeting-blocks). `blocked` is also the code of `attack("@...")` and `interact("@...")` when a block hides every matching entity in reach |
 
@@ -1065,8 +1066,10 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
 ```
 
 - `data` has `count` (how many moved), `asked`, `moved` (a list of `{item, count}`), `container`, `slots` (what the
-  container holds afterwards) and `reason` when something stayed: `missing`, `full`, `refused` or `time`.
-- Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, or `conflict` (no room, or BDS refused).
+  container holds afterwards) and `reason` when something stayed: `missing`, `full`, `refused`, `time` or
+  `interrupted` (the visit ended early).
+- Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
+  the container could not be used, such as `blocked` or `out_of_reach`.
 - The Bot's running inputs end with the reason `container opened`. Another action during the visit gets `conflict`.
 
 How options map to the typed command:

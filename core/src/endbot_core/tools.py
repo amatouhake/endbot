@@ -17,8 +17,8 @@ then prefer the hotbar, so a choice moves nothing it does not have to.
 
 The table only says which tool tier a block needs. Some blocks drop something only to Silk Touch, only to shears, or
 only to either, which the data does not record; they are listed here, so an item with Silk Touch (the plugin reports
-``"silkTouch"``) or shears counts as the only item that makes them drop. The lists follow what BDS 1.26.71.1 dropped when
-asked block by block (`scripts/raknet_spike.py --tools`, which compares them again). Leaves are not listed: a hand
+``"silkTouch"``) or shears counts as the only item that makes them drop. The lists follow what BDS 1.26.71.1 dropped
+when asked block by block (`scripts/raknet_spike.py --tools`, which compares them again). Leaves are not listed: a hand
 gets saplings from them by chance.
 
 ``spare`` counts uses a break would spend: none on a block that breaks at once, two for a sword (as a player's
@@ -37,8 +37,8 @@ SLOWER_TICKS = 1
 HOTBAR = range(1, 10)
 INVENTORY = range(1, 37)
 SHEARS = "minecraft:shears"
-# Blocks that drop nothing unless broken with Silk Touch. Tinted glass and the chemistry set's hard glass drop themselves
-# to any item, and coral blocks need a pickaxe instead.
+# Blocks that drop nothing unless broken with Silk Touch. Tinted glass and the chemistry set's hard glass drop
+# themselves to any item, and coral blocks need a pickaxe instead.
 SILK_TOUCH_ONLY = frozenset(
     {f"minecraft:{name}" for name in (
         "ice", "packed_ice", "blue_ice", "brittle_ice", "bee_nest", "turtle_egg", "chiseled_bookshelf", "mushroom_stem",

@@ -718,6 +718,14 @@ is written, and running the same command again finishes it. The `stores` doctor 
 What each update needs beyond `endbot update`. A BDS change means `endbot update` moves BDS with a [backup](#backups);
 back up `worlds/` first, because rolling back would put an older BDS in front of a world the newer one has saved.
 
+**0.9.1 to 0.10.0**
+
+- Endstone, BDS, `endbot.toml`, the stores and the web protocol are unchanged.
+- The web keeps working, but the fields for containers, crafting and the tool to use appear only after
+  `endbot web deploy`. `endbot update` runs that deploy too when you give it the API token.
+- `endbot update --rollback` is enough to go back to 0.9.1. `--backup-worlds` copies nothing on this update, because it
+  acts only when BDS moves; stop the instance and copy `worlds/` yourself if you want a copy.
+
 **0.9.0 to 0.9.1**
 
 - Moves to Endstone `0.11.18+endbot.1` and BDS `1.26.71.1`. The protocol stays `2259`. `endbot update` moves BDS with a

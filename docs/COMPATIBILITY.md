@@ -81,6 +81,7 @@ Not run on this pair:
 | Release | Gate and achievement observation | Release pass |
 | --- | --- | --- |
 | 0.9.1 | The gate above and its Dry Spell observation, on `0.9.1-rc.1` | The [release notes](https://github.com/amatouhake/endbot/releases/tag/v0.9.1) say what was run on the release files |
+| 0.10.0 | The same gate; the pair did not change, so the achievement was not repeated | The [release notes](https://github.com/amatouhake/endbot/releases/tag/v0.10.0) say what was run on the release files |
 
 ## Previous validated baseline: 0.11.17 / 1.26.70.3
 
@@ -427,8 +428,7 @@ On the current pair:
   - the same three for a Group of one Bot;
   - with Endstone 0.11.18 only, each of the three once from a Luau script.
 
-  Not checked live: the web, the forms on a real client, two players at one container, a plugin that
-  cancels the opening, and enchanted or damaged items.
+  Not checked live: a plugin that cancels the opening, and enchanted or damaged items.
 - `craft`, with `scripts/raknet_spike.py --crafting` through `/bot`, with BDS reporting what the Bot then held: 147
   cases, all as expected.
   - The Bot's own 2x2 grid and a crafting table, rounding up, running out, a batch of 64 crafts, a full inventory, and
@@ -442,7 +442,18 @@ On the current pair:
   Of the 2695 crafting-table recipes BDS sent, the runtime reads 2635. The rest have several outputs, or an output with
   its own data such as a banner or a firework star.
 
-  Not checked live: the web, the forms on a real client, and most recipes one by one.
+  Not checked live: most recipes one by one.
+- 2026-12-18, one person with a Windows client, on `0.10.0-rc.2` and BDS 1.26.71.1, all as expected:
+  - the forms to look into a chest, take and put items, with the person holding the same chest open and seeing the count
+    change at once;
+  - the craft form with an ingredient named, refused without a table for a pickaxe, and at a crafting table;
+  - `hold best for stone`, `destroy stone tool best` and `destroy continuous count 5 tool best spare 10`;
+  - `take` and `craft ... with` for a Group of two Bots;
+  - on the web, taking, putting and crafting, the fields for the tool and the place, the Japanese labels, and a phone's
+    width.
+
+  A Group member without the items was counted as a missing Bot profile in the summary. That was fixed afterwards
+  ([#376](https://github.com/amatouhake/endbot/pull/376)), with unit tests only.
 
 On the earlier pair (`1.26.52.3`), not repeated since:
 

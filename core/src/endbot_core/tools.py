@@ -15,9 +15,11 @@ the least durability when new (a hand, an empty slot or any item that takes no d
 durability left. A diamond pickaxe is not worn on stone a stone pickaxe breaks as fast. Ties keep the held slot,
 then prefer the hotbar, so a choice moves nothing it does not have to.
 
-The table only says which tool tier a block needs. A few blocks drop themselves only to Silk Touch or to shears and
-drop nothing otherwise, which the data does not record; they are listed here by hand, so an item with Silk Touch
-(the plugin reports ``"silkTouch"``) or shears counts as the only item that makes them drop.
+The table only says which tool tier a block needs. Some blocks drop something only to Silk Touch, only to shears, or
+only to either, which the data does not record; they are listed here, so an item with Silk Touch (the plugin reports
+``"silkTouch"``) or shears counts as the only item that makes them drop. The lists follow what BDS 1.26.71.1 dropped when
+asked block by block (`scripts/raknet_spike.py --tools`, which compares them again). Leaves are not listed: a hand
+gets saplings from them by chance.
 
 ``spare`` counts uses a break would spend: none on a block that breaks at once, two for a sword (as a player's
 sword wears on blocks), one for any other damageable item; shears spend one on every block.
@@ -35,13 +37,27 @@ SLOWER_TICKS = 1
 HOTBAR = range(1, 10)
 INVENTORY = range(1, 37)
 SHEARS = "minecraft:shears"
-# Blocks that drop nothing unless broken with Silk Touch (tinted glass drops itself to any tool).
+# Blocks that drop nothing unless broken with Silk Touch. Tinted glass and the chemistry set's hard glass drop themselves
+# to any item, and coral blocks need a pickaxe instead.
 SILK_TOUCH_ONLY = frozenset(
-    {f"minecraft:{name}" for name in ("ice", "packed_ice", "blue_ice", "bee_nest", "turtle_egg")}
-    | {name for name in BLOCKS if name.endswith(("glass", "glass_pane")) and name != "minecraft:tinted_glass"}
+    {f"minecraft:{name}" for name in (
+        "ice", "packed_ice", "blue_ice", "brittle_ice", "bee_nest", "turtle_egg", "chiseled_bookshelf", "mushroom_stem",
+        "small_amethyst_bud", "medium_amethyst_bud", "large_amethyst_bud",
+        "sculk", "sculk_catalyst", "sculk_sensor", "sculk_shrieker", "calibrated_sculk_sensor",
+    )}
+    | {name for name in BLOCKS if name.endswith(("glass", "glass_pane"))
+       and name != "minecraft:tinted_glass" and not name.startswith("minecraft:hard_")}
+    | {name for name in BLOCKS if name.endswith(("_coral", "_coral_fan", "_coral_wall_fan"))}
+    | {name for name in BLOCKS if name.startswith("minecraft:infested_")}
 )
 # Blocks that drop nothing unless broken with shears.
-SHEARS_ONLY = frozenset(f"minecraft:{name}" for name in ("glow_lichen", "vine", "seagrass"))
+SHEARS_ONLY = frozenset(
+    f"minecraft:{name}" for name in ("glow_lichen", "vine", "seagrass", "nether_sprouts", "small_dripleaf_block")
+)
+# Blocks that drop nothing unless broken with shears or Silk Touch.
+SHEARS_OR_SILK_TOUCH = frozenset(
+    f"minecraft:{name}" for name in ("hanging_roots", "pale_hanging_moss", "bush", "short_dry_grass", "tall_dry_grass")
+)
 
 
 @dataclass(frozen=True)
@@ -75,6 +91,8 @@ def break_ticks(
         drops = silk_touch
     elif block_type in SHEARS_ONLY:
         drops = item == SHEARS
+    elif block_type in SHEARS_OR_SILK_TOUCH:
+        drops = silk_touch or item == SHEARS
     if hardness == 0:
         return 0, drops
     speed = MATERIALS.get(material, {}).get(item) if material is not None else None

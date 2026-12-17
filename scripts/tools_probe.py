@@ -10,6 +10,7 @@ The sweep asks BDS itself what each block of the table drops to a hand, to a Sil
 import json
 import os
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -178,13 +179,21 @@ def drop_list_errors(drops: dict) -> list[str]:
         asked = {"hand": (None, False), "silk": ("minecraft:diamond_pickaxe", True), "shears": (tools.SHEARS, False)}
         said = {kind: tools.break_ticks(name, item, 0, silk)[1] for kind, (item, silk) in asked.items()}
         real = {kind: bool(found[kind]) for kind in KINDS}
-        # A block that never drops anything is the same choice either way.
-        if said != real and any(real.values()):
+        if not any(real.values()):
+            continue  # Nothing makes it drop, so no choice gets it wrong.
+        listed = not all(said.values())
+        # An unlisted block may miss every roll of a chance drop. Only a hand matters there, and leaves are known for it.
+        chance = not listed and (real["hand"] or "_leaves" in name)
+        if said != real and not chance:
             wrong.append(f"{name}: table {said}, BDS {real}")
     return wrong
 
 
 def exercise_tools(output: Path, console, wait, report, logtext):
+    # The smoke may run from a bundle's Python, which has an installed endbot_core of its own.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core/src"))
+    for name in [name for name in sys.modules if name.split(".")[0] == "endbot_core"]:
+        del sys.modules[name]
     from endbot_core.tool_table import BLOCKS
 
     results = report["tools"] = []

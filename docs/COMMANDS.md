@@ -671,12 +671,13 @@ instead, such as `hold best for oak_log`.
 - Items that make the block drop come first. Among those no more than one tick slower than the fastest, it takes the
   cheapest: the least durability when new (a hand, a block or any item without durability counts as none), then the
   least durability left. A diamond pickaxe is not worn on stone that a stone pickaxe breaks as fast.
-- Glass, ice, packed and blue ice, bee nests and turtle eggs drop only to an item with Silk Touch, and glow lichen,
-  vines and seagrass only to shears, so those items come first there.
+- Some blocks drop something only to an item with Silk Touch (glass, ice, sculk, coral, amethyst buds, infested stone,
+  bee nests, turtle eggs), only to shears (vines, glow lichen, seagrass, nether sprouts, small dripleaf) or only to
+  either (bushes, dry grass, hanging roots, pale hanging moss), so those items come first there.
 - An empty hotbar slot stands for a bare hand. A tie keeps the selected slot, then prefers the hotbar.
 - `spare <uses>` never wears a tool below that many uses left, so it is not broken. A break spends one use, two
-  with a sword, and none on a block that breaks at once, except with shears. With every item left out and no empty hotbar slot, it is
-  an error.
+  with a sword, and none on a block that breaks at once, except with shears. With every item left out and no empty
+  hotbar slot, it is an error.
 - Holding works as `hold <item>`: a hotbar slot is selected, a main slot swaps into the selected hotbar slot.
 - A block Endbot has no break data for (see [the tool table](COMPATIBILITY.md#tool-table)) keeps the held item.
 - Haste, Mining Fatigue, water and standing in the air slow every item alike, so they do not change the choice.

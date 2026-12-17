@@ -100,17 +100,25 @@ class ChoiceTests(unittest.TestCase):
     def test_silk_touch_and_shears_blocks_drop_only_to_those_items(self):
         silk = tool(1, "iron_pickaxe", maximum=IRON, silk_touch=1)
         plain = tool(3, "stone_pickaxe", maximum=STONE)
-        for block in ("glass", "red_stained_glass_pane", "ice", "blue_ice"):
+        for block in ("glass", "red_stained_glass_pane", "ice", "blue_ice", "sculk", "large_amethyst_bud", "tube_coral",
+                      "dead_fire_coral_wall_fan", "infested_stone", "chiseled_bookshelf", "bush"):
             choice = tools.choose(block, [silk, plain], held=3)
             self.assertEqual((choice.slot, choice.drops), (1, True), block)
         # Without Silk Touch nothing drops, so the cheapest item, a hand, breaks it.
         self.assertEqual(tools.choose("glass", [plain], held=3), tools.Choice(1, None, 9, False, False))
-        self.assertTrue(tools.break_ticks("tinted_glass", None)[1])
+        for block in ("tinted_glass", "hard_glass", "hard_red_stained_glass_pane", "oak_leaves", "mangrove_roots"):
+            self.assertTrue(tools.break_ticks(block, None)[1], block)
         shears = tool(2, "shears", maximum=238)
         axe = tool(4, "golden_axe", maximum=32)
-        for block in ("glow_lichen", "vine", "seagrass"):
+        for block in ("glow_lichen", "vine", "seagrass", "nether_sprouts", "hanging_roots", "short_dry_grass"):
             choice = tools.choose(block, [axe, shears], held=4)
             self.assertEqual((choice.item, choice.drops), ("minecraft:shears", True), block)
+
+    def test_the_special_drop_lists_name_blocks_of_the_table(self):
+        for names in (tools.SILK_TOUCH_ONLY, tools.SHEARS_ONLY, tools.SHEARS_OR_SILK_TOUCH):
+            for name in names:
+                self.assertIn(name, BLOCKS)
+                self.assertIsNone(BLOCKS[name][2], name)  # a block with its own tool tier is not listed here
 
     def test_spare_counts_two_uses_for_a_sword_and_none_for_an_instant_block(self):
         self.assertEqual(tools.wear("bamboo", "minecraft:wooden_sword"), 2)

@@ -572,11 +572,15 @@ On a new BDS version:
 
 1. Regenerate the table after the runtime's minecraft-data moves, and read the diff: new blocks, changed hardness,
    new tool tiers.
-2. In game, with a Bot, check a few blocks against what BDS does: `hold best for stone` with a wooden and a diamond
-   pickaxe (wooden is chosen), `obsidian` (only diamond or netherite), `oak_log` with an axe, `dirt` with a shovel,
-   `oak_leaves` (no tool spent), and one block new in that version.
+2. Run `python scripts/raknet_spike.py --tools`. A Bot runs `hold best` and `destroy ... tool auto` on a real BDS, and
+   BDS is asked what each block without a tool tier drops to a hand, to Silk Touch and to shears. A difference from
+   the lists in `core/src/endbot_core/tools.py` fails the run and is named in the report.
 3. A block missing from the table keeps the held item, so a gap costs a slower choice, never a wrong break: BDS still
    decides break time, drops and durability.
+
+Checked on 2026-12-17, Bots only, Windows, BDS 1.26.71.1: ten `hold best` cases (tiers, swaps, Efficiency, Silk Touch,
+`spare`), four `tool auto` cases including a loop that changes tools between blocks, and the drops of 912 blocks. Not
+checked: real break times against the predicted ones, the forms on a real client, and the web.
 
 Platform coverage:
 

@@ -442,6 +442,22 @@
     ],
     "hold": [
       {
+        "positional": [],
+        "options": {
+          "block": {
+            "type": "string",
+            "clause": "for"
+          },
+          "spare": {
+            "type": "integer",
+            "clause": "spare"
+          }
+        },
+        "prefix": [
+          "best"
+        ]
+      },
+      {
         "positional": [
           [
             "item",
@@ -691,6 +707,17 @@
             "type": "integer",
             "clause": "count"
           },
+          "tool": {
+            "type": "string",
+            "choices": [
+              "auto"
+            ],
+            "clause": "tool"
+          },
+          "spare": {
+            "type": "integer",
+            "clause": "spare"
+          },
           "area": {
             "type": "area"
           }
@@ -729,6 +756,17 @@
               "west",
               "east"
             ]
+          },
+          "tool": {
+            "type": "string",
+            "choices": [
+              "auto"
+            ],
+            "clause": "tool"
+          },
+          "spare": {
+            "type": "integer",
+            "clause": "spare"
           }
         },
         "prefix": []
@@ -768,7 +806,19 @@
             }
           ]
         ],
-        "options": {},
+        "options": {
+          "tool": {
+            "type": "string",
+            "choices": [
+              "auto"
+            ],
+            "clause": "tool"
+          },
+          "spare": {
+            "type": "integer",
+            "clause": "spare"
+          }
+        },
         "prefix": []
       },
       {
@@ -796,6 +846,17 @@
           "count": {
             "type": "integer",
             "clause": "count"
+          },
+          "tool": {
+            "type": "string",
+            "choices": [
+              "auto"
+            ],
+            "clause": "tool"
+          },
+          "spare": {
+            "type": "integer",
+            "clause": "spare"
           },
           "area": {
             "type": "area"

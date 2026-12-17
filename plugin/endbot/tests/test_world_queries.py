@@ -406,6 +406,28 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(item_summary(pickaxe)["durability"], {"remaining": 210, "max": 250})
         stone = SimpleNamespace(type=SimpleNamespace(id="minecraft:stone", max_durability=0), amount=3, item_meta=None)
         self.assertNotIn("durability", item_summary(stone))
+        self.assertNotIn("efficiency", item_summary(pickaxe))  # a meta without enchantment reads stays plain
+
+    def test_item_summary_reports_efficiency_for_tool_choice(self):
+        from endstone_endbot.inventory_sync import item_summary
+
+        def meta(levels):
+            return SimpleNamespace(damage=0, get_enchant_level=lambda key: levels.get(key, 0))
+
+        tool = SimpleNamespace(id="minecraft:diamond_pickaxe", max_durability=1561)
+        enchanted = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:efficiency": 3}))
+        self.assertEqual(item_summary(enchanted)["efficiency"], 3)
+        plain = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:unbreaking": 2}))
+        self.assertNotIn("efficiency", item_summary(plain))
+        self.assertNotIn("silkTouch", item_summary(plain))
+        silky = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:silk_touch": 1}))
+        self.assertEqual(item_summary(silky)["silkTouch"], 1)
+
+        def broken(key):
+            raise RuntimeError("unreadable enchantment")
+
+        odd = SimpleNamespace(type=tool, amount=1, item_meta=SimpleNamespace(damage=0, get_enchant_level=broken))
+        self.assertEqual(item_summary(odd)["durability"], {"remaining": 1561, "max": 1561})
 
     def test_entity_details_and_hotbar_items(self):
         class Control:

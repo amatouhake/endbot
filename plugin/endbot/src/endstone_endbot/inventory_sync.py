@@ -44,13 +44,31 @@ def inventory_snapshot(player) -> list[dict]:
 
 
 def item_summary(item) -> dict:
-    """Name and count, plus remaining/max durability for damageable items."""
+    """Name and count, plus remaining/max durability for damageable items and their Efficiency and Silk Touch levels,
+    which the Bot's tool choice (`hold best`, `destroy ... tool auto`) weighs."""
     summary = {"name": item.type.id, "count": item.amount}
     maximum = int(getattr(item.type, "max_durability", 0) or 0)
     if maximum > 0:
         damage = int(item.item_meta.damage) if item.item_meta is not None else 0
         summary["durability"] = {"remaining": max(0, maximum - damage), "max": maximum}
+        efficiency = _enchant_level(item, "minecraft:efficiency")
+        if efficiency > 0:
+            summary["efficiency"] = efficiency
+        silk_touch = _enchant_level(item, "minecraft:silk_touch")
+        if silk_touch > 0:
+            summary["silkTouch"] = silk_touch
     return summary
+
+
+def _enchant_level(item, enchantment: str) -> int:
+    meta = getattr(item, "item_meta", None)
+    level = getattr(meta, "get_enchant_level", None)
+    if level is None:
+        return 0
+    try:
+        return max(0, int(level(enchantment) or 0))
+    except Exception:  # noqa: BLE001 - an odd enchantment must not stop the whole observation
+        return 0
 
 
 def typed_nbt(tag):

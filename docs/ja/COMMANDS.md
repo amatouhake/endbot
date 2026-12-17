@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 4bf1791f214943ca9137f8ca073aba834e8fafdc -->
+<!-- source: docs/COMMANDS.md 6e05d947060e441cc5560b43fb9be4c367911015 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -608,6 +608,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 ```text
 /bot <name> swap <a> <b>
 /bot <name> hold <item>
+/bot <name> hold best [for <block type>] [spare <uses>]
 ```
 
 `swap <a> <b>` は、スロット 1–36 の 2 つのスタック全体を交換します。
@@ -623,6 +624,22 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - アイテムがないときは、指定した ID を示して報告します。
 
 返事は結果ではなく要求を伝えます。例: `hold diamond_pickaxe: ホットバー 3 の選択を要求しました`、`hold diamond_pickaxe: スロット 14 からホットバー 1 への移動を要求しました`。
+
+<a id="holding-the-best-tool"></a>
+#### いちばん合う道具を持つ
+
+`hold best` は、Bot が見ているブロックをいちばんうまく壊せるアイテムを持ちます。`hold best for <block type>` なら、`hold best for oak_log` のようにブロックの種類を指定します。
+
+- Endbot は、インベントリの各アイテムで壊すのにかかる時間を、効率強化のレベルも含めて、プレイヤーのクライアントが予測するのと同じ方法で計算します。
+- ブロックがドロップするアイテムを優先します。その中で最速から 1 tick 以内のものから、いちばん安いものを選びます。まず新品のときの耐久値が小さいもの (素手、ブロック、耐久値のないアイテムは 0 とみなします)、次に残りの耐久値が小さいものです。石のツルハシで同じ速さで壊せる石に、ダイヤモンドのツルハシは使いません。
+- ホットバーの空きスロットは素手として扱います。同じなら選択中のスロットを残し、次にホットバーを優先します。
+- 決まったアイテムでしかドロップしないブロックでは、そのアイテムを優先します。シルクタッチ付きのアイテムだけのもの (ガラス、氷、スカルク、サンゴ、アメジストの芽、虫食い石、ハチの巣、カメの卵)、ハサミだけのもの (ツタ、ヒカリゴケ、海草、ネザースプラウト、小さなドリップリーフ)、そのどちらかのもの (茂み、枯れた草、垂れ根、垂れ下がったペールモス) があります。
+- `spare <uses>` は、壊した後に残りの使用回数がその数を下回る道具を使わないので、道具が壊れません。1 回壊すと 1 回、剣なら 2 回使い、すぐに壊れるブロックではハサミ以外は使いません。すべてのアイテムが外れて、ホットバーに空きもなければエラーです。
+- 持ち方は `hold <item>` と同じです。ホットバーのスロットなら選択し、メインのスロットなら選択中のホットバーのスロットと入れ替えます。
+- Endbot が壊すデータを持っていないブロック ([道具の表](../COMPATIBILITY.md#tool-table)を参照) では、今持っているアイテムのままです。
+- 採掘速度上昇、採掘速度低下、水中、空中にいることは、どのアイテムも同じだけ遅くするので、選び方は変わりません。
+
+返事は選んだものと予測した時間を伝えます。例: `hold best for stone: スロット 14 の stone_pickaxe をホットバー 1 に移しました (約 12 ティック)`。実際に壊れる時間とドロップは、これまでどおり BDS が決めます。
 
 フォームでは、**インベントリ... / アイテムを手に持つ (hold)...** がアイテム ID を受け付け、**スロットを交換する (swap)...** には 1-36 のドロップダウンが 2 つあります。どちらも、アイテムの接頭辞も含めて、入力したときの形のコマンドを表示します。グループを対象にしても swap と hold を使えます。
 
@@ -872,6 +889,7 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 /bot <name> destroy count <blocks>
 /bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
+/bot <name> destroy ... tool auto [spare <uses>]
 ```
 
 | 書き方 | 掘るもの |
@@ -900,10 +918,20 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 <a id="before-you-start"></a>
 #### 始める前に
 
-- 先に `hotbar` で道具を選んでください。採掘は歩きも道具の選択もしません。
+- 先に `hotbar` で道具を選ぶか、`tool auto` を付けてください ([下記](#choosing-the-tool))。採掘は歩きません。
 - 開始時に、移動、攻撃、アイテムの使用の入力はクリアされます。
 - 相対座標は Bot から測ります。サーバーコンソールからのコマンドでも同じです。
 - 面は `interact` と同じ名前を使います。
+
+<a id="choosing-the-tool"></a>
+#### 道具を選ぶ
+
+`tool auto` は、ブロックを壊す前に、[`hold best`](#holding-the-best-tool) と同じようにいちばん合うアイテムを持ちます。何かを壊す書き方ならどれにも付けられます: `destroy tool auto`、`destroy <x> <y> <z> tool auto`、`destroy oak_log tool auto`、`destroy continuous count 64 tool auto spare 10`。
+
+- 連続採掘は新しいブロックごとに選び直すので、石、土、原木と続けば道具を持ち替えながら掘ります。壊している途中のブロックは道具を変えません。
+- `spare <uses>` は、`hold best` と同じく、傷んだ道具を残します。持つものがなくなると、1 ブロックの採掘は断られ、連続採掘はメッセージを出して終わります。
+- Endbot が壊すデータを持っていないブロックでは、今持っているアイテムのままです。
+- アイテムを変えると、持っているアイテムが変わったときと同じくブロックを壊し直すので、持ち替えは最初の一撃の前に行われます。
 
 <a id="what-counts-as-in-the-way"></a>
 #### さえぎるものの扱い
@@ -1251,12 +1279,14 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice hotbar <1-9>
 /bot Alice swap <a> <b>
 /bot Alice hold <item>
+/bot Alice hold best [for <block type>] [spare <uses>]
 /bot Alice interact [<x> <y> <z> [face] | <block type> [within <area>] [except <area>] | @<type|id|nearest>]
 /bot Alice interact [<target>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice attack @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
+/bot Alice destroy ... tool auto [spare <uses>]
 /bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target

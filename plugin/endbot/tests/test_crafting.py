@@ -67,6 +67,11 @@ class CraftTests(unittest.TestCase):
                                                       "blockType": "minecraft:crafting_table"}),
             ("craft iron_pickaxe at crafting_table within 4", {"item": "minecraft:iron_pickaxe",
                                                                "blockType": "minecraft:crafting_table", "area": area}),
+            ("craft stick 4 with Birch_Planks", {"item": "minecraft:stick", "count": 4,
+                                                 "with": "minecraft:birch_planks"}),
+            ("craft chest at crafting_table with oak_planks within 4", {
+                "item": "minecraft:chest", "with": "minecraft:oak_planks", "blockType": "minecraft:crafting_table",
+                "area": area}),
         ):
             with self.subTest(text=text):
                 self.assertEqual(parse_command(["Alice", *text.split()]).parameters, expected)
@@ -76,7 +81,8 @@ class CraftTests(unittest.TestCase):
     def test_refused_input_is_localized(self):
         for text in ("craft", "craft stick 0", "craft stick 2305", "craft stick at", "craft stick within 4",
                      "craft stick 4 5", "craft st@ck", "craft stick at @cow", "craft stick at 1 2",
-                     "craft stick at 1 2 3 within 4"):
+                     "craft stick at 1 2 3 within 4", "craft stick with", "craft stick with at crafting_table",
+                     "craft stick with b@d", "craft stick with oak_planks with birch_planks", "craft with oak_planks"):
             with self.subTest(text=text), self.assertRaises(ValueError) as caught:
                 parse_command(["Alice", *text.split()])
             if hasattr(caught.exception, "template"):
@@ -92,6 +98,13 @@ class CraftTests(unittest.TestCase):
         self.assertEqual(self.sent(), {"name": "Alice", "item": "minecraft:stick", "count": 4})
         self.assertEqual(result.data["made"], 4)
         self.assertNotIn("craftingTable", result.data)
+        self.run_command("craft stick with birch_planks", made=4)
+        self.assertEqual(self.sent(), {"name": "Alice", "item": "minecraft:stick", "with": "minecraft:birch_planks"})
+        for language, text in (("en", "No crafting recipe makes stick with dirt"),
+                               ("ja", "dirt を使って stick を作るレシピはありません")):
+            refused = self.run_command("craft stick with dirt", language, made=0, reason="not_an_ingredient")
+            self.assertEqual((refused.accepted, refused.code), (False, "invalid_argument"))
+            self.assertIn(text, refused.message)
         self.assertTrue(self.run_command("craft stick 4", "ja", made=4).message.endswith("stick を 4 個作りました"))
 
     def test_a_crafting_table_is_found_and_clicked(self):
@@ -156,14 +169,16 @@ class CraftTests(unittest.TestCase):
         for name in ("Alice", "#miners"):
             actions = buttons(forms.bot_screen(forms.BotView(name, "", {"connectionState": "online"}), "Steve"), 2)
             for response, expected in (
-                ('["Stick", "", ""]', (name, "craft", "stick")),
-                ('["stick", "8", ""]', (name, "craft", "stick", "8")),
-                ('["iron_pickaxe", "", "crafting_table within 4"]',
+                ('["Stick", "", "", ""]', (name, "craft", "stick")),
+                ('["stick", "8", "birch_planks", ""]', (name, "craft", "stick", "8", "with", "birch_planks")),
+                ('["iron_pickaxe", "", "", "crafting_table within 4"]',
                  (name, "craft", "iron_pickaxe", "at", "crafting_table", "within", "4")),
             ):
                 command, = forms.modal_commands(actions["Craft..."].screen, response)
                 self.assertEqual(command, expected)
                 parse_command(list(command))
+            with self.assertRaises(forms.FormResponseError):
+                forms.modal_commands(actions["Craft..."].screen, '["stick", "", "birch_planks 64", ""]')
 
     def test_a_group_crafts_one_member_at_a_time(self):
         class Members(GroupControl):

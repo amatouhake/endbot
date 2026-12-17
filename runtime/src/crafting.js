@@ -24,8 +24,11 @@ export function craftingStation (blockName) {
   return String(blockName).replace(/^minecraft:/, '') === 'crafting_table' ? 'crafting_table' : undefined
 }
 
-export function checkCraft ({ item, count } = {}, blockName) {
+export function checkCraft ({ item, count, with: ingredient } = {}, blockName) {
   if (typeof item !== 'string' || !ITEM_NAME.test(item)) throw new Error('Invalid item to craft')
+  if (ingredient !== undefined && (typeof ingredient !== 'string' || !ITEM_NAME.test(ingredient))) {
+    throw new Error('Invalid ingredient')
+  }
   if (count !== undefined && (!Number.isSafeInteger(count) || count < 1 || count > MAX_CRAFT_COUNT)) {
     throw new Error(`Craft count must be an integer from 1 to ${MAX_CRAFT_COUNT}`)
   }
@@ -111,6 +114,24 @@ export function readRecipes (packet, itemName) {
   return book
 }
 
+/**
+ * The recipes that can use `ingredient`, with every cell whose tag takes it narrowed to that item. Cells that cannot
+ * take it keep what they accept, so a campfire made with oak logs still takes either coal.
+ */
+export function recipesWith (recipes, ingredient) {
+  if (ingredient === undefined) return recipes
+  return recipes.flatMap(recipe => {
+    let used = false
+    const cells = recipe.cells.map(cell => {
+      if (cell?.name === ingredient) used = true
+      if (cell?.tag === undefined || !tagHas(cell.tag, ingredient)) return cell
+      used = true
+      return { name: ingredient, metadata: ANY_METADATA, count: cell.count }
+    })
+    return used ? [{ ...recipe, cells }] : []
+  })
+}
+
 export function fits (recipe, grid) {
   return recipe.shaped ? recipe.width <= grid.width && recipe.height <= grid.width
     : recipe.cells.filter(Boolean).length <= grid.width * grid.width
@@ -165,7 +186,8 @@ function assign (cells, inventory, batch, itemName, stackSize) {
     used.push(kind.item)
     let wanted = need
     const sources = []
-    for (const index of kind.slots) {
+    // Small stacks go first: one that is used up leaves its slot to the output.
+    for (const index of [...kind.slots].sort((a, b) => left[a] - left[b])) {
       const take = Math.min(left[index], wanted)
       if (!take) continue
       sources.push({ index, count: take })
@@ -211,13 +233,14 @@ export function craftsFor (recipe, count) {
 
 /**
  * Pick the recipe for `count` of `item`. Of those that fit the grid, the one the inventory can make most of wins,
- * counting refills of the grid,
- * then the lower priority BDS gave it. `reason` explains an empty choice: no recipe, a 3x3 recipe in the 2x2, or not
+ * counting refills of the grid, then the lower priority BDS gave it. `ingredient` names one item the craft must use. `reason` explains an empty choice: no recipe, a 3x3 recipe in the 2x2, or not
  * enough ingredients for even one craft.
  */
-export function chooseRecipe (book, item, grid, inventory, itemName, stackSize, count) {
-  const recipes = book.get(item) ?? []
-  if (!recipes.length) return { reason: 'no_recipe' }
+export function chooseRecipe (book, item, grid, inventory, itemName, stackSize, count, ingredient) {
+  const known = book.get(item) ?? []
+  if (!known.length) return { reason: 'no_recipe' }
+  const recipes = recipesWith(known, ingredient)
+  if (!recipes.length) return { reason: 'not_an_ingredient' }
   const fitting = recipes.filter(recipe => fits(recipe, grid))
   if (!fitting.length) return { reason: 'needs_crafting_table' }
   const ranked = fitting.map(recipe => ({

@@ -785,6 +785,7 @@ Craft items from what the Bot carries, in its own 2x2 grid or at a crafting tabl
 /bot <name> craft <item> [count]
 /bot <name> craft <item> [count] at <x> <y> <z>
 /bot <name> craft <item> [count] at crafting_table [within <area>] [except <area>]
+/bot <name> craft ... with <item>
 ```
 
 Example:
@@ -793,6 +794,7 @@ Example:
 /bot Alice craft stick 4
 /bot Alice craft oak_planks 16
 /bot Alice craft iron_pickaxe at crafting_table
+/bot Alice craft stick 4 with birch_planks
 ```
 
 - Without `at`, the Bot uses the 2x2 grid of its own inventory, as a player does with the inventory open. Recipes
@@ -802,9 +804,12 @@ Example:
 - The Bot uses the recipes BDS sends when it joins, so they match the server's version. Only `minecraft:` items can be
   crafted for now: recipes that make or take an add-on's own items are skipped. Where a recipe takes any planks, logs,
   wool and so on, the Bot picks what it carries, keeping to one kind where it can.
+- `with` names one ingredient to use. Only recipes that can take it are used, and wherever it fits, nothing else is
+  taken: `craft stick 4 with birch_planks` leaves other planks alone and stops when the birch planks run out. Other
+  ingredients are chosen as usual, so a campfire made `with spruce_log` takes coal or charcoal.
 - The reply says what was made, after BDS accepted it: `crafted stick x4`, or `crafted stick x4 (asked for 8; the
   ingredients ran out)`. Making only a part is a success that names the reason.
-- Nothing made is an error: `No crafting recipe makes <item>`, `<item> needs a crafting table: add at crafting_table`,
+- Nothing made is an error: `No crafting recipe makes <item>`, `No crafting recipe makes <item> with <ingredient>`, `<item> needs a crafting table: add at crafting_table`,
   or `Not enough ingredients for <item>: one craft takes ...` with what one craft needs.
 - The crafted items go into the inventory. What stays in the grid when the visit ends goes back too, and the Bot stops
   early (`the inventory is full`) rather than fill the room those ingredients need. If something still cannot go
@@ -813,7 +818,8 @@ Example:
 - Like a container, crafting is one visit of at most 6 seconds that stops movement, mining and repeated actions
   first. A sneaking Bot cannot use a crafting table. Furnaces, smithing tables, stonecutters and other stations are
   not used.
-- In forms, **Inventory... / Craft...** asks for the item, the count and, optionally, the crafting table.
+- In forms, **Inventory... / Craft...** asks for the item, the count and, optionally, the ingredient to use and the
+  crafting table.
 - For a Group, the members craft one after another; `/botgroup result #group` shows what each made.
 
 ## Blocks and entities
@@ -995,7 +1001,8 @@ Break blocks with ordinary Survival mining: hold left-click on a block, or keep 
 /bot <name> destroy count <blocks>
 /bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
-/bot <name> destroy ... tool auto [spare <uses>]
+/bot <name> destroy ... tool best [spare <uses>]
+/bot <name> destroy ... tool <item> [spare <uses>]
 ```
 
 | Form | What it mines |
@@ -1024,22 +1031,25 @@ is no `interval` mode, because `continuous` already waits for the next block.
 
 #### Before you start
 
-- Select the tool with `hotbar` first, or add `tool auto` ([below](#choosing-the-tool)); mining does not walk.
+- Select the tool with `hotbar` first, or add `tool best` or `tool <item>` ([below](#choosing-the-tool)); mining does not walk.
 - Starting clears movement, attack and item-use inputs.
 - Relative coordinates are measured from the Bot, also for commands from the server console.
 - A face uses the same names as `interact`.
 
 #### Choosing the tool
 
-`tool auto` holds the best item for the block before it is broken, as [`hold best`](#holding-the-best-tool) does.
-It goes with every form that breaks something: `destroy tool auto`, `destroy <x> <y> <z> tool auto`,
-`destroy oak_log tool auto`, `destroy continuous count 64 tool auto spare 10`.
+`tool best` holds the best item for the block before it is broken, as [`hold best`](#holding-the-best-tool) does.
+`tool <item>` holds that item instead, such as `destroy stone tool iron_pickaxe`. Both go with every form that breaks
+something: `destroy tool best`, `destroy <x> <y> <z> tool best`, `destroy oak_log tool stone_axe`,
+`destroy continuous count 64 tool best spare 10`.
 
 - A continuous loop picks again for every new block, so a loop that meets stone, then dirt, then a log changes tools
   as it goes. A block that is still breaking keeps its tool.
 - `spare <uses>` keeps worn tools, as for `hold best`. When nothing is left to hold, a
   single block is refused and a loop ends with a message.
-- A block Endbot has no break data for keeps the held item.
+- With `tool <item>`, several stacks of the item are chosen among as `hold best` would. Without any, or with only worn
+  ones that `spare` keeps, a single block is refused and a loop ends; no other tool takes its place.
+- With `tool best`, a block Endbot has no break data for keeps the held item.
 - Changing the item restarts the block, as any change of the held item does, so the switch happens before the first
   hit.
 
@@ -1420,7 +1430,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
-/bot Alice destroy ... tool auto [spare <uses>]
+/bot Alice destroy ... tool best|<item> [spare <uses>]
 /bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target
@@ -1437,7 +1447,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
-/bot Alice craft <item> [count] [at <x> <y> <z> | at crafting_table [within <area>]]
+/bot Alice craft <item> [count] [with <item>] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop
 ```
 

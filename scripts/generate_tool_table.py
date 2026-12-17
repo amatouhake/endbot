@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the core's block and tool table for `hold best` and `destroy ... tool auto` from minecraft-data.
+"""Generate the core's block and tool table for `hold best` and `destroy ... tool best` from minecraft-data.
 
 The table is committed; regenerate it whenever the runtime's protocol data (`gameVersion` in
 `runtime/src/config.js`) or `runtime/package-lock.json`'s minecraft-data moves, as with the plugin's block table:

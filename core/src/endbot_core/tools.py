@@ -1,4 +1,4 @@
-"""Which item in a Bot's inventory breaks a block best (`hold best`, `destroy ... tool auto`).
+"""Which item in a Bot's inventory breaks a block best (`hold best`, `destroy ... tool best`).
 
 A pure choice over the generated table (``tool_table``) and an inventory as the plugin reads it
 (``{"slot": "3", "name": ..., "count": ..., "durability": {"remaining", "max"}, "efficiency": n}``).
@@ -117,15 +117,20 @@ def _slot(entry) -> int | None:
     return int(label) if label.isascii() and label.isdecimal() and int(label) in INVENTORY else None
 
 
-def choose(block_type: str, slots: list[dict], held: int, spare: int | None = None) -> Choice | None:
+def choose(
+    block_type: str, slots: list[dict], held: int, spare: int | None = None, only: str | None = None
+) -> Choice | None:
     """The best slot for ``block_type``, or None when the block is not in the table (keep what is held).
 
     ``slots`` is the plugin's inventory list; ``held`` the selected hotbar slot (1-9). With ``spare``, a tool with
     fewer than that many uses left after this break is not taken, so it is not broken; an empty hotbar slot is taken
     in its place, and LookupError says there is none.
+
+    ``only`` names the one item to choose among, never a bare hand. LookupError then says that no such item is left,
+    and a block missing from the table takes the first one.
     """
     block_type = _block_type(block_type)
-    if block_type not in BLOCKS:
+    if block_type not in BLOCKS and only is None:
         return None
     candidates = []  # (sort key, Choice)
     occupied = set()
@@ -134,23 +139,28 @@ def choose(block_type: str, slots: list[dict], held: int, spare: int | None = No
         if slot is None or int(entry.get("count") or 0) <= 0:
             continue
         occupied.add(slot)
+        if only is not None and entry["name"] != only:
+            continue
         durability = entry.get("durability") or {}
         maximum, remaining = int(durability.get("max") or 0), int(durability.get("remaining") or 0)
-        if maximum and spare is not None and remaining - wear(block_type, entry["name"]) < spare:
+        uses = wear(block_type, entry["name"]) if block_type in BLOCKS else 1
+        if maximum and spare is not None and remaining - uses < spare:
             continue
         efficiency = int(entry.get("efficiency") or 0)
-        ticks, drops = break_ticks(block_type, entry["name"], efficiency, bool(entry.get("silkTouch")))
+        ticks, drops = (break_ticks(block_type, entry["name"], efficiency, bool(entry.get("silkTouch")))
+                        if block_type in BLOCKS else (0, True))
         choice = Choice(slot, entry["name"], ticks, drops, slot == held)
         candidates.append(((maximum, remaining if maximum else 0), choice))
-    ticks, drops = break_ticks(block_type, None)
-    for slot in HOTBAR:
-        if slot not in occupied:
-            candidates.append(((0, 0), Choice(slot, None, ticks, drops, slot == held)))
-            break  # one empty slot stands for a bare hand; the held one first, below, when it is empty
-    if held in HOTBAR and held not in occupied:
-        candidates.append(((0, 0), Choice(held, None, ticks, drops, True)))
+    if only is None:
+        ticks, drops = break_ticks(block_type, None)
+        for slot in HOTBAR:
+            if slot not in occupied:
+                candidates.append(((0, 0), Choice(slot, None, ticks, drops, slot == held)))
+                break  # one empty slot stands for a bare hand; the held one first, below, when it is empty
+        if held in HOTBAR and held not in occupied:
+            candidates.append(((0, 0), Choice(held, None, ticks, drops, True)))
     if not candidates:
-        raise LookupError("every item is a tool spare keeps, and no hotbar slot is empty")
+        raise LookupError("no item is left to hold")
     if any(choice.drops for _, choice in candidates):
         candidates = [(key, choice) for key, choice in candidates if choice.drops]
     fastest = min(choice.ticks for _, choice in candidates)

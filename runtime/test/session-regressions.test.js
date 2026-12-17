@@ -838,7 +838,8 @@ test('crafting reads the recipes BDS sends and refuses what no recipe or grid ca
     output: [{ network_id: output, count: 1, metadata: 0, block_runtime_id: 0, extra: { has_nbt: 0 } }],
     block: 'crafting_table', priority: 0, network_id: networkId })
   client.emit('crafting_data', { shaped_recipes: [
-    recipe('minecraft:stick', 7, 1, 2, [cell('minecraft:oak_planks'), cell('minecraft:oak_planks')], 1),
+    recipe('minecraft:stick', 7, 1, 2, [cell('minecraft:oak_planks'),
+      { type: 'valid', descriptor_type: 'item_tag', tag: 'minecraft:planks', count: 1 }], 1),
     recipe('minecraft:iron_pickaxe', 8, 3, 3, Array(9).fill(cell('minecraft:stick')), 2)
   ], shapeless_recipes: [] })
   assert.deepEqual([...session.recipes.keys()], ['minecraft:stick', 'minecraft:iron_pickaxe'])
@@ -846,5 +847,8 @@ test('crafting reads the recipes BDS sends and refuses what no recipe or grid ca
   assert.equal((await session.craft({ item: 'minecraft:oak_planks' })).reason, 'no_recipe')
   assert.deepEqual(await session.craft({ item: 'minecraft:iron_pickaxe', count: 2 }),
     { item: 'minecraft:iron_pickaxe', wanted: 2, made: 0, crafts: 0, reason: 'needs_crafting_table' })
+  assert.equal((await session.craft({ item: 'minecraft:stick', with: 'minecraft:coal' })).reason, 'not_an_ingredient')
+  assert.equal((await session.craft({ item: 'minecraft:stick', with: 'minecraft:brich_planks' })).reason,
+    'not_an_ingredient')
   assert.equal(queued.length, 0)
 })

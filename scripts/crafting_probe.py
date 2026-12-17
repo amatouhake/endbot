@@ -129,10 +129,27 @@ def exercise_crafting(output: Path, console, control, wait, report, logtext):
         for member in members:
             setup([(member, count), *others], "crafting_table")
             case(f"{tag}: {member}", f"craft {made} at crafting_table", rf"crafted {made} x\d+$")
+    # `with` takes the named ingredient only, also when another one could make more.
+    both = [("oak_planks", 64), ("birch_planks", 2)]
+    setup(both)
+    case("with one kind of planks", "craft stick 8 with birch_planks",
+         r"crafted stick x4 \(asked for 8; the ingredients ran out\)$", {"oak_planks": 64, "stick": 4})
+    case("with what ran out", "craft stick with birch_planks", "one craft takes birch_planks x2",
+         {"oak_planks": 64, "stick": 4})
+    case("with no ingredient of it", "craft stick with dirt", "No crafting recipe makes stick with dirt$")
+    setup([("oak_planks", 2), ("bamboo", 2)])
+    case("with another recipe's ingredient", "craft stick with bamboo", r"crafted stick x\d+$",
+         {"oak_planks": 2, "stick": 1})
+    setup([("oak_log", 3), ("spruce_log", 3), ("stick", 3), ("charcoal", 1)], "crafting_table")
+    case("with one of two tags", "craft campfire with spruce_log at crafting_table", "crafted campfire x1$",
+         {"oak_log": 3, "campfire": 1})
     # A full inventory: the output takes the slot the ingredients leave.
     setup([("oak_log", 1)] + [("cobblestone", 64)] * 35)
     case("full inventory, one log", "craft oak_planks", "crafted oak_planks x4$",
          {"oak_planks": 4, "cobblestone": 35 * 64})
+    setup([("oak_planks", 64), ("oak_planks", 2)] + [("cobblestone", 64)] * 34)
+    case("full inventory, a small stack frees a slot", "craft stick", "crafted stick x4$",
+         {"oak_planks": 64, "stick": 4, "cobblestone": 34 * 64})
     setup([("oak_log", 2)] + [("cobblestone", 64)] * 35)
     case("full inventory, no room", "craft oak_planks", "the inventory is full", {"oak_log": 2, "cobblestone": 35 * 64})
     # The ordinary transactions must know the slots a craft changed.

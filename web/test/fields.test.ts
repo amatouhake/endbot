@@ -167,7 +167,7 @@ describe("the operation forms", () => {
     // `destroy` has no interval, and its block type takes once and stop as the bare command does.
     for (const item of [shapeOf("destroy"), shapeOf("destroy", "type")]) {
       expect(modesOf(item)).toEqual(["once", "continuous", "stop"]);
-      // tool auto picks the item for each block; spare keeps worn tools (hold best's choice).
+      // tool best picks the item for each block; spare keeps worn tools (hold best's choice).
       expect(namesOf(item, "once").filter((name) => !["type", "area"].includes(name))).toEqual(["tool", "spare"]);
       expect(namesOf(item, "continuous").filter((name) => name !== "type"))
         .toEqual(["ticks", "count", "tool", "spare", "area"]);
@@ -176,7 +176,7 @@ describe("the operation forms", () => {
     expect(modesOf(shapeOf("destroy", "x", "y", "z"))).toEqual([]);
     expect(namesOf(shapeOf("destroy", "x", "y", "z"), null)).toEqual(["x", "y", "z", "face", "tool", "spare"]);
     expect(namesOf(shapeOf("take", "selector"), null)).toEqual(["selector", "count", "from", "fromX", "fromY", "fromZ", "area"]);
-    expect(namesOf(shapeOf("craft", "item"), null)).toEqual(["item", "count", "at", "atX", "atY", "atZ", "area"]);
+    expect(namesOf(shapeOf("craft", "item"), null)).toEqual(["item", "count", "with", "at", "atX", "atY", "atZ", "area"]);
   });
 
   it("offers one form per thing to ask, not one per script spelling", () => {

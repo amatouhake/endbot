@@ -128,8 +128,8 @@ JA: dict[str, str] = {
         "count は作る個数で、1回分に満たない分は切り上げます。省略すると1回分です。",
     "Any planks or logs a recipe takes are chosen from the inventory. The reply says what was made.":
         "どの木材でもよい材料は持ち物から選びます。返答は実際に作れた個数です。",
-    "Use craft <item> [count] [at <x> <y> <z>|crafting_table [within <area>]]":
-        "craft <item> [count] [at <x> <y> <z>|crafting_table [within <area>]] を使用してください",
+    "Use craft <item> [count] [with <item>] [at <x> <y> <z>|crafting_table [within <area>]]":
+        "craft <item> [count] [with <item>] [at <x> <y> <z>|crafting_table [within <area>]] を使用してください",
     "An area needs a crafting table's block type": "範囲は crafting_table と一緒に指定してください",
     "{block} is not a crafting table": "{block} は作業台ではありません",
     "Not a crafting table": "作業台ではありません",
@@ -138,6 +138,10 @@ JA: dict[str, str] = {
     "The server did not send the inventory": "サーバーが持ち物を送ってきませんでした",
     "The server has not sent its recipes": "サーバーからレシピがまだ届いていません",
     "The Bot moved away from the crafting table": "Bot が作業台から離れました",
+    "with names an ingredient to use: craft stick 4 with birch_planks takes no other planks.":
+        "with で使う材料を指定します。craft stick 4 with birch_planks は、ほかの板材を使いません。",
+    "Ingredient to use (optional)": "使う材料 (省略可)",
+    "No crafting recipe makes {item} with {ingredient}": "{ingredient} を使って {item} を作るレシピはありません",
     "No crafting recipe makes {item}": "{item} を作るクラフトのレシピはありません",
     "{item} needs a crafting table: add at crafting_table":
         "{item} には作業台が必要です。at crafting_table を付けてください",
@@ -187,16 +191,18 @@ JA: dict[str, str] = {
     "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.":
         "spare を付けると、壊した後の残りの耐久値がその回数を下回る道具は使いません。"
         "Endbot が知らないブロックでは持ち替えません。",
-    "tool auto holds the best item for each block first, as hold best does; spare keeps worn tools.":
-        "tool auto を付けると、ブロックごとに hold best と同じ選び方で持ち替えてから壊します。"
-        "spare で傷んだ道具を残せます。",
+    "tool best holds the best item for each block first, as hold best does; tool <item> holds that item.":
+        "tool best を付けると、ブロックごとに hold best と同じ選び方で持ち替えてから壊します。"
+        "tool <item> はそのアイテムを持ちます。",
+    "spare keeps worn tools, with either.": "どちらも spare で傷んだ道具を残せます。",
+    "Every {item} would drop below {spare} uses left": "どの {item} も残り耐久が {spare} を下回ります",
     "Use hold best [for <block type>] [spare <uses>]":
         "hold best [for <ブロックの種類>] [spare <回数>] を使用してください",
-    "Use destroy ... tool auto [spare <uses>]": "destroy ... tool auto [spare <回数>] を使用してください",
-    "spare keeps worn tools only with tool auto; use destroy ... tool auto spare <uses>":
-        "spare は tool auto と一緒に使います。destroy ... tool auto spare <回数> を使用してください",
-    "destroy stop ends mining; tool auto goes with a destroy that breaks blocks":
-        "destroy stop は採掘を止めます。tool auto はブロックを壊す destroy に付けてください",
+    "Use destroy ... tool best|<item> [spare <uses>]": "destroy ... tool best|<item> [spare <回数>] を使用してください",
+    "spare keeps worn tools only with tool; use destroy ... tool best spare <uses>":
+        "spare は tool と一緒に使います。destroy ... tool best spare <回数> を使用してください",
+    "destroy stop ends mining; tool goes with a destroy that breaks blocks":
+        "destroy stop は採掘を止めます。tool はブロックを壊す destroy に付けてください",
     "No block in sight; use hold best for <block type>":
         "見ている先にブロックがありません。hold best for <ブロックの種類> を使用してください",
     "No item to hold for {block}: every tool would drop below {spare} uses left and the hotbar is full":

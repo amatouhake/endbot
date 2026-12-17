@@ -1,4 +1,4 @@
-"""Choosing and holding the item that breaks a block best (`hold best`, `destroy ... tool auto`)."""
+"""Choosing and holding the item that breaks a block best (`hold best`, `destroy ... tool best`)."""
 
 import unittest
 
@@ -141,6 +141,17 @@ class ChoiceTests(unittest.TestCase):
         self.assertIsNone(tools.choose("minecraft:bedrock", [tool(1, "diamond_pickaxe", maximum=DIAMOND)], held=1))
         self.assertIsNone(tools.choose("example:modded_ore", [], held=1))
 
+    def test_one_item_is_chosen_among_its_own_stacks_only(self):
+        axe = "minecraft:iron_axe"
+        slots = [tool(1, "stone_pickaxe", maximum=STONE), tool(2, "iron_axe", maximum=IRON),
+                 tool(15, "iron_axe", remaining=10, maximum=IRON)]
+        self.assertEqual(tools.choose("stone", slots, held=1, only=axe).slot, 15)
+        self.assertEqual(tools.choose("stone", slots, held=1, spare=10, only=axe).slot, 2)
+        self.assertEqual(tools.choose("example:ore", slots, held=1, only=axe).item, axe)
+        for spare, only in ((None, "minecraft:iron_shovel"), (IRON, axe)):
+            with self.subTest(only=only), self.assertRaises(LookupError):
+                tools.choose("stone", slots, held=1, spare=spare, only=only)
+
     def test_equipment_and_odd_slots_are_not_chosen(self):
         slots = [{"slot": "offhand", "name": "minecraft:diamond_pickaxe", "count": 1}, tool(1, "dirt"),
                  {"slot": "37", "name": "minecraft:diamond_pickaxe", "count": 1}]
@@ -157,7 +168,7 @@ class ParseTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(CommandSyntaxError):
                 parse_command(["A", "hold", "best", *bad])
 
-    def test_tool_auto_rides_on_every_destroy_that_breaks(self):
+    def test_tool_rides_on_every_destroy_that_breaks(self):
         cases = {
             "": {},
             "1 64 2 up": {"coordinates": [1.0, 64.0, 2.0], "face": 1},
@@ -166,11 +177,14 @@ class ParseTests(unittest.TestCase):
         }
         for words, expected in cases.items():
             with self.subTest(words=words):
-                command = parse_command(["A", "destroy", *words.split(), "tool", "auto", "spare", "3"])
-                self.assertEqual(command.parameters, {**expected, "toolChoice": "auto", "spare": 3})
-        within = parse_command(["A", "destroy", "stone", "tool", "auto", "within", "6"]).parameters
-        self.assertEqual((within["blockType"], within["toolChoice"]), ("minecraft:stone", "auto"))
-        for bad in ("stop tool auto", "spare 3", "tool", "tool manual", "tool auto tool auto"):
+                command = parse_command(["A", "destroy", *words.split(), "tool", "best", "spare", "3"])
+                self.assertEqual(command.parameters, {**expected, "toolChoice": "best", "spare": 3})
+        within = parse_command(["A", "destroy", "stone", "tool", "best", "within", "6"]).parameters
+        self.assertEqual((within["blockType"], within["toolChoice"]), ("minecraft:stone", "best"))
+        for typed in ("Diamond_Pickaxe", "minecraft:diamond_pickaxe"):
+            command = parse_command(["A", "destroy", "stone", "tool", typed])
+            self.assertEqual(command.parameters["toolChoice"], "minecraft:diamond_pickaxe")
+        for bad in ("stop tool best", "spare 3", "tool", "tool b@d", "tool best tool best"):
             with self.subTest(bad=bad), self.assertRaises(CommandSyntaxError):
                 parse_command(["A", "destroy", *bad.split()])
 
@@ -225,8 +239,8 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(result.accepted)
         self.assertIn("would drop below 2 uses left", result.message)
 
-    def test_destroy_tool_auto_holds_the_tool_before_it_starts_breaking(self):
-        self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "auto"])
+    def test_destroy_tool_best_holds_the_tool_before_it_starts_breaking(self):
+        self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "best"])
         methods = [call[0] for call in self.requests("swap", "hotbar", "mine")]
         self.assertEqual(methods, ["swap", "mine"])
         self.control.calls.clear()
@@ -234,7 +248,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual([call[0] for call in self.requests("swap", "hotbar", "mine")], ["mine"])
 
     def test_a_continuous_loop_picks_again_for_every_new_block_and_forgets_on_stop(self):
-        self.service.execute(["Alice", "destroy", "continuous", "tool", "auto", "spare", "5"])
+        self.service.execute(["Alice", "destroy", "continuous", "tool", "best", "spare", "5"])
         self.control.calls.clear()
         self.service.poll_mining(lambda _: True)
         self.assertEqual([call[0] for call in self.requests("swap", "hotbar", "mine")], ["swap", "mine"])
@@ -248,10 +262,30 @@ class ServiceTests(unittest.TestCase):
         self.service.execute(["Alice", "destroy", "stop"])
         self.assertEqual(self.service._mining_tools, {})
 
-    def test_a_loop_without_tool_auto_never_switches(self):
+    def test_a_loop_without_tool_never_switches(self):
         self.service.execute(["Alice", "destroy", "continuous"])
         self.service.poll_mining(lambda _: True)
         self.assertEqual(self.requests("swap", "hotbar"), [])
+
+
+    def test_destroy_with_one_item_holds_it_or_is_refused(self):
+        self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "dirt"])
+        self.assertEqual([call[0] for call in self.requests("hotbar", "mine")], ["hotbar", "mine"])
+        for words, text in ((("iron_axe",), "No iron_axe in the inventory"),
+                            (("diamond_pickaxe", "spare", "9000"), "Every diamond_pickaxe would drop below 9000")):
+            self.control.calls.clear()
+            result = self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", *words])
+            self.assertFalse(result.accepted)
+            self.assertIn(text, result.message)
+            self.assertEqual(self.requests("swap", "hotbar", "mine"), [])
+
+    def test_a_loop_with_one_item_ends_when_it_is_gone(self):
+        self.service.execute(["Alice", "destroy", "continuous", "tool", "dirt"])
+        self.service.poll_mining(lambda _: True)
+        self.assertEqual(self.requests("hotbar"), [("hotbar", {"name": "Alice", "slot": 2})])
+        self.slots = self.slots[:1]
+        self.service.poll_mining(lambda _: True)
+        self.assertEqual(self.service._mining_tools, {})
 
 
 class ErrorTypeTests(unittest.TestCase):

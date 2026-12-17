@@ -1350,7 +1350,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--aim", action="store_true",
                         help="record where looks and crosshair attacks land, and repeating interact and use count")
     parser.add_argument("--tools", action="store_true",
-                        help="validate `hold best` and `destroy ... tool auto`, and the drop lists against BDS")
+                        help="validate `hold best` and `destroy ... tool best`, and the drop lists against BDS")
     parser.add_argument("--containers", action="store_true",
                         help="look into containers, take and put through /bot commands, with BDS slot observations")
     parser.add_argument("--crafting", action="store_true",

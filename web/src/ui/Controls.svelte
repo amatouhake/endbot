@@ -41,6 +41,8 @@
   const CONTAINER_FIELDS = new Set(["from", "into"]);
   // `craft ... at` names a crafting table; without it the Bot uses its own 2x2 grid.
   const TABLE_FIELDS = new Set(["at"]);
+  // `destroy ... tool` takes best or an item, and `craft ... with` an ingredient.
+  const ITEM_HINTS: Record<string, string> = { tool: "best, iron_pickaxe", with: "oak_planks" };
   // Asked again before running, as the in-game menu asks. Each says what it does: a forgotten Bot cannot be brought
   // back from here, and one taken offline can.
   const CONFIRM = new Set(["forget", "despawn"]);
@@ -131,7 +133,8 @@
     return operationFields(item, modeOf(item), entityTarget)
       .map((field) => (field.name === "target" ? { ...field, placeholder: targetHint() }
         : CONTAINER_FIELDS.has(field.name) ? { ...field, label: "container", placeholder: t("containerHint") }
-        : TABLE_FIELDS.has(field.name) ? { ...field, label: "crafting table", placeholder: t("craftingTableHint") } : field));
+        : TABLE_FIELDS.has(field.name) ? { ...field, label: "crafting table", placeholder: t("craftingTableHint") }
+        : field.name in ITEM_HINTS ? { ...field, placeholder: ITEM_HINTS[field.name] } : field));
   }
 
   function requiredOf(field: Field): boolean {

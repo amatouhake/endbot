@@ -29,7 +29,7 @@ KNOWN_CAPABILITIES = BASIC_CAPABILITIES | DECLARED_CAPABILITIES
 STRINGS = {"target": "@zombie", "type": "oak_log", "name": "Bob", "direction": "forward", "item": "torch",
            "dimension": "nether", "facing": "Alice", "topic": "move", "face": "up", "selector": "dirt",
            "gamertag": "Alice", "block": "stone", "from": "chest", "into": "barrel",
-           "at": "crafting_table"}
+           "at": "crafting_table", "with": "oak_planks", "tool": "iron_axe"}
 SAMPLES = {
     "number": (90, 12.5, -3),
     "integer": (20, 1),

@@ -146,6 +146,7 @@ contents, moves stacks with `item_stack_request`, and closes the window. The mod
   their items. A tag the runtime does not know matches nothing, so such a recipe is skipped, not guessed.
 - The runtime picks a recipe that the grid fits and the inventory can pay for, preferring one that makes the most
   of what was asked, counting refills of the grid. Recipes that make or take items outside `minecraft:` are skipped.
+  `with` leaves only the recipes that can take the named item, and narrows every tag that takes it to that item.
 - It places the ingredients from the inventory into the crafting slots with `place`, then sends one request per
   craft: `craft_recipe`, `results_deprecated`, a `consume` for each ingredient cell, and a `place` of the output from
   the created-output slot into the inventory. A batch fills the grid once and repeats the craft; no cell holds more

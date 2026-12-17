@@ -10,7 +10,7 @@ import { discoverServer } from './discovery.js'
 import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-sync.js'
 import { dropPlan } from './inventory-drops.js'
 import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
-import { checkCraft, fits, GRIDS, readRecipes } from './crafting.js'
+import { checkCraft, fits, GRIDS, readRecipes, recipesWith } from './crafting.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
   addJumpInputFlags,
@@ -740,21 +740,25 @@ export class BedrockSession extends EventEmitter {
     }, move)
   }
 
-  // Craft `count` of `item` in the Bot's own 2x2 grid, or at the crafting table when a block is given.
-  async craft ({ item, count = 1, blockPosition, blockRuntimeId, face, blockName }) {
+  // Craft `count` of `item` in the Bot's own 2x2 grid, or at the crafting table when a block is given. `with` names
+  // one ingredient the craft must use.
+  async craft ({ item, count = 1, with: ingredient, blockPosition, blockRuntimeId, face, blockName }) {
     if (this.containerVisit) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
-    const station = checkCraft({ item, count }, blockName)
+    const station = checkCraft({ item, count, with: ingredient }, blockName)
     if (!this.recipes) throw Object.assign(new Error('The server has not sent its recipes'), { code: 'blocked' })
     const grid = GRIDS[station]
     // What no visit can make is answered without opening anything.
-    const recipes = this.recipes.get(item) ?? []
+    const known = this.recipes.get(item) ?? []
+    // The tag rules go by name, so a mistyped `brich_planks` would pass for planks.
+    const recipes = ingredient && !this.itemPalette.has(ingredient) ? [] : recipesWith(known, ingredient)
     const nothing = reason => ({ item, wanted: count, made: 0, crafts: 0, reason })
-    if (!recipes.length) return nothing('no_recipe')
+    if (!known.length) return nothing('no_recipe')
+    if (!recipes.length) return nothing('not_an_ingredient')
     if (!recipes.some(recipe => fits(recipe, grid))) return nothing('needs_crafting_table')
     const center = blockPosition && { x: blockPosition[0] + 0.5, y: blockPosition[1] + 0.5, z: blockPosition[2] + 0.5 }
     return this.#visit({
       slots: 'crafting_input',
-      craft: { book: this.recipes, grid, item, count },
+      craft: { book: this.recipes, grid, item, count, ingredient },
       resync: () => this.client.queue('inventory_transaction', createResyncTransaction()),
       click: () => (center
         ? this.interactBlock({ blockPosition, blockRuntimeId, face })

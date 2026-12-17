@@ -248,7 +248,7 @@ export class ContainerVisit {
   // Open the grid, choose the recipe from what the inventory holds now, and craft one at a time until the count is
   // made or something runs out. Whatever is left in the grid goes back before the window closes.
   async #craftVisit (deadline) {
-    const { book, grid, item, count } = this.craft
+    const { book, grid, item, count, ingredient } = this.craft
     const kind = grid.windowType === 'inventory' ? 'inventory' : 'crafting table'
     if (!await this.#until(() => this.window, OPEN_TIMEOUT_MS)) throw failure(`The ${kind} did not open`, 'blocked')
     if (this.window.window_type !== grid.windowType) throw failure(`The ${kind} did not open`, 'blocked')
@@ -260,7 +260,7 @@ export class ContainerVisit {
     }
     this.container = Array.from({ length: CREATED_OUTPUT_SLOT + 1 }, () => EMPTY_ITEM)
     const stackSize = name => this.facts(name).stackSize
-    const chosen = chooseRecipe(book, item, grid, this.player, this.itemName, stackSize, count)
+    const chosen = chooseRecipe(book, item, grid, this.player, this.itemName, stackSize, count, ingredient)
     if (!chosen.recipe) {
       return { item, wanted: count, made: 0, crafts: 0, reason: chosen.reason, ...(chosen.needs && { needs: chosen.needs }) }
     }

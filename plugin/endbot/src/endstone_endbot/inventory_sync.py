@@ -45,7 +45,7 @@ def inventory_snapshot(player) -> list[dict]:
 
 def item_summary(item) -> dict:
     """Name and count, plus remaining/max durability for damageable items and their Efficiency and Silk Touch levels,
-    which the Bot's tool choice (`hold best`, `destroy ... tool auto`) weighs."""
+    which the Bot's tool choice (`hold best`, `destroy ... tool best`) weighs."""
     summary = {"name": item.type.id, "count": item.amount}
     maximum = int(getattr(item.type, "max_durability", 0) or 0)
     if maximum > 0:

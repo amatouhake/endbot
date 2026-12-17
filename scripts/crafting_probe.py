@@ -147,6 +147,9 @@ def exercise_crafting(output: Path, console, control, wait, report, logtext):
     setup([("oak_log", 1)] + [("cobblestone", 64)] * 35)
     case("full inventory, one log", "craft oak_planks", "crafted oak_planks x4$",
          {"oak_planks": 4, "cobblestone": 35 * 64})
+    setup([("oak_planks", 64), ("oak_planks", 2)] + [("cobblestone", 64)] * 34)
+    case("full inventory, a small stack frees a slot", "craft stick", "crafted stick x4$",
+         {"oak_planks": 64, "stick": 4, "cobblestone": 34 * 64})
     setup([("oak_log", 2)] + [("cobblestone", 64)] * 35)
     case("full inventory, no room", "craft oak_planks", "the inventory is full", {"oak_log": 2, "cobblestone": 35 * 64})
     # The ordinary transactions must know the slots a craft changed.

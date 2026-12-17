@@ -186,7 +186,8 @@ function assign (cells, inventory, batch, itemName, stackSize) {
     used.push(kind.item)
     let wanted = need
     const sources = []
-    for (const index of kind.slots) {
+    // Small stacks go first: one that is used up leaves its slot to the output.
+    for (const index of [...kind.slots].sort((a, b) => left[a] - left[b])) {
       const take = Math.min(left[index], wanted)
       if (!take) continue
       sources.push({ index, count: take })

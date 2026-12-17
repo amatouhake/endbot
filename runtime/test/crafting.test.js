@@ -420,6 +420,15 @@ test('a smaller batch is taken when a large one would leave no room in a full in
   assert.equal(none.sent.filter(([name]) => name === 'item_stack_request').length, 0)
 })
 
+test('the smallest stack of a kind is used up first, which frees a slot in a full inventory', async () => {
+  const given = { 0: ['minecraft:oak_planks', 64], 1: ['minecraft:oak_planks', 2] }
+  for (let slot = 2; slot < 36; slot++) given[slot] = ['minecraft:cobblestone', 64]
+  const server = bench({ player: given })
+  const result = await server.start('minecraft:stick', 4)
+  assert.deepEqual([result.made, result.reason, result.returned], [4, undefined, true])
+  assert.deepEqual([server.counts()[0], server.counts()[1]], [['minecraft:oak_planks', 64], ['minecraft:stick', 4]])
+})
+
 test('block items keep their hashed ID, which recipes send signed', () => {
   const book = readRecipes({ shaped_recipes: [shaped('t', 5, 1, 1, [byName('minecraft:coal')],
     { ...output('minecraft:torch', 4), block_runtime_id: -5 })] }, itemName)

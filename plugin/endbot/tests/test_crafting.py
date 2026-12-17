@@ -177,6 +177,8 @@ class CraftTests(unittest.TestCase):
                 command, = forms.modal_commands(actions["Craft..."].screen, response)
                 self.assertEqual(command, expected)
                 parse_command(list(command))
+            with self.assertRaises(forms.FormResponseError):
+                forms.modal_commands(actions["Craft..."].screen, '["stick", "", "birch_planks 64", ""]')
 
     def test_a_group_crafts_one_member_at_a_time(self):
         class Members(GroupControl):

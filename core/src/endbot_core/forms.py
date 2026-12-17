@@ -902,10 +902,11 @@ def container_screen(name: str, lang: str = "en") -> ActionScreen:
 def craft_modal(name: str, lang: str = "en") -> ModalScreen:
     """``/bot <name> craft <item> [count] [with <item>] [at ...]``: a blank place is the Bot's own 2x2 grid."""
     def build(values):
-        item, count = _text(values[0]).lower(), _text(values[1])
-        if not re.fullmatch(r"(?:minecraft:)?[a-z0-9_./-]+", item):
-            raise FormResponseError("Enter one item identifier")
-        return ((name, "craft", item, *((count,) if count else ()), *_optional(values[2], "with"),
+        item, count, ingredient = _text(values[0]).lower(), _text(values[1]), _text(values[2]).lower()
+        for given in (item, *((ingredient,) if ingredient else ())):
+            if not re.fullmatch(r"(?:minecraft:)?[a-z0-9_./-]+", given):
+                raise FormResponseError("Enter one item identifier")
+        return ((name, "craft", item, *((count,) if count else ()), *(("with", ingredient) if ingredient else ()),
                  *_optional(values[3], "at")),)
 
     return ModalScreen(f"{name}: craft", (

@@ -749,7 +749,8 @@ export class BedrockSession extends EventEmitter {
     const grid = GRIDS[station]
     // What no visit can make is answered without opening anything.
     const known = this.recipes.get(item) ?? []
-    const recipes = recipesWith(known, ingredient)
+    // The tag rules go by name, so a mistyped `brich_planks` would pass for planks.
+    const recipes = ingredient && !this.itemPalette.has(ingredient) ? [] : recipesWith(known, ingredient)
     const nothing = reason => ({ item, wanted: count, made: 0, crafts: 0, reason })
     if (!known.length) return nothing('no_recipe')
     if (!recipes.length) return nothing('not_an_ingredient')

@@ -286,6 +286,12 @@ class OperationParityTests(unittest.TestCase):
                  [op, "stone", "5", word, "chest", "within", "4"]),
                 ({"selector": 5, f"{word}X": 10, f"{word}Y": "~", f"{word}Z": 5}, [op, "5", word, "10", "~", "5"]),
             ] for op, word in (("take", "from"), ("put", "into"))},
+            "craft": [
+                ({"item": "stick"}, ["craft", "stick"]),
+                ({"item": "iron_pickaxe", "count": 2, "at": "crafting_table", "area": "within 4"},
+                 ["craft", "iron_pickaxe", "2", "at", "crafting_table", "within", "4"]),
+                ({"item": "torch", "atX": 1, "atY": "~", "atZ": 2}, ["craft", "torch", "at", "1", "~", "2"]),
+            ],
             "block": [({"x": 1, "y": "~-1", "z": "~"}, ["block", "1", "~-1", "~"])],
             "blocks": [
                 ({"type": "oak_log"}, ["blocks", "oak_log"]),

@@ -137,7 +137,9 @@ DOCUMENTED_NAMED_FORMS = [
                    ("container", "chest", "within", "4"), ("take", "all"),
                    ("take", "iron_ingot", "32", "from", "chest"),
                    ("take", "5", "from", "~", "~-1", "~"), ("put", "all", "into", "barrel", "within", "4"),
-                   ("put", "minecraft:stone"))],
+                   ("put", "minecraft:stone"), ("craft", "stick"), ("craft", "stick", "4"),
+                   ("craft", "iron_pickaxe", "at", "crafting_table", "within", "4"),
+                   ("craft", "torch", "8", "at", "1", "64", "2"))],
     *[[target, "drop", *tail] for target in ("Alice", "#miners", "#miners[1]")
       for tail in (("1",), ("12",), ("36",), ("offhand",), ("head",), ("chest",), ("legs",), ("feet",),
                    ("all",), ("stone",), ("minecraft:stone", "7"), ("stone", "0"), ("head", "2"))],

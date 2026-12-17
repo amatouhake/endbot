@@ -167,6 +167,7 @@ class PluginAdapterTests(unittest.TestCase):
                 "container",
                 "take",
                 "put",
+                "craft",
                 "stop",
                 "menu",
             },

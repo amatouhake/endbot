@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 
 import { ControllerLease, InputState } from './actions.js'
 import { checkVisit } from './containers.js'
+import { checkCraft } from './crafting.js'
 import { botChunkRadius } from './config.js'
 import { ProfileError, validateBotName } from './profile-store.js'
 
@@ -449,6 +450,23 @@ export class BotLifecycle extends EventEmitter {
     if (state.inputs.sneak) throw new Error('Bot is sneaking; sneak off opens containers')
     // A refused request must leave what the Bot is doing alone.
     checkVisit(blockName, move)
+    this.#stopForWindow(state)
+    const container = await state.session.visitContainer({ blockPosition, blockRuntimeId, face, blockName, move })
+    return { ...this.#status(profile), container }
+  }
+
+  // Without a block the Bot crafts in its own 2x2 grid; with one, at that crafting table.
+  async craft (name, { item, count, blockPosition, blockRuntimeId, face, blockName } = {}) {
+    const { profile, state } = this.#requireIdle(name)
+    if (blockName !== undefined && state.inputs.sneak) throw new Error('Bot is sneaking; sneak off opens containers')
+    checkCraft({ item, count }, blockName)
+    this.#stopForWindow(state)
+    const craft = await state.session.craft({ item, count, blockPosition, blockRuntimeId, face, blockName })
+    return { ...this.#status(profile), craft }
+  }
+
+  // A player with a window open neither walks nor uses items.
+  #stopForWindow (state) {
     const reason = 'container opened'
     for (const action of ['jump', 'attack', 'use', 'interact']) {
       state.inputs.setAction(action, 'stop', undefined, undefined, undefined, undefined, undefined, reason)
@@ -456,9 +474,8 @@ export class BotLifecycle extends EventEmitter {
     state.inputs.setMovement('stop', undefined, reason)
     state.session.stopMining(reason)
     state.session.applyInputs(state.inputs)
-    const container = await state.session.visitContainer({ blockPosition, blockRuntimeId, face, blockName, move })
-    return { ...this.#status(profile), container }
   }
+
 
   swap (name, a, b) {
     if (![a, b].every(slot => Number.isSafeInteger(slot) && slot >= 1 && slot <= 36)) throw new Error('Inventory slots must be from 1 to 36')

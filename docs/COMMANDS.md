@@ -31,6 +31,7 @@ the [validation status](COMPATIBILITY.md#bot-operations).
   - [Swap and hold](#swap-and-hold)
   - [Dropping items](#dropping-items)
   - [Containers](#containers)
+  - [Crafting](#crafting)
 - [Blocks and entities](#blocks-and-entities)
   - [Targets: crosshair, coordinates, block types and `@` entities](#targets-crosshair-coordinates-block-types-and--entities)
   - [Areas: `within` and `except`](#areas-within-and-except)
@@ -226,7 +227,7 @@ Category names follow Minecraft's control settings. An online Bot has:
 | Look | look |
 | Teleport | tp |
 | Gameplay | attack, use item, destroy, interact, nearby entities (**Look around...**), interact with entity, dismount |
-| Inventory | list inventory, hotbar, hold, swap, drop, containers |
+| Inventory | list inventory, hotbar, hold, swap, drop, containers, craft |
 | Bot | resume/spawn, reconnect, confirmed despawn, radius and status |
 
 - An offline Bot offers resume/spawn, radius and the Bot settings category.
@@ -775,6 +776,45 @@ Example:
 - In forms, **Inventory... / Containers...** has all three.
 - For a Group, `container` is a [query](#queries) and the members of `take` and `put` run one after another.
   `/botgroup result #group` shows what each member moved.
+
+### Crafting
+
+Craft items from what the Bot carries, in its own 2x2 grid or at a crafting table.
+
+```text
+/bot <name> craft <item> [count]
+/bot <name> craft <item> [count] at <x> <y> <z>
+/bot <name> craft <item> [count] at crafting_table [within <area>] [except <area>]
+```
+
+Example:
+
+```text
+/bot Alice craft stick 4
+/bot Alice craft oak_planks 16
+/bot Alice craft iron_pickaxe at crafting_table
+```
+
+- Without `at`, the Bot uses the 2x2 grid of its own inventory, as a player does with the inventory open. Recipes
+  that need 3x3, such as tools, need `at` and a crafting table within 6 blocks and not hidden behind another block.
+- `count` is how many items to make, rounded up to whole crafts: `craft stick 6` crafts twice and makes 8. Without a
+  count, the Bot crafts once. At most 2304.
+- The Bot uses the recipes BDS sends when it joins, so they match the server's version. Only `minecraft:` items can be
+  crafted for now: recipes that make or take an add-on's own items are skipped. Where a recipe takes any planks, logs,
+  wool and so on, the Bot picks what it carries, keeping to one kind where it can.
+- The reply says what was made, after BDS accepted it: `crafted stick x4`, or `crafted stick x4 (asked for 8; the
+  ingredients ran out)`. Making only a part is a success that names the reason.
+- Nothing made is an error: `No crafting recipe makes <item>`, `<item> needs a crafting table: add at crafting_table`,
+  or `Not enough ingredients for <item>: one craft takes ...` with what one craft needs.
+- The crafted items go into the inventory. What stays in the grid when the visit ends goes back too, and the Bot stops
+  early (`the inventory is full`) rather than fill the room those ingredients need. If something still cannot go
+  back, the reply adds `Some ingredients could not go back into the inventory`; BDS then returns or drops them when the
+  window closes.
+- Like a container, crafting is one visit of at most 6 seconds that stops movement, mining and repeated actions
+  first. A sneaking Bot cannot use a crafting table. Furnaces, smithing tables, stonecutters and other stations are
+  not used.
+- In forms, **Inventory... / Craft...** asks for the item, the count and, optionally, the crafting table.
+- For a Group, the members craft one after another; `/botgroup result #group` shows what each made.
 
 ## Blocks and entities
 
@@ -1397,6 +1437,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
+/bot Alice craft <item> [count] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop
 ```
 

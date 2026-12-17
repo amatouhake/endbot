@@ -10,6 +10,7 @@ import { discoverServer } from './discovery.js'
 import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-sync.js'
 import { dropPlan } from './inventory-drops.js'
 import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
+import { checkCraft, fits, GRIDS, readRecipes } from './crafting.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
   addJumpInputFlags,
@@ -105,6 +106,8 @@ export class BedrockSession extends EventEmitter {
     this.attributes = {}
     this.openWindow = undefined
     this.containerVisit = undefined
+    // Crafting recipes by the item they make, from `crafting_data`.
+    this.recipes = undefined
     this.stackRequestId = -1
   }
 
@@ -726,24 +729,56 @@ export class BedrockSession extends EventEmitter {
   async visitContainer ({ blockPosition, blockRuntimeId, face, blockName, move }) {
     if (this.containerVisit) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
     const slots = checkVisit(blockName, move)
+    const center = { x: blockPosition[0] + 0.5, y: blockPosition[1] + 0.5, z: blockPosition[2] + 0.5 }
+    return this.#visit({
+      slots,
+      click: () => this.interactBlock({ blockPosition, blockRuntimeId, face }),
+      // BDS keeps a window open however far its player is moved, so the reach is kept here.
+      near: () => Math.hypot(center.x - this.position.x, center.y - this.position.y, center.z - this.position.z) <=
+        BLOCK_REACH + 1
+    }, move)
+  }
+
+  // Craft `count` of `item` in the Bot's own 2x2 grid, or at the crafting table when a block is given.
+  async craft ({ item, count = 1, blockPosition, blockRuntimeId, face, blockName }) {
+    if (this.containerVisit) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
+    const station = checkCraft({ item, count }, blockName)
+    if (!this.recipes) throw Object.assign(new Error('The server has not sent its recipes'), { code: 'blocked' })
+    const grid = GRIDS[station]
+    // What no visit can make is answered without opening anything.
+    const recipes = this.recipes.get(item) ?? []
+    const nothing = reason => ({ item, wanted: count, made: 0, crafts: 0, reason })
+    if (!recipes.length) return nothing('no_recipe')
+    if (!recipes.some(recipe => fits(recipe, grid))) return nothing('needs_crafting_table')
+    const center = blockPosition && { x: blockPosition[0] + 0.5, y: blockPosition[1] + 0.5, z: blockPosition[2] + 0.5 }
+    return this.#visit({
+      slots: 'crafting_input',
+      craft: { book: this.recipes, grid, item, count },
+      knownPlayer: this.inventory.map(entry => ({ ...entry })),
+      click: () => (center
+        ? this.interactBlock({ blockPosition, blockRuntimeId, face })
+        // Players open their own inventory, and its 2x2 grid, this way.
+        : this.client.queue('interact', { action_id: 'open_inventory', target_entity_id: this.client.entityId,
+          has_position: false })),
+      near: () => !center ||
+        Math.hypot(center.x - this.position.x, center.y - this.position.y, center.z - this.position.z) <= BLOCK_REACH + 1
+    })
+  }
+
+  async #visit (options, move) {
     this.inputs?.cancelTimedUse()
     this.#releaseItemUse()
     this.facts ??= itemFacts(this.options.gameVersion)
     const names = new Map([...this.itemPalette].map(([name, id]) => [id, name]))
-    const center = { x: blockPosition[0] + 0.5, y: blockPosition[1] + 0.5, z: blockPosition[2] + 0.5 }
     const visit = new ContainerVisit({
-      slots,
+      ...options,
       openWindow: this.openWindow,
       facts: this.facts,
       itemName: id => names.get(id),
       send: (name, packet) => {
         if (this.client.status === 4 && !this.transportClosed) this.client.queue(name, packet)
       },
-      click: () => this.interactBlock({ blockPosition, blockRuntimeId, face }),
       nextRequestId: () => { this.stackRequestId -= 2; return this.stackRequestId },
-      // BDS keeps a window open however far its player is moved, so the reach is kept here.
-      near: () => Math.hypot(center.x - this.position.x, center.y - this.position.y, center.z - this.position.z) <=
-        BLOCK_REACH + 1,
       onInventory: (slot, item) => {
         this.inventory[slot] = item
         if (slot !== this.hotbarSlot) return
@@ -837,6 +872,11 @@ export class BedrockSession extends EventEmitter {
   #wireClient () {
     this.#onPacket('item_registry', packet => {
       this.itemPalette = new Map(packet.itemstates.map(item => [item.name, item.runtime_id]))
+    })
+    // BDS sends its recipes once after login; their network IDs name them in craft requests.
+    this.#onPacket('crafting_data', packet => {
+      const names = new Map([...this.itemPalette].map(([name, id]) => [id, name]))
+      this.recipes = readRecipes(packet, id => names.get(id))
     })
     this.#onPacket('script_custom_event', packet => {
       if (packet.event_name === GROUND_EVENT) return this.#acceptUnsupported(packet.event_data)

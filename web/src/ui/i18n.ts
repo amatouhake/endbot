@@ -150,6 +150,7 @@ const english = {
   interactTargetHint: "@nearest, @zombie or a block type",
   attackTargetHint: "@nearest or @zombie",
   containerHint: "chest; blank is what the Bot looks at",
+  craftingTableHint: "crafting_table; blank is the Bot's own 2x2 grid",
   switchOn: "On",
   switchOff: "Off",
   modeOnce: "Once",
@@ -437,6 +438,7 @@ const japanese: Messages = {
   interactTargetHint: "@nearest、@zombie、またはブロックの種類",
   attackTargetHint: "@nearest または @zombie",
   containerHint: "chest（空欄は Bot が見ているもの）",
+  craftingTableHint: "crafting_table（空欄は Bot 自身の 2x2）",
   switchOn: "オン",
   switchOff: "オフ",
   modeOnce: "1 回",
@@ -605,7 +607,7 @@ const OPERATION_WORDS: Record<string, string> = {
   block: "ブロック", blocks: "周囲のブロック", resume: "起動", reconnect: "再接続", despawn: "ログアウト", forget: "完全に削除",
   visibility: "公開範囲", stop: "すべて停止", dismount: "降りる", spawn: "スポーン", rename: "名前を変更", tp: "テレポート",
   move: "移動", look: "視点", swap: "持ち替え", hold: "手に持つ", hotbar: "ホットバー", radius: "読み込み範囲", interact: "話しかける",
-  destroy: "破壊", drop: "捨てる", container: "コンテナの中身", take: "取り出す", put: "入れる", jump: "ジャンプ", attack: "攻撃", use: "使う", sprint: "走る", sneak: "しゃがむ",
+  destroy: "破壊", drop: "捨てる", container: "コンテナの中身", take: "取り出す", put: "入れる", craft: "クラフト", jump: "ジャンプ", attack: "攻撃", use: "使う", sprint: "走る", sneak: "しゃがむ",
 };
 const FIELD_WORDS: Record<string, string> = {
   a: "スロット A", b: "スロット B", count: "回数", dimension: "ディメンション", direction: "方向", face: "面", facing: "向き",
@@ -614,6 +616,7 @@ const FIELD_WORDS: Record<string, string> = {
   target: "対象", ticks: "時間 (tick)", topic: "項目", type: "種類", value: "値", visibility: "公開範囲", yaw: "ヨー",
   from: "変更前", to: "変更後", except: "除外", container: "コンテナ",
   fromX: "コンテナ X", fromY: "コンテナ Y", fromZ: "コンテナ Z", intoX: "コンテナ X", intoY: "コンテナ Y", intoZ: "コンテナ Z",
+  "crafting table": "作業台", atX: "作業台 X", atY: "作業台 Y", atZ: "作業台 Z",
   block: "ブロック", player: "プレイヤー", duration: "継続時間", time: "時刻",
   tool: "道具の持ち替え", spare: "残す耐久",
 };

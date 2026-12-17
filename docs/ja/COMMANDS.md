@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 545ff4e2a81b854eaeb5030e7abd633428aef07c -->
+<!-- source: docs/COMMANDS.md 6e05d947060e441cc5560b43fb9be4c367911015 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -31,6 +31,7 @@
   - [swap と hold](#swap-and-hold)
   - [アイテムを落とす](#dropping-items)
   - [コンテナ](#containers)
+  - [クラフト](#crafting)
 - [ブロックとエンティティ](#blocks-and-entities)
   - [対象: 照準、座標、ブロックの種類、`@` のエンティティ](#targets-crosshair-coordinates-block-types-and--entities)
   - [範囲: `within` と `except`](#areas-within-and-except)
@@ -228,7 +229,7 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 | 向きを変える (look) | look |
 | テレポート | tp |
 | ゲームプレイ | 攻撃、アイテムを使う、ブロックを壊す、ブロックを操作、近くのエンティティ (**周囲を確認...**)、エンティティを操作、降りる |
-| インベントリ | 持ち物を表示、hotbar、hold、swap、drop、コンテナ |
+| インベントリ | 持ち物を表示、hotbar、hold、swap、drop、コンテナ、クラフト |
 | Bot | resume / spawn、reconnect、確認つきの despawn、radius と状態 |
 
 - オフラインの Bot では、resume / spawn、radius、Bot の設定の分類が使えます。
@@ -718,6 +719,35 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - 数字はスロット、`all` はキーワードで、それ以外はアイテムです。`take chest` はアイテムのチェストを取り出します。
 - フォームでは、**インベントリ... / コンテナ...** に 3 つともあります。
 - グループでは、`container` は[問い合わせ](#queries)で、`take` と `put` はメンバーが 1 人ずつ順に実行します。それぞれが動かした個数は `/botgroup result #group` で見られます。
+
+<a id="crafting"></a>
+### クラフト
+
+Bot が持っているもので、自分の 2x2 のマスか作業台を使ってアイテムを作ります。
+
+```text
+/bot <name> craft <item> [count]
+/bot <name> craft <item> [count] at <x> <y> <z>
+/bot <name> craft <item> [count] at crafting_table [within <area>] [except <area>]
+```
+
+例:
+
+```text
+/bot Alice craft stick 4
+/bot Alice craft oak_planks 16
+/bot Alice craft iron_pickaxe at crafting_table
+```
+
+- `at` がないときは、プレイヤーがインベントリを開いたときと同じ、自分の 2x2 のマスを使います。道具のように 3x3 が要るレシピには `at` と、6 ブロック以内でほかのブロックに隠れていない作業台が必要です。
+- `count` は作る個数で、クラフトの回数に切り上げます。`craft stick 6` は 2 回クラフトして 8 本作ります。省略すると 1 回です。最大は 2304 です。
+- Bot は参加したときに BDS から届いたレシピを使うので、サーバーのバージョンに合ったレシピになります。今のところ作れるのは `minecraft:` のアイテムだけで、アドオン独自のアイテムを作る、または使うレシピは使いません。任意の板材や原木、羊毛などを使うレシピでは、持っているものから選び、できるだけ 1 種類にそろえます。
+- 返事は、BDS が受け付けて実際に作れた個数です。例: `stick を 4 個作りました`、`stick を 4 個作りました (指定は 8 個、材料がなくなりました)`。一部だけ作れたときは、理由を付けて成功になります。
+- 1 つも作れなければエラーです。`<item> を作るクラフトのレシピはありません`、`<item> には作業台が必要です。at crafting_table を付けてください`、または 1 回のクラフトに要る材料を示す `<item> の材料が足りません。1回に ... が必要です` になります。
+- 作ったアイテムはインベントリに入ります。終わったときにマスに残っていたものも戻します。その材料を戻す空きを完成品でふさがないよう、空きが足りなくなると早めに止めます (`持ち物がいっぱいです`)。それでも戻せないものがあれば、返事に `材料の一部をインベントリに戻せませんでした` が付きます。その材料は、ウィンドウを閉じたときに BDS が戻すか落とします。
+- コンテナと同じく、クラフトは最長 6 秒の 1 回の操作で、先に移動、採掘、繰り返しのアクションを止めます。スニーク中の Bot は作業台を使えません。かまど、鍛冶台、石切台などほかの作業場所は使いません。
+- フォームでは、**インベントリ... / クラフト (craft)...** で、アイテム、個数、必要なら作業台を指定します。
+- グループでは、メンバーが 1 人ずつ順にクラフトします。それぞれが作った個数は `/botgroup result #group` で見られます。
 
 <a id="blocks-and-entities"></a>
 ## ブロックとエンティティ
@@ -1273,6 +1303,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
+/bot Alice craft <item> [count] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop
 ```
 

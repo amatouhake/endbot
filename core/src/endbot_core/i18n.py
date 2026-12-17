@@ -121,6 +121,35 @@ JA: dict[str, str] = {
     "({reason})": "({reason})",
     "(asked for {asked}; {reason})": "(指定は {asked} 個、{reason})",
     "Containers...": "コンテナ...",
+    "craft items from the Bot's inventory": "Bot の持ち物からアイテムをクラフトする",
+    "Without at, the Bot crafts in its own 2x2 grid; 3x3 recipes need at and a crafting table within 6 blocks.":
+        "at を省くと Bot 自身の 2x2 で作ります。3x3 のレシピは at で6ブロック以内の作業台を指定します。",
+    "count is how many items to make, rounded up to whole crafts; without it, one craft.":
+        "count は作る個数で、1回分に満たない分は切り上げます。省略すると1回分です。",
+    "Any planks or logs a recipe takes are chosen from the inventory. The reply says what was made.":
+        "どの木材でもよい材料は持ち物から選びます。返答は実際に作れた個数です。",
+    "Use craft <item> [count] [at <x> <y> <z>|crafting_table [within <area>]]":
+        "craft <item> [count] [at <x> <y> <z>|crafting_table [within <area>]] を使用してください",
+    "An area needs a crafting table's block type": "範囲は crafting_table と一緒に指定してください",
+    "{block} is not a crafting table": "{block} は作業台ではありません",
+    "Not a crafting table": "作業台ではありません",
+    "The inventory did not open": "持ち物の画面が開きませんでした",
+    "The crafting table did not open": "作業台が開きませんでした",
+    "The server did not send the inventory": "サーバーが持ち物を送ってきませんでした",
+    "The server has not sent its recipes": "サーバーからレシピがまだ届いていません",
+    "The Bot moved away from the crafting table": "Bot が作業台から離れました",
+    "No crafting recipe makes {item}": "{item} を作るクラフトのレシピはありません",
+    "{item} needs a crafting table: add at crafting_table":
+        "{item} には作業台が必要です。at crafting_table を付けてください",
+    "Not enough ingredients for {item}: one craft takes {needs}": "{item} の材料が足りません。1回に {needs} が必要です",
+    "any {item}": "任意の {item}",
+    "Nothing was crafted: {reason}": "何も作れませんでした: {reason}",
+    "the ingredients ran out": "材料がなくなりました",
+    "Some ingredients could not go back into the inventory": "材料の一部をインベントリに戻せませんでした",
+    "crafted {item} x{count}": "{item} を {count} 個作りました",
+    "Craft...": "クラフト (craft)...",
+    "Crafting table (crafting_table or x y z; blank = the Bot's own 2x2 grid)":
+        "作業台 (crafting_table か x y z、空欄は Bot 自身の 2x2)",
     "BDS opens the container as for a player, and the reply says what moved.":
         "プレイヤーと同じように開きます。返答は実際に動いた個数です。",
     "Look inside...": "中身を見る (container)...",

@@ -337,7 +337,7 @@ def check_locked_endstone() -> dict:
 def exercise(
     output: Path, node: str, report: dict, *, mining=False, inventory=False, inventory_stack=False,
     item_use=False, groups=False, scripting=False, entity=False, endbotd_failures=False, block_events=False, events=False,
-    aim=False, tools=False, containers=False, transport="nethernet", server: Path | None = None,
+    aim=False, tools=False, containers=False, crafting=False, transport="nethernet", server: Path | None = None,
 ) -> None:
     needs_scripting_fixture = scripting or endbotd_failures or events
     scripting_runner = None
@@ -500,7 +500,7 @@ def exercise(
     )
     environment["PYTHONIOENCODING"] = "utf-8"
     if (mining or inventory or item_use or inventory_stack or needs_scripting_fixture or entity or block_events
-            or aim or tools or containers):
+            or aim or tools or containers or crafting):
         from mining_probe import configure_fixture
         configure_fixture(ROOT, output, environment)
     if item_use:
@@ -509,7 +509,7 @@ def exercise(
     if entity:
         from entity_probe import configure_fixture as configure_entity
         configure_entity(ROOT, output, environment)
-    if containers:
+    if containers or crafting:
         from container_probe import configure_fixture as configure_containers
         configure_containers(ROOT, output, environment)
     if aim:
@@ -891,6 +891,15 @@ def exercise(
 
                 report["stage"] = "containers"
                 exercise_containers(
+                    output, lambda line: console(bds, line),
+                    lambda method, **params: control_request(control_port, token, method, name=BOT, **params),
+                    lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), report, logtext,
+                )
+            if crafting:
+                from crafting_probe import exercise_crafting
+
+                report["stage"] = "crafting"
+                exercise_crafting(
                     output, lambda line: console(bds, line),
                     lambda method, **params: control_request(control_port, token, method, name=BOT, **params),
                     lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), report, logtext,
@@ -1344,6 +1353,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="validate `hold best` and `destroy ... tool auto`, and the drop lists against BDS")
     parser.add_argument("--containers", action="store_true",
                         help="look into containers, take and put through /bot commands, with BDS slot observations")
+    parser.add_argument("--crafting", action="store_true",
+                        help="craft in the Bot's own grid and at a crafting table through /bot, with BDS slot observations")
     parser.add_argument("--groups", action="store_true", help="validate shared Group commands through real BDS")
     parser.add_argument("--scripting", action="store_true", help="enable scripting only in the disposable instance and validate native runs/stop/budgets with BDS observations")
     parser.add_argument(
@@ -1392,7 +1403,7 @@ def main() -> int:
         options = {"mining": args.mining, "inventory": args.inventory, "inventory_stack": args.inventory_stack,
                    "item_use": args.item_use,
                    "groups": args.groups, "scripting": args.scripting, "entity": args.entity, "aim": args.aim, "tools": args.tools,
-                   "containers": args.containers, "block_events": args.block_events, "events": args.events,
+                   "containers": args.containers, "crafting": args.crafting, "block_events": args.block_events, "events": args.events,
                    "endbotd_failures": args.endbotd_failures, "transport": args.transport}
         if args.server_dir is None:
             exercise(output, args.node, report, **options)

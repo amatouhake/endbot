@@ -1005,6 +1005,41 @@
         "prefix": []
       }
     ],
+    "craft": [
+      {
+        "positional": [
+          [
+            "item",
+            {
+              "type": "string"
+            }
+          ]
+        ],
+        "options": {
+          "count": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string",
+            "clause": "at"
+          },
+          "atX": {
+            "type": "coordinate",
+            "clause": "at"
+          },
+          "atY": {
+            "type": "coordinate"
+          },
+          "atZ": {
+            "type": "coordinate"
+          },
+          "area": {
+            "type": "area"
+          }
+        },
+        "prefix": []
+      }
+    ],
     "jump": [
       {
         "positional": [],
@@ -1220,6 +1255,7 @@
     "container": "act.bot",
     "take": "act.bot",
     "put": "act.bot",
+    "craft": "act.bot",
     "jump": "act.bot",
     "attack": "act.bot",
     "use": "act.bot",

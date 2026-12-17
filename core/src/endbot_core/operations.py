@@ -31,7 +31,7 @@ ALIASES = {"teleport": "tp"}
 ROOT_OPERATIONS = {"list", "ping", "help"}
 # Options that only mean something together; a reading never holds part of one.
 GROUPS = (("yaw", "pitch"), ("facingX", "facingY", "facingZ"),
-          ("fromX", "fromY", "fromZ"), ("intoX", "intoY", "intoZ"))
+          ("fromX", "fromY", "fromZ"), ("intoX", "intoY", "intoZ"), ("atX", "atY", "atZ"))
 # Words separated by single spaces, with nothing the command parser would read as quoting or as a relative coordinate.
 PLAYER_NAME = re.compile(r"""[^\s"'\\~]+(?: [^\s"'\\~]+)*""")
 # A Bot's name as the runtime allows it, or a Group, whose name may not start with a digit.

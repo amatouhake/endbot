@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 4b20c541bf3287220e9ec929cdddcfda25af4843 -->
+<!-- source: docs/SCRIPTING.md 0aa3c7ef08617de82c86827ee80b502a2704a1e8 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -927,6 +927,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
 | `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
+| `:craft()` | item: string | count: integer, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -953,11 +954,22 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
 - 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否)、または `blocked` や `out_of_reach` のようにコンテナを使えなかった理由です。
 - Bot が続けていた入力は、`container opened` という理由で終わります。
 
+`craft` も、終わってから結果を返します:
+
+```lua
+local r = b:craft("stick", {count = 8})
+local t = b:craft("iron_pickaxe", {at = "crafting_table"})
+if not t.ok and t.code == "not_found" then log(t.reason) end  -- 1 回のクラフトに要る材料が分かります
+```
+
+- `data` には、`item`、`made`、`crafts`、`asked`、作業台を使ったときは `craftingTable` があります。指定より少なかったときは `reason` が `missing`、`full`、`refused`、`time`、`interrupted` のどれかになります。
+- 1 つも作れなければ `ok=false` です。`code` は `invalid_argument` (作るレシピがない、作業台が必要、または `at` が作業台でない)、`not_found` (材料が足りない)、`timeout`、`conflict` のどれかです。
+
 オプションと入力するコマンドの対応:
 
 - `ticks` は `for` に対応します。アクションの `interval` は `mode` の代わりになります。
 - テレポートと spawn のオプションは、`yaw,pitch` を組で使うか、プレイヤーには `facing` を使うか、`facingX,facingY,facingZ` をすべて使います。`dimension` は `in` 句になります。
-- `from` と `into` はブロックの種類を取り、`area` で範囲を絞れます。座標で指定するときは `fromX,fromY,fromZ` または `intoX,intoY,intoZ` をすべて使います。
+- `from` と `into` はブロックの種類を取り、`area` で範囲を絞れます。座標で指定するときは `fromX,fromY,fromZ` または `intoX,intoY,intoZ` をすべて使います。`craft` の `at` も同じで、`atX,atY,atZ` を使います。
 - 引数 3 つの `look(x, y, z)` は `look at` で、コマンドと同じく Bot からの相対です。引数 1 つの `look(target)` は `look at <player>` で、文字列が `@` で始まるときは `look at @<type|id|nearest>` です。
 - プレイヤーの名前の代わりに `"me"` を渡すと (`tp("me")`、`spawn("me")`、`{facing = "me"}`、`look("me")`)、その実行の主であるプレイヤーを指します。実行を始めたプレイヤー、トリガーならその持ち主です。そのプレイヤーがゲーム内にいる間だけ使えます。いないときや、コンソールが始めた実行では失敗します。
 - ブロックの面は、`interact` でも `destroy` でも、4 つ目の引数か `face` オプションで指定します。`:destroy(x, y, z, "up")` は `:destroy(x, y, z, {face="up"})` と同じです。

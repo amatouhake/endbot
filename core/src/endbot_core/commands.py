@@ -452,6 +452,17 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "The reply says what really moved; putting nothing is an error.",
         ),
     ),
+    "craft": HelpTopic(
+        "craft",
+        "craft items from the Bot's inventory",
+        ("craft <item> [count]", "craft <item> [count] at <x> <y> <z>",
+         "craft <item> [count] at crafting_table [within <area>]"),
+        (
+            "Without at, the Bot crafts in its own 2x2 grid; 3x3 recipes need at and a crafting table within 6 blocks.",
+            "count is how many items to make, rounded up to whole crafts; without it, one craft.",
+            "Any planks or logs a recipe takes are chosen from the inventory. The reply says what was made.",
+        ),
+    ),
     "radius": HelpTopic(
         "radius",
         "show or set the Bot chunk radius",
@@ -660,7 +671,7 @@ def _with_area(command: BotCommand, area: dict) -> BotCommand:
 HELP_PAGES: tuple[tuple[str, ...], ...] = (
     ("spawn", "resume", "reconnect", "despawn", "status", "teleport"),
     ("move", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
-    ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put",
+    ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put", "craft",
      "radius", "rename", "forget", "visibility", "owner"),
     ("entities", "entity", "target", "block", "blocks", "dismount"),
 )
@@ -967,6 +978,35 @@ def _container_command(name: str, operation: str, remaining: list[str]) -> BotCo
                                      clause="count", low=1, high=CONTAINER_COUNT_MAX)
         parameters["count"] = int(what[1])
     return BotCommand(operation, name, parameters)
+
+
+CRAFT_USAGE = "Use craft <item> [count] [at <x> <y> <z>|crafting_table [within <area>]]"
+# As many as the main inventory holds; the same limit as the runtime's.
+CRAFT_COUNT_MAX = 2304
+
+
+def _craft_command(name: str, remaining: list[str]) -> BotCommand:
+    """`craft <item> [count] [at <x> <y> <z>|<block type> [within <area>]]`: no `at` is the Bot's own 2x2 grid."""
+    area, tokens = _take_area(remaining)
+    words = [token.lower() for token in tokens]
+    split = words.index("at") if "at" in words else len(words)
+    what, where = words[:split], tokens[split + 1:]
+    if not 1 <= len(what) <= 2 or (split < len(words) and not where):
+        raise CommandSyntaxError(CRAFT_USAGE)
+    if area is not None and split == len(words):
+        raise CommandSyntaxError("An area needs a crafting table's block type")
+    item = what[0] if ":" in what[0] else f"minecraft:{what[0]}"
+    if not re.fullmatch(r"minecraft:[a-z0-9_./-]+", item):
+        raise CommandSyntaxError("Invalid item identifier")
+    parameters: dict[str, object] = {"item": item}
+    if len(what) == 2:
+        if not re.fullmatch(r"[0-9]{1,4}", what[1]) or not 1 <= int(what[1]) <= CRAFT_COUNT_MAX:
+            raise CommandSyntaxError("{clause} must be an integer from {low} to {high}",
+                                     clause="count", low=1, high=CRAFT_COUNT_MAX)
+        parameters["count"] = int(what[1])
+    if where:
+        parameters.update(_container_target(where, area, CRAFT_USAGE))
+    return BotCommand("craft", name, parameters)
 
 
 def _block_interaction(name: str, remaining: list[str]) -> BotCommand:
@@ -1303,6 +1343,8 @@ def parse_command(arguments: list[str]) -> BotCommand:
         return BotCommand(operation, name, {"a": a, "b": b})
     if operation in {"container", "take", "put"}:
         return _container_command(name, operation, remaining)
+    if operation == "craft":
+        return _craft_command(name, remaining)
     if operation == "hold":
         if len(remaining) != 1:
             raise CommandSyntaxError("Use hold <item>")
@@ -2104,6 +2146,60 @@ class BotCommandService:
                            tr(lang, "(asked for {asked}; {reason})", asked=asked, reason=Text(why)))
         return CommandResult(True, (reply(text, name),), data=data)
 
+    def _craft(self, command: BotCommand, sender, lang: str, control) -> CommandResult:
+        """Craft in the Bot's own grid, or at the crafting table ``at`` names, and say what was made."""
+        parameters = command.parameters
+        item, asked = parameters["item"], parameters.get("count")
+        request: dict[str, object] = {"item": item, **({"count": asked} if asked is not None else {})}
+        table = None
+        if "blockType" in parameters or "coordinates" in parameters:
+            if self.world is None:
+                raise ValueError("Bot is not present in the world")
+            identity = control.request("status", name=command.name)["identityId"]
+            where = {"coordinates": self._reachable_block(identity, parameters["blockType"], parameters.get("area"))
+                     if "blockType" in parameters else parameters["coordinates"]}
+            clicked = self.world.resolve_interaction(identity, where, sender)
+            position = clicked["blockPosition"]
+            block = str(self.world.block_info(identity, position)["type"])
+            if block != "minecraft:crafting_table":
+                error = LocalizedError("{block} is not a crafting table", block=block.removeprefix("minecraft:"))
+                error.code = "invalid_argument"
+                raise error
+            request.update(clicked, blockName=block)
+            table = {"type": block, "x": position[0], "y": position[1], "z": position[2]}
+        result = control.request("craft", name=command.name, **request)
+        found, name, short = result["craft"], result["name"], item.removeprefix("minecraft:")
+        made, reason = found["made"], found.get("reason")
+        data = {"name": name, "item": item, "made": made, "crafts": found["crafts"], "asked": asked,
+                "reason": reason, **({"craftingTable": table} if table else {})}
+        why = {"missing": "the ingredients ran out", "time": "it took too long",
+               "refused": "the server refused the rest", "interrupted": "the visit ended early",
+               "full": "the inventory is full"}.get(reason)
+        if not made:
+            if reason == "no_recipe":
+                error = LocalizedError("No crafting recipe makes {item}", item=short)
+                error.code = "invalid_argument"
+            elif reason == "needs_crafting_table":
+                error = LocalizedError("{item} needs a crafting table: add at crafting_table", item=short)
+                error.code = "invalid_argument"
+            elif reason == "missing":
+                takes = ", ".join(
+                    (tr(lang, "any {item}", item=entry["item"].removeprefix("any ")) if entry["item"].startswith("any ")
+                     else entry["item"]) + f" x{entry['count']}" for entry in found.get("needs", []))
+                error = LocalizedError("Not enough ingredients for {item}: one craft takes {needs}", item=short,
+                                       needs=takes)
+                error.code = "not_found"
+            else:
+                error = LocalizedError("Nothing was crafted: {reason}",
+                                       reason=Text(why or "the server refused the items"))
+                error.code = "timeout" if reason == "time" else "conflict"
+            raise error
+        text = tr(lang, "crafted {item} x{count}", item=short, count=made)
+        if reason is not None:
+            text += " " + (tr(lang, "({reason})", reason=Text(why)) if asked is None else
+                           tr(lang, "(asked for {asked}; {reason})", asked=asked, reason=Text(why)))
+        return CommandResult(True, (reply(text, name),), data=data)
+
     def _reachable_block(self, identity: str, block_type: str, area: dict | None) -> list[int]:
         """The nearest reachable block of a type, narrowed by an area when one is given."""
         if area is None:
@@ -2675,6 +2771,8 @@ class BotCommandService:
             return CommandResult(True, (reply(text, name),), data={"name": name, **data})
         if command.operation in {"container", "take", "put"}:
             return self._use_container(command, sender, lang, control)
+        if command.operation == "craft":
+            return self._craft(command, sender, lang, control)
         if command.operation == "dismount":
             status = control.request("status", name=command.name)
             vehicle = status.get("vehicle") or {}

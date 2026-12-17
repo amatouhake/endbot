@@ -384,6 +384,31 @@ test('a container visit stops the running inputs and refuses other actions until
   await assert.rejects(second, /stopped/)
 })
 
+test('crafting stops the running inputs, checks the request first and passes the table on', async () => {
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  const [session] = sessions
+  session.craft = async options => { session.crafted = options; return { item: options.item, made: 4, crafts: 1 } }
+  const table = { blockPosition: [1, 64, 2], blockRuntimeId: 5, face: 1, blockName: 'minecraft:crafting_table' }
+
+  lifecycle.move('Alice', 'forward')
+  await assert.rejects(lifecycle.craft('Alice', { item: 'stick' }), /Invalid item/)
+  await assert.rejects(lifecycle.craft('Alice', { item: 'minecraft:stick', count: 0 }), /Craft count/)
+  await assert.rejects(lifecycle.craft('Alice', { item: 'minecraft:stick', ...table, blockName: 'minecraft:chest' }),
+    /Not a crafting table/)
+  assert.equal(lifecycle.status('Alice').inputs.movement, 'forward')
+  lifecycle.flag('Alice', 'sneak', true)
+  await assert.rejects(lifecycle.craft('Alice', { item: 'minecraft:stick', ...table }), /sneaking/)
+  // The Bot's own grid opens whether it sneaks or not.
+  const own = await lifecycle.craft('Alice', { item: 'minecraft:stick', count: 4 })
+  assert.equal(own.craft.made, 4)
+  assert.equal(session.crafted.blockName, undefined)
+  assert.equal(session.inputSnapshots.at(-1).movement, null)
+  lifecycle.flag('Alice', 'sneak', false)
+  await lifecycle.craft('Alice', { item: 'minecraft:stick', ...table })
+  assert.deepEqual(session.crafted, { item: 'minecraft:stick', count: undefined, ...table })
+})
+
 test('an error after the login closes that session before the Bot connects again', async () => {
   // #306 Q-B3i: the session was dropped while still open, and the retry joined beside it as "Alice(2)".
   const events = []

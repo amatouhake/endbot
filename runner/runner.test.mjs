@@ -432,6 +432,30 @@ b:put("stone", {into = "barrel"})`;
   }
 });
 
+test('craft takes the item, a count and a crafting table from the registry', async () => {
+  const events = [];
+  const source = `params{}
+local b = bot("Alice")
+b:craft("stick")
+b:craft("stick", {count = 8})
+b:craft("iron_pickaxe", {at = "crafting_table", area = area.sphere(4)})
+b:craft("torch", {count = 4, atX = 1, atY = "~", atZ = 2})`;
+  const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
+  assert.equal((await run.done).type, 'done');
+  assert.ok(events[2].params.area);
+  delete events[2].params.area;
+  assert.deepEqual(events.map(e => [e.operation, e.params]), [
+    ['craft', { item: 'stick' }],
+    ['craft', { item: 'stick', count: 8 }],
+    ['craft', { item: 'iron_pickaxe', at: 'crafting_table' }],
+    ['craft', { item: 'torch', count: 4, atX: 1, atY: '~', atZ: 2 }],
+  ]);
+  for (const call of ['b:craft()', 'b:craft("stick", {into = "chest"})', 'b:craft("stick", {count = "x"})']) {
+    const refused = startRun('params{}\nlocal b = bot("Alice")\n' + call, {}, { onOperation: () => ({ ok: true }) });
+    assert.equal((await refused.done).type, 'error', call);
+  }
+});
+
 test('a block face is a fourth argument or an option in both interact and destroy', async () => {
   const events = [];
   const source = `params{}

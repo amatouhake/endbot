@@ -1042,6 +1042,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
 | `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
+| `:craft()` | item: string | count: integer, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -1072,13 +1073,26 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
   the container could not be used, such as `blocked` or `out_of_reach`.
 - The Bot's running inputs end with the reason `container opened`.
 
+`craft` also answers when it is done:
+
+```lua
+local r = b:craft("stick", {count = 8})
+local t = b:craft("iron_pickaxe", {at = "crafting_table"})
+if not t.ok and t.code == "not_found" then log(t.reason) end  -- names what one craft takes
+```
+
+- `data` has `item`, `made`, `crafts`, `asked`, `craftingTable` when one was used, and `reason` when fewer were made
+  than asked: `missing`, `full`, `refused`, `time` or `interrupted`.
+- Nothing made is `ok=false`: `invalid_argument` (no recipe makes it, it needs a crafting table, or `at` is not one),
+  `not_found` (not enough ingredients), `timeout` or `conflict`.
+
 How options map to the typed command:
 
 - `ticks` maps to `for`; an action's `interval` replaces `mode`.
 - Teleport and spawn options pair `yaw,pitch`, or use `facing` for a player, or all of `facingX,facingY,facingZ`.
   `dimension` becomes the `in` clause.
 - `from` and `into` take a block type, which `area` may narrow; a position is all of `fromX,fromY,fromZ` or
-  `intoX,intoY,intoZ`.
+  `intoX,intoY,intoZ`. `craft`'s `at` is the same, with `atX,atY,atZ`.
 - Three-argument `look(x, y, z)` is `look at`, relative to the Bot as in commands. One-argument `look(target)` is
   `look at <player>`, or `look at @<type|id|nearest>` when the text starts with `@`.
 - `"me"` in place of a player's name (`tp("me")`, `spawn("me")`, `{facing = "me"}`, `look("me")`) is the player the

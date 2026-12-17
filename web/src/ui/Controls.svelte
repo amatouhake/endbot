@@ -27,7 +27,7 @@
     { key: "catLook", operations: ["look"] },
     { key: "catTp", operations: ["tp"] },
     { key: "catAct", operations: ["attack", "destroy", "use", "interact", "dismount"] },
-    { key: "catInventory", operations: ["inventory", "hotbar", "hold", "swap", "drop", "container", "take", "put"] },
+    { key: "catInventory", operations: ["inventory", "hotbar", "hold", "swap", "drop", "container", "take", "put", "craft"] },
     { key: "catInfo", operations: ["status", "target", "block", "blocks", "entities", "entity"] },
     { key: "catBot", operations: ["spawn", "resume", "reconnect", "despawn", "radius", "rename", "visibility", "forget"] },
   ];
@@ -39,6 +39,8 @@
   if (OTHERS.length) SECTIONS.push({ key: "catOther", operations: OTHERS });
   // `take ... from` and `put ... into` name the container; a trigger's `from` is something else.
   const CONTAINER_FIELDS = new Set(["from", "into"]);
+  // `craft ... at` names a crafting table; without it the Bot uses its own 2x2 grid.
+  const TABLE_FIELDS = new Set(["at"]);
   // Asked again before running, as the in-game menu asks. Each says what it does: a forgotten Bot cannot be brought
   // back from here, and one taken offline can.
   const CONFIRM = new Set(["forget", "despawn"]);
@@ -128,7 +130,8 @@
   function inputsOf(item: Variant): Field[] {
     return operationFields(item, modeOf(item), entityTarget)
       .map((field) => (field.name === "target" ? { ...field, placeholder: targetHint() }
-        : CONTAINER_FIELDS.has(field.name) ? { ...field, label: "container", placeholder: t("containerHint") } : field));
+        : CONTAINER_FIELDS.has(field.name) ? { ...field, label: "container", placeholder: t("containerHint") }
+        : TABLE_FIELDS.has(field.name) ? { ...field, label: "crafting table", placeholder: t("craftingTableHint") } : field));
   }
 
   function requiredOf(field: Field): boolean {

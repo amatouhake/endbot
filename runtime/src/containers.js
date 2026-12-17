@@ -147,15 +147,17 @@ export class ContainerVisit {
   }
 
   async #move ({ direction, selector, count }, deadline) {
-    const [from, to] = direction === 'take' ? [this.container, this.player] : [this.player, this.container]
-    const last = direction === 'take' ? from.length : PLAYER_SLOTS
+    // Read through the visit each time: BDS sends the contents again while items are already moving.
+    const from = () => (direction === 'take' ? this.container : this.player)
+    const to = () => (direction === 'take' ? this.player : this.container)
+    const last = direction === 'take' ? from().length : PLAYER_SLOTS
     if (/^[0-9]+$/.test(selector) && Number(selector) > last) {
       throw failure(`Container slots are 1 to ${last}`, 'invalid_argument')
     }
-    const wanted = index => filled(from[index]) && (selector === 'all' || selector === String(index + 1) ||
-      selector === this.itemName(from[index].network_id))
+    const wanted = index => filled(from()[index]) && (selector === 'all' || selector === String(index + 1) ||
+      selector === this.itemName(from()[index].network_id))
     const sources = Array.from({ length: last }, (_, index) => index).filter(wanted)
-    const available = sources.reduce((total, index) => total + Number(from[index].count), 0)
+    const available = sources.reduce((total, index) => total + Number(from()[index].count), 0)
     const moved = new Map()
     let left = count ?? Infinity
     let reason
@@ -166,14 +168,14 @@ export class ContainerVisit {
         if (Date.now() >= deadline) { reason = 'time'; break }
         if (this.#cancelled) throw this.#partial(moved, this.#cancelled)
         if (!this.near()) throw this.#partial(moved, failure('The Bot moved away from the container', 'out_of_reach'))
-        const item = from[source]
-        const target = this.#destination(item, to, refused)
+        const item = from()[source]
+        const target = this.#destination(item, to(), refused)
         if (!target) { reason = refused.size ? 'refused' : 'full'; break }
         const amount = Math.min(Number(item.count), target.space, left)
         const name = this.itemName(item.network_id) ?? `unknown:${item.network_id}`
         let accepted
         try {
-          accepted = await this.#place(direction, source, target.index, item, to[target.index], amount)
+          accepted = await this.#place(direction, source, target.index, item, to()[target.index], amount)
         } catch (error) {
           throw this.#partial(moved, error)
         }

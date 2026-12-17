@@ -91,6 +91,16 @@ test('put all moves every main slot and names the player slots the way BDS does'
     [action.source.slot_type.container_id, action.source.slot]), [['hotbar', 8], ['inventory', 9], ['inventory', 35]])
 })
 
+test('contents BDS sends again while items move replace the first ones', async () => {
+  const server = world({ chest: { 0: [1, 8] } })
+  server.onRequest = () => queueMicrotask(() =>
+    server.visit.handle('inventory_content', { window_id: 2, input: structuredClone(server.before) }))
+  server.before = structuredClone(server.chest)
+  const result = await server.visit.run({ direction: 'take', selector: 'all' })
+  assert.deepEqual([result.movedCount, result.reason], [8, undefined])
+  assert.equal(server.sent.length, 2)
+})
+
 test('a full destination moves what fits and says so', async () => {
   const chest = Object.fromEntries(Array.from({ length: 27 }, (_, slot) => [slot, [1, slot === 7 ? 60 : 64]]))
   const server = world({ chest, player: { 0: [1, 10] } })

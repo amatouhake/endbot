@@ -367,6 +367,7 @@ assert(r.ok, r.reason)
 | `not_found` | No such Bot or target |
 | `invalid_argument` | Fix the request |
 | `unavailable` | Try again later |
+| `timeout` | The answer did not come in time, so the operation may still have happened |
 | `conflict` | The Bot's state does not allow it now, for example offline or a name in use |
 | `not_a_target`, `out_of_reach`, `blocked`, `unbreakable` | The Bot cannot target the block; see [targeting blocks](#targeting-blocks). `blocked` is also the code of `attack("@...")` and `interact("@...")` when a block hides every matching entity in reach |
 
@@ -543,6 +544,7 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 | --- | --- |
 | `bot:inventory()` | `slots`: non-empty slots as `{slot, name, count}`; slots `"1"`-`"36"`, `offhand`, `head`, `chest`, `legs`, `feet` |
 | `bot:hotbar()` | `selectedSlot` and the hotbar `slots` |
+| `bot:container("chest")` | `container`: `{type, x, y, z, size}`; `slots`: its non-empty slots as `{slot, name, count}`; also `(x, y, z)`, or no argument for what the Bot looks at |
 | `bot:entities()` | `entities`: up to 10 nearby non-player entities, nearest first (`{type = "@zombie"}` for one type, `{limit = 64}` for more), as `{runtimeId, type, distance, position, health, maxHealth, nameTag}`; `health` is nil for non-mobs |
 | `bot:entity("@cow")` | `entity`: one such entry within 16 blocks; also `"@9"`, `"@nearest"` or no argument |
 
@@ -1035,6 +1037,11 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
+| `:container()` | none | none |
+| `:container()` | x: coordinate, y: coordinate, z: coordinate | none |
+| `:container()` | target: string | area: area |
+| `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -1050,11 +1057,28 @@ combinations are checked exactly as for the typed command. Methods are available
 Named options are a final table: `:move("forward", {ticks=20})`, `:destroy{mode="continuous",count=64}`,
 `:drop("all")`, `:use{interval=40,hold=20,ticks=120}`.
 
+`take` and `put` answer when the items have moved, unlike most operations:
+
+```lua
+local r = b:take("iron_ingot", {count = 32, from = "chest"})
+if r.ok then log(r.data.count .. " moved") end          -- may be fewer than 32
+b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
+```
+
+- `data` has `count` (how many moved), `asked`, `moved` (a list of `{item, count}`), `container`, `slots` (what the
+  container holds afterwards) and `reason` when something stayed: `missing`, `full`, `refused`, `time` or
+  `interrupted` (the visit ended early).
+- Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
+  the container could not be used, such as `blocked` or `out_of_reach`.
+- The Bot's running inputs end with the reason `container opened`.
+
 How options map to the typed command:
 
 - `ticks` maps to `for`; an action's `interval` replaces `mode`.
 - Teleport and spawn options pair `yaw,pitch`, or use `facing` for a player, or all of `facingX,facingY,facingZ`.
   `dimension` becomes the `in` clause.
+- `from` and `into` take a block type, which `area` may narrow; a position is all of `fromX,fromY,fromZ` or
+  `intoX,intoY,intoZ`.
 - Three-argument `look(x, y, z)` is `look at`, relative to the Bot as in commands. One-argument `look(target)` is
   `look at <player>`, or `look at @<type|id|nearest>` when the text starts with `@`.
 - `"me"` in place of a player's name (`tp("me")`, `spawn("me")`, `{facing = "me"}`, `look("me")`) is the player the

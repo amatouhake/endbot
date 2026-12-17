@@ -275,6 +275,17 @@ class OperationParityTests(unittest.TestCase):
                 ({"x": 1, "y": 64, "z": 2, "face": "up"}, ["destroy", "1", "64", "2", "up"]),
             ],
             "drop": [({}, ["drop"]), ({"selector": "all"}, ["drop", "all"])],
+            "container": [
+                ({}, ["container"]),
+                ({"x": 1, "y": "~-1", "z": "~"}, ["container", "1", "~-1", "~"]),
+                ({"target": "chest", "area": "within 4"}, ["container", "chest", "within", "4"]),
+            ],
+            **{op: [
+                ({"selector": "all"}, [op, "all"]),
+                ({"selector": "stone", "count": 5, word: "chest", "area": "within 4"},
+                 [op, "stone", "5", word, "chest", "within", "4"]),
+                ({"selector": 5, f"{word}X": 10, f"{word}Y": "~", f"{word}Z": 5}, [op, "5", word, "10", "~", "5"]),
+            ] for op, word in (("take", "from"), ("put", "into"))},
             "block": [({"x": 1, "y": "~-1", "z": "~"}, ["block", "1", "~-1", "~"])],
             "blocks": [
                 ({"type": "oak_log"}, ["blocks", "oak_log"]),

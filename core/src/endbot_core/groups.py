@@ -555,7 +555,9 @@ class GroupCommandService(BotCommandService):
     def _row(index, identity, name, *, result=None, error=None, outcome=None, lang="en"):
         reason = "other"
         if error is not None:
-            reason = getattr(error, "code", "other")
+            reason = getattr(error, "group_reason", None) or getattr(error, "code", "other")
+            if reason == "not_found" and isinstance(error, LocalizedError):
+                reason = "other"  # Something else was not found; a lost profile comes from the runtime.
             code = "unavailable" if outcome == "unknown" else error_code(error)
             if isinstance(error, _GroupCanceled):
                 reason, outcome = "canceled", "skipped"

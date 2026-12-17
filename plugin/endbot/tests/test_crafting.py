@@ -199,5 +199,39 @@ class CraftTests(unittest.TestCase):
             self.assertIn("accepted 2, failed 0", messages(crafted))
             self.assertEqual([params["name"] for name, params in control.calls if name == "craft"], ["Alice", "Bob"])
 
+    def test_a_group_tells_missing_items_from_a_missing_bot(self):
+        class Members(GroupControl):
+            def request(self, operation, **params):
+                if operation == "craft":
+                    if params["name"] == "Bob":
+                        raise RuntimeControlError("not_found", "Bot Bob does not exist")
+                    return {"name": params["name"], "craft": {
+                        "item": "minecraft:stick", "made": 0, "crafts": 0, "reason": "missing",
+                        "needs": [{"item": "birch_planks", "count": 2}]}}
+                if operation == "container":
+                    return {"name": params["name"], "container": {
+                        "slots": [], "size": 27, "moved": [], "movedCount": 0, "available": 0}}
+                return super().request(operation, **params)
+
+        class Chest(World):
+            block = "minecraft:chest"
+
+        for world, command, english, japanese in (
+            (World(), "craft stick", "Reasons: not enough items 1, missing Bot profile 1",
+             "アイテムが足りない 1, Bot プロファイルなし 1"),
+            (Chest(), "take stick from chest", "Reasons: not enough items 2", "アイテムが足りない 2"),
+        ):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as temporary:
+                service = GroupCommandService(Members(), world, GroupStore(Path(temporary) / "groups.json"),
+                                              lambda _: True)
+                service.execute_group(["create", "#miners"])
+                for name in ("Alice", "Bob"):
+                    service.execute([name, "spawn"])
+                    service.execute_group(["add", "#miners", name])
+                self.assertIn(english, messages(service.execute(["#miners", *command.split()])))
+                self.assertIn(japanese, messages(service.execute(["#miners", *command.split()],
+                                                                 SimpleNamespace(language="ja"))))
+
+
 if __name__ == "__main__":
     unittest.main()

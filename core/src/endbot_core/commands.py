@@ -48,6 +48,14 @@ class BotNotObserved(LocalizedError):
     code = "not_found"
 
 
+class MissingItems(LocalizedError):
+    """The container or the Bot does not have the items asked for."""
+
+    code = "not_found"
+    # What a Group's summary counts it as; `not_found` there is a Bot whose profile is gone.
+    group_reason = "missing_items"
+
+
 class LookNotObserved(LocalizedError):
     """BDS did not report the rotation `look` asked for in time (BOT-029)."""
 
@@ -2282,10 +2290,11 @@ class BotCommandService:
                "interrupted": "the visit ended early",
                "full": "the inventory is full" if taking else "the container is full"}.get(reason)
         if not moved:
+            if reason == "missing":
+                raise MissingItems("Nothing moved: {reason}", reason=Text("there are no such items"))
             error = LocalizedError("Nothing moved: {reason}",
-                                   reason=Text("there are no such items" if reason == "missing" else
-                                               "the server refused the items" if reason == "refused" else why))
-            error.code = {"missing": "not_found", "time": "timeout"}.get(reason, "conflict")
+                                   reason=Text("the server refused the items" if reason == "refused" else why))
+            error.code = "timeout" if reason == "time" else "conflict"
             raise error
         data.update(moved=found["moved"], count=moved, asked=asked, reason=reason)
         items = ", ".join(f"{entry['item'].removeprefix('minecraft:')} x{entry['count']}" for entry in found["moved"])
@@ -2342,9 +2351,8 @@ class BotCommandService:
                 takes = ", ".join(
                     (tr(lang, "any {item}", item=entry["item"].removeprefix("any ")) if entry["item"].startswith("any ")
                      else entry["item"]) + f" x{entry['count']}" for entry in found.get("needs", []))
-                error = LocalizedError("Not enough ingredients for {item}: one craft takes {needs}", item=short,
-                                       needs=takes)
-                error.code = "not_found"
+                error = MissingItems("Not enough ingredients for {item}: one craft takes {needs}", item=short,
+                                     needs=takes)
             else:
                 error = LocalizedError("Nothing was crafted: {reason}",
                                        reason=Text(why or "the server refused the items"))

@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{ name = "amatouhake and Endbot contributors" }]
-dependencies = ["endstone==0.11.17+endbot.1", "endbot-core==0.9.0"]
+dependencies = ["endstone==0.11.18+endbot.1", "endbot-core==0.9.0"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "License :: OSI Approved :: Apache Software License",

@@ -176,8 +176,8 @@ Stop the server after the first start, then configure:
    `allow-list=false` on a local smoke server (it is an access list, not an authentication or achievement invariant).
 2. `endstone.toml`: set the `[local-bot-auth]` table from `config\endstone.local-auth.example.toml`, `enabled = true`,
    and `public-key-file` pointing at the runtime's `owner-public.pem` (copy it next to `endstone.toml` or use an
-   absolute path). Only the public key is ever configured in Endstone. Upstream 0.11.17 removed the old `[network]`
-   settings; loopback smoke needs no proxy or STUN setting.
+   absolute path). Only the public key is ever configured in Endstone. Loopback smoke needs no
+   proxy or STUN setting; [`SECURITY.md`](SECURITY.md#public-address-discovery-stun) says what the STUN default does.
 3. endbotd: write an `endbotd.toml` (`[link]` port and `token-file`, `[runtime]` port 19142 and the runtime's
    `control.token`, `[plugin] data-folder` = `plugins\endbot`) and an `endbotd.token` of at least 32 random
    characters, and point `plugins\endbot\config.toml` `[endbotd]` at the same port and token file. Add the human

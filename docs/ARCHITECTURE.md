@@ -332,7 +332,8 @@ platform; without a compiler toolchain the install then fails inside the depende
      values by hand. `preflight` covers only the safety invariants; `endbot doctor` also rejects a contradictory legacy transport line.
    - `endstone.toml`: set the `[local-bot-auth]` table from the unpacked `config/endstone.local-auth.example.toml`
      with `enabled = true` and `public-key-file` pointing at the runtime's `owner-public.pem`. Only the public key
-     is ever configured in Endstone. Upstream 0.11.17 removed the old `[network]` settings; loopback use needs no proxy or STUN setting.
+     is ever configured in Endstone. Loopback use needs no
+     proxy or STUN setting; [SECURITY.md](SECURITY.md#public-address-discovery-stun) says what the STUN default does.
    - Create an endbotd token (at least 32 random characters, e.g. `python -c "import secrets;
      print(secrets.token_urlsafe(32))"` into `endbotd.token`) and write an `endbotd.toml` (see
      `core/src/endbotd/config.py`): `[link]` port and `token-file`, `[runtime]` port and the runtime's

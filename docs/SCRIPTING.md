@@ -1035,6 +1035,11 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
+| `:container()` | none | none |
+| `:container()` | x: coordinate, y: coordinate, z: coordinate | none |
+| `:container()` | target: string | area: area |
+| `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |

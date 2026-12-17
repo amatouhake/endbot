@@ -71,6 +71,64 @@ def _format(text: str, params: dict[str, object], language: str) -> str:
 
 
 JA: dict[str, str] = {
+    "show what is in a container": "コンテナの中身を表示する",
+    "Opens the container as a player does, lists it and closes it. No argument is what the Bot looks at.":
+        "プレイヤーと同じようにコンテナを開き、中身を表示して閉じます。省略すると Bot が見ているコンテナです。",
+    "Chests, ender chests, barrels, shulker boxes, hoppers, dispensers and droppers within 6 blocks.":
+        "6ブロック以内のチェスト、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパーが対象です。",
+    "Opening one stops movement, mining and repeated actions. A sneaking Bot cannot open one.":
+        "開くと移動、採掘、繰り返しの操作は止まります。スニーク中の Bot は開けません。",
+    "take items out of a container": "コンテナからアイテムを取り出す",
+    "<container> is <x> <y> <z> or <block type> [within <area>]; without it, what the Bot looks at.":
+        "<container> は <x> <y> <z> または <block type> [within <area>] です。省略すると Bot が見ているコンテナです。",
+    "Slots are numbered from 1, as container lists them. The reply says what really moved.":
+        "スロットは container の表示どおり1から数えます。返答は実際に動いた個数です。",
+    "It takes what is there and what fits; taking nothing is an error.":
+        "あるだけ、入るだけ取り出します。一つも取れなければエラーです。",
+    "put items into a container": "コンテナにアイテムを入れる",
+    "Slots are 1-36, as for inventory. all includes the hotbar; armor and the offhand stay.":
+        "スロットは inventory と同じ1-36です。all はホットバーも含みます。防具とオフハンドは残します。",
+    "The reply says what really moved; putting nothing is an error.":
+        "返答は実際に動いた個数です。一つも入らなければエラーです。",
+    "Use container [<x> <y> <z>|<block type> [within <area>] [except <area>]]":
+        "container [<x> <y> <z>|<block type> [within <area>] [except <area>]] を使用してください",
+    "Use take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]]":
+        "take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]] を使用してください",
+    "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]]":
+        "put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] を使用してください",
+    "An area needs a container's block type": "範囲はコンテナの種類と一緒に指定してください",
+    "{operation} slots are 1 to {last}": "{operation} のスロットは1から{last}です",
+    "Invalid item identifier": "アイテムIDが正しくありません",
+    "all does not accept a count": "all に個数は指定できません",
+    "The Bot is not looking at a container": "Bot はコンテナを見ていません",
+    "Not a container Bots can use": "Bot が使えるコンテナではありません",
+    "Bot is using a container": "Bot はコンテナを使用中です",
+    "Bot is sneaking; sneak off opens containers": "Bot はスニーク中です。sneak off にするとコンテナを開けます",
+    "The container did not open": "コンテナが開きませんでした",
+    "{block} at {position}: {items}": "{position} の {block}: {items}",
+    "{block} at {position} is empty": "{position} の {block} は空です",
+    "Nothing moved: {reason}": "何も動きませんでした: {reason}",
+    "there are no such items": "該当するアイテムがありません",
+    "the server refused the items": "サーバーが受け付けませんでした",
+    "there are no more": "残りがありません",
+    "it took too long": "時間がかかりすぎました",
+    "the server refused the rest": "残りはサーバーが受け付けませんでした",
+    "the inventory is full": "持ち物がいっぱいです",
+    "the container is full": "コンテナがいっぱいです",
+    "took {items} from {block}": "{block} から {items} を取り出しました",
+    "put {items} into {block}": "{block} に {items} を入れました",
+    "({reason})": "({reason})",
+    "(asked for {asked}; {reason})": "(指定は {asked} 個、{reason})",
+    "Containers...": "コンテナ...",
+    "BDS opens the container as for a player, and the reply says what moved.":
+        "プレイヤーと同じように開きます。返答は実際に動いた個数です。",
+    "Look inside...": "中身を見る (container)...",
+    "Take items...": "取り出す (take)...",
+    "Put items in...": "入れる (put)...",
+    "Container (block type or x y z; blank = what the Bot looks at)":
+        "コンテナ (ブロックの種類か x y z、空欄は Bot が見ているもの)",
+    "Item identifier, slot or all": "アイテムID、スロット番号、または all",
+    "Count (optional)": "個数 (省略可)",
     "exchange two inventory stacks": "持ち物の二つのスタックを交換する",
     "Slots are 1-36. An empty side is a move; equipment is excluded. BDS validates the request.":
         "スロットは1-36です。片方が空なら移動します。装備は対象外です。BDS が要求を検証します。",

@@ -66,7 +66,8 @@ export type Variant = { positional: [string, Spec][]; options: Record<string, Sp
 export type Mode = "once" | "continuous" | "interval" | "stop";
 
 // Left to the typed command, as in the in-game forms.
-const COMMAND_ONLY = new Set(["facing", "facingX", "facingY", "facingZ"]);
+const COMMAND_ONLY = new Set(["facing", "facingX", "facingY", "facingZ",
+  "fromX", "fromY", "fromZ", "intoX", "intoY", "intoZ"]);
 // Each mode takes only its own clauses: `interval` replaces once and continuous, and `once` has no duration.
 // A shape is asked only for those it has: `destroy` has no interval, and only `use` a hold.
 const MODE_FIELDS: Record<Mode, string[]> = {

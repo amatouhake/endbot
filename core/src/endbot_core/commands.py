@@ -81,6 +81,9 @@ ERROR_CODES = {
     "not_found": "not_found", "missing_profile": "not_found", "server_not_found": "not_found",
     "name_conflict": "conflict", "online": "conflict", "offline": "conflict", "not_online": "conflict",
     "identity_changed": "conflict",
+    # A container visit that could not start or finish.
+    "busy": "conflict", "canceled": "conflict", "invalid_argument": "invalid_argument",
+    "blocked": "blocked", "out_of_reach": "out_of_reach", "timeout": "timeout",
     "invalid_name": "invalid_argument", "invalid_request": "invalid_argument", "unknown_method": "invalid_argument",
     "unauthorized": "unavailable", "unavailable": "unavailable", "protocol": "unavailable",
     "runtime_error": "unavailable", "disconnect_failed": "unavailable",
@@ -417,6 +420,38 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("inventory",),
         ("Slots are hotbar 1-9, main 10-36, offhand, head, chest, legs and feet.",),
     ),
+    "container": HelpTopic(
+        "container",
+        "show what is in a container",
+        ("container", "container <x> <y> <z>", "container <block type> [within <area>] [except <area>]"),
+        (
+            "Opens the container as a player does, lists it and closes it. No argument is what the Bot looks at.",
+            "Chests, ender chests, barrels, shulker boxes, hoppers, dispensers and droppers within 6 blocks.",
+            "Opening one stops movement, mining and repeated actions. A sneaking Bot cannot open one.",
+        ),
+    ),
+    "take": HelpTopic(
+        "take",
+        "take items out of a container",
+        ("take <item> [count] [from <container>]", "take <slot> [count] [from <container>]",
+         "take all [from <container>]"),
+        (
+            "<container> is <x> <y> <z> or <block type> [within <area>]; without it, what the Bot looks at.",
+            "Slots are numbered from 1, as container lists them. The reply says what really moved.",
+            "It takes what is there and what fits; taking nothing is an error.",
+        ),
+    ),
+    "put": HelpTopic(
+        "put",
+        "put items into a container",
+        ("put <item> [count] [into <container>]", "put <slot> [count] [into <container>]",
+         "put all [into <container>]"),
+        (
+            "<container> is <x> <y> <z> or <block type> [within <area>]; without it, what the Bot looks at.",
+            "Slots are 1-36, as for inventory. all includes the hotbar; armor and the offhand stay.",
+            "The reply says what really moved; putting nothing is an error.",
+        ),
+    ),
     "radius": HelpTopic(
         "radius",
         "show or set the Bot chunk radius",
@@ -625,8 +660,8 @@ def _with_area(command: BotCommand, area: dict) -> BotCommand:
 HELP_PAGES: tuple[tuple[str, ...], ...] = (
     ("spawn", "resume", "reconnect", "despawn", "status", "teleport"),
     ("move", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
-    ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "radius", "rename", "forget",
-     "visibility", "owner"),
+    ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put",
+     "radius", "rename", "forget", "visibility", "owner"),
     ("entities", "entity", "target", "block", "blocks", "dismount"),
 )
 
@@ -877,6 +912,61 @@ def _targeted_action(name: str, operation: str, remaining: list[str]) -> BotComm
         return BotCommand("action", name, {"action": operation, "mode": "stop"})
     parameters = _repeat(name, operation, tokens, CommandSyntaxError(TARGET_REPEAT_USAGE, action=operation))
     return BotCommand("action", name, {**parameters, "target": _runtime_selector(selector)})
+
+
+CONTAINER_USAGE = "Use container [<x> <y> <z>|<block type> [within <area>] [except <area>]]"
+CONTAINER_MOVE_USAGES = {
+    "take": "Use take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]]",
+    "put": "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]]",
+}
+CONTAINER_WORDS = {"take": "from", "put": "into"}
+# The last slot of each side: a double chest, or the main inventory. The same limit as the runtime's.
+CONTAINER_SLOTS = {"take": 54, "put": 36}
+CONTAINER_COUNT_MAX = 3456
+
+
+def _container_target(tokens: list[str], area: dict | None, usage: str) -> dict[str, object]:
+    """Nothing is the crosshair, three tokens a block and one a block type, which an area may narrow."""
+    if area is not None and len(tokens) != 1:
+        raise CommandSyntaxError("An area needs a container's block type")
+    if not tokens:
+        return {"crosshair": True}
+    if len(tokens) == 3:
+        return _position(tokens)[0]
+    if len(tokens) != 1 or tokens[0].startswith("@"):
+        raise CommandSyntaxError(usage)
+    return {**_target_token(tokens[0]), **({} if area is None else {"area": area})}
+
+
+def _container_command(name: str, operation: str, remaining: list[str]) -> BotCommand:
+    """`container [target]`, `take <what> [count] [from target]` and `put <what> [count] [into target]`."""
+    area, tokens = _take_area(remaining)
+    if operation == "container":
+        return BotCommand(operation, name, _container_target(tokens, area, CONTAINER_USAGE))
+    usage, word = CONTAINER_MOVE_USAGES[operation], CONTAINER_WORDS[operation]
+    words = [token.lower() for token in tokens]
+    split = words.index(word) if word in words else len(words)
+    what, where = words[:split], tokens[split + 1:]
+    if not 1 <= len(what) <= 2 or (split < len(words) and not where):
+        raise CommandSyntaxError(usage)
+    selector = what[0]
+    last = CONTAINER_SLOTS[operation]
+    if selector.isascii() and selector.isdecimal():
+        if not re.fullmatch(r"[1-9][0-9]?", selector) or int(selector) > last:
+            raise CommandSyntaxError("{operation} slots are 1 to {last}", operation=operation, last=last)
+    elif selector != "all":
+        selector = selector if ":" in selector else f"minecraft:{selector}"
+        if not re.fullmatch(r"minecraft:[a-z0-9_./-]+", selector):
+            raise CommandSyntaxError("Invalid item identifier")
+    parameters = {**_container_target(where, area, usage), "selector": selector}
+    if len(what) == 2:
+        if selector == "all":
+            raise CommandSyntaxError("all does not accept a count")
+        if not re.fullmatch(r"[0-9]{1,4}", what[1]) or not 1 <= int(what[1]) <= CONTAINER_COUNT_MAX:
+            raise CommandSyntaxError("{clause} must be an integer from {low} to {high}",
+                                     clause="count", low=1, high=CONTAINER_COUNT_MAX)
+        parameters["count"] = int(what[1])
+    return BotCommand(operation, name, parameters)
 
 
 def _block_interaction(name: str, remaining: list[str]) -> BotCommand:
@@ -1211,6 +1301,8 @@ def parse_command(arguments: list[str]) -> BotCommand:
         if a == b:
             raise CommandSyntaxError("Swap requires two different slots")
         return BotCommand(operation, name, {"a": a, "b": b})
+    if operation in {"container", "take", "put"}:
+        return _container_command(name, operation, remaining)
     if operation == "hold":
         if len(remaining) != 1:
             raise CommandSyntaxError("Use hold <item>")
@@ -1956,6 +2048,61 @@ class BotCommandService:
         except areas.AreaError as error:
             raise CommandSyntaxError(error.template, **error.params) from error
 
+    def _use_container(self, command: BotCommand, sender, lang: str, control) -> CommandResult:
+        """Open one container, move items for ``take`` and ``put``, and report what is or was there."""
+        if self.world is None:
+            raise ValueError("Bot is not present in the world")
+        parameters = command.parameters
+        identity = control.request("status", name=command.name)["identityId"]
+        if "blockType" in parameters:
+            where = {"coordinates": self._reachable_block(identity, parameters["blockType"], parameters.get("area"))}
+        elif "coordinates" in parameters:
+            where = {"coordinates": parameters["coordinates"]}
+        else:
+            seen = self.world.target(identity)
+            if seen["kind"] != "block":
+                raise LocalizedError("The Bot is not looking at a container")
+            where = {"coordinates": [seen["block"][axis] for axis in "xyz"],
+                     "face": BLOCK_FACES[seen["block"]["face"]]}
+        clicked = self.world.resolve_interaction(identity, where, sender)
+        position = clicked["blockPosition"]
+        block = str(self.world.block_info(identity, position)["type"])
+        move = {}
+        if command.operation != "container":
+            move = {"move": {"direction": command.operation, "selector": parameters["selector"],
+                             **({"count": parameters["count"]} if "count" in parameters else {})}}
+        result = control.request("container", name=command.name, **clicked, blockName=block, **move)
+        found, name, short = result["container"], result["name"], block.removeprefix("minecraft:")
+        data = {"name": name, "slots": found["slots"],
+                "container": {"type": block, "x": position[0], "y": position[1], "z": position[2],
+                              "size": found["size"]}}
+        if not move:
+            where = " ".join(str(value) for value in position)
+            listed = ", ".join(f"{slot['slot']}: {_item_text(slot)}" for slot in found["slots"])
+            text = (tr(lang, "{block} at {position}: {items}", block=short, position=where, items=listed) if listed
+                    else tr(lang, "{block} at {position} is empty", block=short, position=where))
+            return CommandResult(True, (reply(text, name),), data=data)
+        taking, asked = command.operation == "take", parameters.get("count")
+        moved, reason = found["movedCount"], found.get("reason")
+        if not found["available"] or reason is None and asked is not None and moved < asked:
+            reason = "missing"
+        # What stopped the rest: the side the items come from, the side they go to, the server or the time.
+        why = {"missing": "there are no more", "time": "it took too long", "refused": "the server refused the rest",
+               "full": "the inventory is full" if taking else "the container is full"}.get(reason)
+        if not moved:
+            error = LocalizedError("Nothing moved: {reason}",
+                                   reason=Text("there are no such items" if reason == "missing" else
+                                               "the server refused the items" if reason == "refused" else why))
+            error.code = {"missing": "not_found", "time": "timeout"}.get(reason, "conflict")
+            raise error
+        data.update(moved=found["moved"], count=moved, asked=asked, reason=reason)
+        items = ", ".join(f"{entry['item'].removeprefix('minecraft:')} x{entry['count']}" for entry in found["moved"])
+        text = tr(lang, "took {items} from {block}" if taking else "put {items} into {block}", items=items, block=short)
+        if reason is not None:
+            text += " " + (tr(lang, "({reason})", reason=Text(why)) if asked is None else
+                           tr(lang, "(asked for {asked}; {reason})", asked=asked, reason=Text(why)))
+        return CommandResult(True, (reply(text, name),), data=data)
+
     def _reachable_block(self, identity: str, block_type: str, area: dict | None) -> list[int]:
         """The nearest reachable block of a type, narrowed by an area when one is given."""
         if area is None:
@@ -2525,6 +2672,8 @@ class BotCommandService:
                     text = tr(lang, "no exposed {block} within {radius} blocks", block=block_name,
                               radius=BLOCKS_RADIUS)
             return CommandResult(True, (reply(text, name),), data={"name": name, **data})
+        if command.operation in {"container", "take", "put"}:
+            return self._use_container(command, sender, lang, control)
         if command.operation == "dismount":
             status = control.request("status", name=command.name)
             vehicle = status.get("vehicle") or {}

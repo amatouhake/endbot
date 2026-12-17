@@ -27,7 +27,7 @@
     { key: "catLook", operations: ["look"] },
     { key: "catTp", operations: ["tp"] },
     { key: "catAct", operations: ["attack", "destroy", "use", "interact", "dismount"] },
-    { key: "catInventory", operations: ["inventory", "hotbar", "hold", "swap", "drop"] },
+    { key: "catInventory", operations: ["inventory", "hotbar", "hold", "swap", "drop", "container", "take", "put"] },
     { key: "catInfo", operations: ["status", "target", "block", "blocks", "entities", "entity"] },
     { key: "catBot", operations: ["spawn", "resume", "reconnect", "despawn", "radius", "rename", "visibility", "forget"] },
   ];
@@ -37,6 +37,8 @@
   const NOT_LISTED = new Set(["move", "stop", "menu", "help", "owner", "list", "ping"]);
   const OTHERS = Object.keys(OPERATIONS).filter((name) => !PLACED.has(name) && !NOT_LISTED.has(name));
   if (OTHERS.length) SECTIONS.push({ key: "catOther", operations: OTHERS });
+  // `take ... from` and `put ... into` name the container; a trigger's `from` is something else.
+  const CONTAINER_FIELDS = new Set(["from", "into"]);
   // Asked again before running, as the in-game menu asks. Each says what it does: a forgotten Bot cannot be brought
   // back from here, and one taken offline can.
   const CONFIRM = new Set(["forget", "despawn"]);
@@ -118,13 +120,15 @@
   function targetHint(): string | undefined {
     if (active === "interact") return t("interactTargetHint");
     if (active === "attack") return t("attackTargetHint");
+    if (active === "container") return "chest";
     return undefined;
   }
 
   /** Interact's one target is an entity or a block type: both repeat, and only the block type takes an area. */
   function inputsOf(item: Variant): Field[] {
     return operationFields(item, modeOf(item), entityTarget)
-      .map((field) => (field.name === "target" ? { ...field, placeholder: targetHint() } : field));
+      .map((field) => (field.name === "target" ? { ...field, placeholder: targetHint() }
+        : CONTAINER_FIELDS.has(field.name) ? { ...field, label: "container", placeholder: t("containerHint") } : field));
   }
 
   function requiredOf(field: Field): boolean {

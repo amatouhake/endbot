@@ -336,6 +336,7 @@ def bot_screen(
                     Button(label("Hold item..."), Show(hold_modal(name, lang))),
                     Button(label("Swap slots..."), Show(swap_modal(name, lang))),
                     Button(label("Drop item..."), Show(drop_screen(name, lang))),
+                    Button(label("Containers..."), Show(container_screen(name, lang))),
                 ),
             ),
             Button(
@@ -868,6 +869,33 @@ def swap_modal(name: str, lang: str = "en") -> ModalScreen:
     return ModalScreen(f"{name}: swap", (Dropdown(tr(lang, "First slot (1-36)"), slots),
                                         Dropdown(tr(lang, "Second slot (1-36)"), slots, 1)),
                        build, tr(lang, "Run"))
+
+
+def container_screen(name: str, lang: str = "en") -> ActionScreen:
+    """``/bot <name> container [target]``, ``take <what> [count] [from ...]`` and ``put <what> [count] [into ...]``"""
+    where = TextInput(tr(lang, "Container (block type or x y z; blank = what the Bot looks at)"), "chest", "")
+
+    def look(values):
+        return ((name, "container", *_text(values[0]).split()),)
+
+    def mover(operation, word):
+        def build(values):
+            item, count = _text(values[0]), _text(values[1])
+            if len(item.split()) != 1:
+                raise FormResponseError("Enter one item identifier")
+            return ((name, operation, item.lower(), *((count,) if count else ()), *_optional(values[2], word)),)
+
+        return ModalScreen(f"{name}: {operation}", (
+            TextInput(tr(lang, "Item identifier, slot or all"), "iron_ingot"),
+            TextInput(tr(lang, "Count (optional)"), "32", ""), where), build, tr(lang, "Run"))
+
+    return ActionScreen(
+        f"{name}: container", tr(lang, "BDS opens the container as for a player, and the reply says what moved."), (
+            Button(tr(lang, "Look inside..."), Show(ModalScreen(f"{name}: container", (where,), look,
+                                                                  tr(lang, "Run")))),
+            Button(tr(lang, "Take items..."), Show(mover("take", "from"))),
+            Button(tr(lang, "Put items in..."), Show(mover("put", "into"))),
+        ))
 
 
 def drop_screen(name: str, lang: str = "en") -> ActionScreen:

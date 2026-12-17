@@ -149,6 +149,7 @@ const english = {
   moveStop: "Stop moving",
   interactTargetHint: "@nearest, @zombie or a block type",
   attackTargetHint: "@nearest or @zombie",
+  containerHint: "chest; blank is what the Bot looks at",
   switchOn: "On",
   switchOff: "Off",
   modeOnce: "Once",
@@ -435,6 +436,7 @@ const japanese: Messages = {
   moveStop: "移動をやめる",
   interactTargetHint: "@nearest、@zombie、またはブロックの種類",
   attackTargetHint: "@nearest または @zombie",
+  containerHint: "chest（空欄は Bot が見ているもの）",
   switchOn: "オン",
   switchOff: "オフ",
   modeOnce: "1 回",
@@ -603,14 +605,14 @@ const OPERATION_WORDS: Record<string, string> = {
   block: "ブロック", blocks: "周囲のブロック", resume: "起動", reconnect: "再接続", despawn: "ログアウト", forget: "完全に削除",
   visibility: "公開範囲", stop: "すべて停止", dismount: "降りる", spawn: "スポーン", rename: "名前を変更", tp: "テレポート",
   move: "移動", look: "視点", swap: "持ち替え", hold: "手に持つ", hotbar: "ホットバー", radius: "読み込み範囲", interact: "話しかける",
-  destroy: "破壊", drop: "捨てる", jump: "ジャンプ", attack: "攻撃", use: "使う", sprint: "走る", sneak: "しゃがむ",
+  destroy: "破壊", drop: "捨てる", container: "コンテナの中身", take: "取り出す", put: "入れる", jump: "ジャンプ", attack: "攻撃", use: "使う", sprint: "走る", sneak: "しゃがむ",
 };
 const FIELD_WORDS: Record<string, string> = {
   a: "スロット A", b: "スロット B", count: "回数", dimension: "ディメンション", direction: "方向", face: "面", facing: "向き",
   facingX: "向き X", facingY: "向き Y", facingZ: "向き Z", gamertag: "ゲーマータグ", hold: "押し続ける時間", interval: "間隔",
   area: "範囲", item: "アイテム", limit: "上限", mode: "モード", name: "名前", pitch: "ピッチ", selector: "セレクター", slot: "スロット",
   target: "対象", ticks: "時間 (tick)", topic: "項目", type: "種類", value: "値", visibility: "公開範囲", yaw: "ヨー",
-  from: "変更前", to: "変更後", except: "除外", block: "ブロック", player: "プレイヤー", duration: "継続時間", time: "時刻",
+  from: "変更前", to: "変更後", except: "除外", container: "コンテナ", block: "ブロック", player: "プレイヤー", duration: "継続時間", time: "時刻",
 };
 const STATE_WORDS: Record<string, string> = {
   online: "オンライン", offline: "オフライン", connecting: "接続中", reconnecting: "再接続中", disconnecting: "切断中",

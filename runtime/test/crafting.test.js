@@ -6,7 +6,8 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 import {
-  batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, possibleCrafts, readRecipes, tagHas
+  batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, possibleCrafts, readRecipes, recipesWith,
+  tagHas
 } from '../src/crafting.js'
 import { ContainerVisit, itemFacts } from '../src/containers.js'
 import { createStackRequest } from '../src/stack-requests.js'
@@ -294,8 +295,8 @@ function bench ({ player = {}, table = false, answersResync = true, opens = true
     onInventory: () => {}, resync
   })
   server.visit = visit
-  server.start = (item, count, book = BOOK) => {
-    visit.craft = { book, grid: table ? GRIDS.crafting_table : GRIDS.inventory, item, count }
+  server.start = (item, count, book = BOOK, ingredient) => {
+    visit.craft = { book, grid: table ? GRIDS.crafting_table : GRIDS.inventory, item, count, ingredient }
     return visit.run()
   }
   server.counts = () => Object.fromEntries(server.player.flatMap((item, slot) =>
@@ -344,6 +345,26 @@ test('without the inventory nothing is crafted, and a wrong window is refused', 
   await assert.rejects(table.visit.run(), { code: 'blocked', message: 'The inventory did not open' })
   const closed = bench({ opens: false })
   await assert.rejects(closed.start('minecraft:stick', 1), { code: 'blocked' })
+})
+
+test('a named ingredient narrows the tags that take it and leaves the other recipes out', async () => {
+  const given = { 0: ['minecraft:oak_planks', 64], 1: ['minecraft:birch_planks', 2] }
+  const server = bench({ player: given })
+  const result = await server.start('minecraft:stick', 8, BOOK, 'minecraft:birch_planks')
+  assert.deepEqual([result.made, result.reason], [4, 'missing'])
+  assert.deepEqual(server.counts(), { 0: ['minecraft:oak_planks', 64], 1: ['minecraft:stick', 4] })
+  const choose = (name, held) => chooseRecipe(BOOK, 'minecraft:stick', GRIDS.inventory, inventory(held), itemName,
+    stackSize, 1, name)
+  assert.deepEqual(choose('minecraft:coal', given), { reason: 'not_an_ingredient' })
+  assert.deepEqual(choose('minecraft:birch_planks', { 0: ['minecraft:oak_planks', 64] }),
+    { reason: 'missing', needs: [{ item: 'birch_planks', count: 2 }] })
+  // Only the cells that can take it are narrowed; a recipe may name it outright.
+  const [torch] = recipesWith(BOOK.get('minecraft:torch'), 'minecraft:charcoal')
+  assert.deepEqual(torch.cells.map(cell => cell.name), ['minecraft:charcoal', 'minecraft:stick'])
+  const [tagged] = recipesWith(BOOK.get('minecraft:torch'), 'minecraft:stick')
+  assert.equal(tagged.cells[0].tag, 'minecraft:coals')
+  assert.equal(recipesWith(BOOK.get('minecraft:torch')), BOOK.get('minecraft:torch'))
+  assert.throws(() => checkCraft({ item: 'minecraft:stick', with: 'coal' }), /Invalid ingredient/)
 })
 
 test('a visit with nothing to craft says what is missing', async () => {

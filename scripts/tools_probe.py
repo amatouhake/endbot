@@ -1,4 +1,4 @@
-"""Opt-in live check of `hold best` and `destroy ... tool auto`; runs in raknet_spike's disposable world.
+"""Opt-in live check of `hold best` and `destroy ... tool best`; runs in raknet_spike's disposable world.
 
 SDK writes prepare the fixtures and observe the Bot's slots. The choices are made by the ordinary `/bot` commands, so
 the whole product path runs: command, inventory read (Efficiency, Silk Touch), hotbar select or swap, and BDS.
@@ -285,14 +285,17 @@ def exercise_tools(output: Path, console, wait, report, logtext):
                log=re.sub(r"\x1b\[[0-9;]*m|§.", "", logtext()[offset:])[-600:])
 
     # The swap must land before the first hit: BDS would otherwise break the block with the old item.
-    breaks("one block, tool swapped in first", "destroy tool auto", ["stone"],
+    breaks("one block, tool swapped in first", "destroy tool best", ["stone"],
            {"1": {"name": "dirt"}, "20": {"name": "iron_pickaxe"}}, [["stone", "iron_pickaxe"]])
-    breaks("one block, hotbar tool", "destroy tool auto", ["oak_log"], pick, [["oak_log", "iron_axe"]])
-    breaks("a loop changes tools", "destroy continuous tool auto", ["stone", "oak_log", "dirt"],
+    breaks("one block, hotbar tool", "destroy tool best", ["oak_log"], pick, [["oak_log", "iron_axe"]])
+    breaks("a loop changes tools", "destroy continuous tool best", ["stone", "oak_log", "dirt"],
            {"1": {"name": "iron_shovel"}, "2": {"name": "iron_axe"}, "3": {"name": "iron_pickaxe"}},
            [["stone", "iron_pickaxe"], ["oak_log", "iron_axe"], ["dirt", "iron_shovel"]])
-    breaks("a loop over one kind keeps its tool", "destroy continuous tool auto", ["stone", "stone", "stone"],
+    breaks("a loop over one kind keeps its tool", "destroy continuous tool best", ["stone", "stone", "stone"],
            {"1": {"name": "dirt"}, "20": {"name": "iron_pickaxe"}}, [["stone", "iron_pickaxe"]] * 3)
+
+    breaks("a named tool", "destroy tool iron_axe", ["stone"],
+           {"1": {"name": "iron_pickaxe"}, "20": {"name": "iron_axe"}}, [["stone", "iron_axe"]])
 
     # What BDS drops, against the table.
     free = sorted(name for name, (_, _, harvest) in BLOCKS.items() if harvest is None)

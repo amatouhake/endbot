@@ -458,11 +458,12 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         "craft",
         "craft items from the Bot's inventory",
         ("craft <item> [count]", "craft <item> [count] at <x> <y> <z>",
-         "craft <item> [count] at crafting_table [within <area>]"),
+         "craft <item> [count] at crafting_table [within <area>]", "craft ... with <item>"),
         (
             "Without at, the Bot crafts in its own 2x2 grid; 3x3 recipes need at and a crafting table within 6 blocks.",
             "count is how many items to make, rounded up to whole crafts; without it, one craft.",
             "Any planks or logs a recipe takes are chosen from the inventory. The reply says what was made.",
+            "with names an ingredient to use: craft stick 4 with birch_planks takes no other planks.",
         ),
     ),
     "radius": HelpTopic(
@@ -544,7 +545,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "destroy <x> <y> <z> [down|up|north|south|west|east]",
             "destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]",
             "destroy ... [within <area>] [except <area>]",
-            "destroy ... tool auto [spare <uses>]",
+            "destroy ... tool best|<item> [spare <uses>]",
         ),
         (
             "once (default) breaks one block in sight; x y z breaks that block. ~ is relative to the Bot.",
@@ -552,7 +553,8 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "within and except narrow a block type or a continuous loop; see /bot help area.",
             "continuous holds left-click along the Bot's sight, also after you log off; waits when empty.",
             "Other commands do not cancel it; only destroy stop, stop, death or disconnect end it.",
-            "tool auto holds the best item for each block first, as hold best does; spare keeps worn tools.",
+            "tool best holds the best item for each block first, as hold best does; tool <item> holds that item.",
+            "spare keeps worn tools, with either.",
             "for ends continuous mining after that many ticks, aborting a block in progress.",
             "count ends it after that many broken blocks; waiting costs nothing, and both limits combine.",
             "No interval mode. No automatic walking; BDS controls speed, drops and durability.",
@@ -984,30 +986,46 @@ def _container_command(name: str, operation: str, remaining: list[str]) -> BotCo
     return BotCommand(operation, name, parameters)
 
 
-CRAFT_USAGE = "Use craft <item> [count] [at <x> <y> <z>|crafting_table [within <area>]]"
+CRAFT_USAGE = "Use craft <item> [count] [with <item>] [at <x> <y> <z>|crafting_table [within <area>]]"
 # As many as the main inventory holds; the same limit as the runtime's.
 CRAFT_COUNT_MAX = 2304
 
 
+def _item(raw: str) -> str:
+    item = raw.lower() if ":" in raw else f"minecraft:{raw.lower()}"
+    if not re.fullmatch(r"minecraft:[a-z0-9_./-]+", item):
+        raise CommandSyntaxError("Invalid item identifier")
+    return item
+
+
 def _craft_command(name: str, remaining: list[str]) -> BotCommand:
-    """`craft <item> [count] [at <x> <y> <z>|<block type> [within <area>]]`: no `at` is the Bot's own 2x2 grid."""
+    """`craft <item> [count] [with <item>] [at <x> <y> <z>|<block type> [within <area>]]`.
+
+    No `at` is the Bot's own 2x2 grid. `with` names one ingredient the craft must use.
+    """
     area, tokens = _take_area(remaining)
     words = [token.lower() for token in tokens]
+    ingredient = None
+    if "with" in words:
+        index = words.index("with")
+        if words.count("with") > 1 or index + 1 >= len(words) or words[index + 1] == "at":
+            raise CommandSyntaxError(CRAFT_USAGE)
+        ingredient = _item(words[index + 1])
+        del tokens[index:index + 2], words[index:index + 2]
     split = words.index("at") if "at" in words else len(words)
     what, where = words[:split], tokens[split + 1:]
     if not 1 <= len(what) <= 2 or (split < len(words) and not where):
         raise CommandSyntaxError(CRAFT_USAGE)
     if area is not None and split == len(words):
         raise CommandSyntaxError("An area needs a crafting table's block type")
-    item = what[0] if ":" in what[0] else f"minecraft:{what[0]}"
-    if not re.fullmatch(r"minecraft:[a-z0-9_./-]+", item):
-        raise CommandSyntaxError("Invalid item identifier")
-    parameters: dict[str, object] = {"item": item}
+    parameters: dict[str, object] = {"item": _item(what[0])}
     if len(what) == 2:
         if not re.fullmatch(r"[0-9]{1,4}", what[1]) or not 1 <= int(what[1]) <= CRAFT_COUNT_MAX:
             raise CommandSyntaxError("{clause} must be an integer from {low} to {high}",
                                      clause="count", low=1, high=CRAFT_COUNT_MAX)
         parameters["count"] = int(what[1])
+    if ingredient is not None:
+        parameters["with"] = ingredient
     if where:
         parameters.update(_container_target(where, area, CRAFT_USAGE))
     return BotCommand("craft", name, parameters)
@@ -1171,7 +1189,7 @@ DESTROY_CLAUSES = {
 }
 
 DESTROY_USAGE = "destroy accepts once, continuous, stop, [continuous] for <ticks> [count <blocks>], or x y z [face]"
-TOOL_USAGE = "Use destroy ... tool auto [spare <uses>]"
+TOOL_USAGE = "Use destroy ... tool best|<item> [spare <uses>]"
 HOLD_BEST_USAGE = "Use hold best [for <block type>] [spare <uses>]"
 # The most durability any tool has (netherite, 2031) stays well inside; past it, spare would keep every tool.
 SPARE_MAX = 10_000
@@ -1185,7 +1203,7 @@ def _spare(raw: str) -> int:
 
 
 def _take_tool(tokens: list[str]) -> tuple[dict, list[str]]:
-    """Pull destroy's ``tool auto`` and ``spare <uses>`` out of any place in the command."""
+    """Pull destroy's ``tool best|<item>`` and ``spare <uses>`` out of any place in the command."""
     found, rest = {}, []
     index = 0
     while index < len(tokens):
@@ -1199,14 +1217,12 @@ def _take_tool(tokens: list[str]) -> tuple[dict, list[str]]:
             raise CommandSyntaxError(TOOL_USAGE)
         value = tokens[index + 1]
         if word == "tool":
-            if value.lower() != "auto":
-                raise CommandSyntaxError(TOOL_USAGE)
-            found[key] = "auto"
+            found[key] = "best" if value.lower() == "best" else _item(value)
         else:
             found[key] = _spare(value)
         index += 2
     if "spare" in found and "toolChoice" not in found:
-        raise CommandSyntaxError("spare keeps worn tools only with tool auto; use destroy ... tool auto spare <uses>")
+        raise CommandSyntaxError("spare keeps worn tools only with tool; use destroy ... tool best spare <uses>")
     return found, rest
 DESTROY_SINGLE_BLOCK = "destroy for <ticks> and count <blocks> run continuous mining; one block has no duration"
 
@@ -1457,12 +1473,12 @@ def parse_command(arguments: list[str]) -> BotCommand:
             parameters["area"] = area
         return BotCommand(operation, name, parameters)
     if operation == "destroy":
-        # tool auto picks the item per block; it rides on every form that breaks something.
+        # tool picks the item per block; it rides on every form that breaks something.
         choice, rest = _take_tool(remaining)
         if choice:
             command = parse_command([name, operation, *rest])
             if command.parameters.get("mode") == "stop":
-                raise CommandSyntaxError("destroy stop ends mining; tool auto goes with a destroy that breaks blocks")
+                raise CommandSyntaxError("destroy stop ends mining; tool goes with a destroy that breaks blocks")
             return BotCommand(operation, command.name, {**command.parameters, **choice})
     if operation in {"destroy", "interact"}:
         # within/except narrow the blocks a typed target or a continuous loop may pick (BOT-027).
@@ -1599,7 +1615,8 @@ class BotCommandService:
         self._mining_unreachable = {}
         # Consecutive polls a loop found nothing to break, per loop entry.
         self._mining_waiting = {}
-        # `destroy continuous ... tool auto`: (loop entry, spare) by loop key; each new block gets its tool.
+        # `destroy continuous ... tool`: (loop entry, spare, item or None for the best) by loop key; each new block gets
+        # its tool.
         self._mining_tools = {}
         # Repeating targeted inputs the poll worker follows, by (Bot name, channel). Entries are
         # (name, identity, channel, job, source, target, area, label). A `target` is what an interact job
@@ -1817,8 +1834,8 @@ class BotCommandService:
                 with self._mining_lock:
                     tool = self._mining_tools.get(key)
                 if target and tool is not None and tool[0] is entry:
-                    # tool auto: the item for this block is held before the runtime starts breaking it.
-                    self._hold_best(self.control, name, identity, held, target["blockName"], tool[1])
+                    # tool: the item for this block is held before the runtime starts breaking it.
+                    self._hold_best(self.control, name, identity, held, target["blockName"], tool[1], tool[2])
                 waiting = self._continue_mining_loop(name, identity, loop_id, source, mining, target)
                 if self._waited(key, entry, waiting) == WAITING_NOTICE_POLLS:
                     notices.append(self._waiting_notice(entry))
@@ -2189,10 +2206,11 @@ class BotCommandService:
         return CommandResult(True, (reply(text, name),), data=data)
 
     def _hold_best(self, control, name: str, identity: str, held, block_type: str,
-                   spare: int | None = None) -> tools.Choice | None:
+                   spare: int | None = None, only: str | None = None) -> tools.Choice | None:
         """Hold what ``tools.choose`` picks for ``block_type`` through the ordinary hotbar select or swap.
 
-        None means Endbot has no break data for the block, and the held item stays.
+        ``only`` narrows the choice to one item. None means Endbot has no break data for the block, and the
+        held item stays.
         """
         if self.world is None:
             raise ValueError("Bot is not present in the world")
@@ -2200,8 +2218,14 @@ class BotCommandService:
             raise LocalizedError("Bot is not online")
         slots = self.world.inventory(name, identity)["slots"]
         try:
-            choice = tools.choose(block_type, slots, held, spare)
+            choice = tools.choose(block_type, slots, held, spare, only)
         except LookupError:
+            if only is not None:
+                item = only.removeprefix("minecraft:")
+                if spare is not None and any(entry["name"] == only for entry in slots):
+                    raise LocalizedError("Every {item} would drop below {spare} uses left", item=item,
+                                         spare=spare) from None
+                raise LocalizedError("No {item} in the inventory", item=item) from None
             raise LocalizedError(
                 "No item to hold for {block}: every tool would drop below {spare} uses left and the hotbar is full",
                 block=block_type.removeprefix("minecraft:"), spare=spare,
@@ -2275,7 +2299,9 @@ class BotCommandService:
         """Craft in the Bot's own grid, or at the crafting table ``at`` names, and say what was made."""
         parameters = command.parameters
         item, asked = parameters["item"], parameters.get("count")
-        request: dict[str, object] = {"item": item, **({"count": asked} if asked is not None else {})}
+        ingredient = parameters.get("with")
+        request: dict[str, object] = {"item": item, **({"count": asked} if asked is not None else {}),
+                                      **({"with": ingredient} if ingredient else {})}
         table = None
         if "blockType" in parameters or "coordinates" in parameters:
             if self.world is None:
@@ -2304,6 +2330,10 @@ class BotCommandService:
         if not made:
             if reason == "no_recipe":
                 error = LocalizedError("No crafting recipe makes {item}", item=short)
+                error.code = "invalid_argument"
+            elif reason == "not_an_ingredient":
+                error = LocalizedError("No crafting recipe makes {item} with {ingredient}", item=short,
+                                       ingredient=ingredient.removeprefix("minecraft:"))
                 error.code = "invalid_argument"
             elif reason == "needs_crafting_table":
                 error = LocalizedError("{item} needs a crafting table: add at crafting_table", item=short)
@@ -2718,9 +2748,11 @@ class BotCommandService:
                                                  parameters.get("area"))
                     parameters = {"coordinates": cell}
                 target = self.world.resolve_mining(status["identityId"], parameters, sender)
-                if command.parameters.get("toolChoice") == "auto" and target:
+                choice = command.parameters.get("toolChoice")
+                if choice and target:
                     self._hold_best(control, command.name, status["identityId"], status.get("selectedHotbarSlot"),
-                                    target["blockName"], command.parameters.get("spare"))
+                                    target["blockName"], command.parameters.get("spare"),
+                                    None if choice == "best" else choice)
             result = control.request("mine", name=command.name, **target)
             key = command.name.casefold()
             with self._mining_lock:
@@ -2736,8 +2768,10 @@ class BotCommandService:
                         command.parameters.get("blockType"),
                         area,
                     )
-                    if command.parameters.get("toolChoice") == "auto":
-                        self._mining_tools[key] = (self._mining_loops[key], command.parameters.get("spare"))
+                    if "toolChoice" in command.parameters:
+                        choice = command.parameters["toolChoice"]
+                        self._mining_tools[key] = (self._mining_loops[key], command.parameters.get("spare"),
+                                                   None if choice == "best" else choice)
                 elif mode != "stop":
                     self._mining_loops[key] = (
                         result["name"],

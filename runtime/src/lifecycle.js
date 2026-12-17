@@ -456,12 +456,12 @@ export class BotLifecycle extends EventEmitter {
   }
 
   // Without a block the Bot crafts in its own 2x2 grid; with one, at that crafting table.
-  async craft (name, { item, count, blockPosition, blockRuntimeId, face, blockName } = {}) {
+  async craft (name, { item, count, with: ingredient, blockPosition, blockRuntimeId, face, blockName } = {}) {
     const { profile, state } = this.#requireIdle(name)
     if (blockName !== undefined && state.inputs.sneak) throw new Error('Bot is sneaking; sneak off opens containers')
-    checkCraft({ item, count }, blockName)
+    checkCraft({ item, count, with: ingredient }, blockName)
     this.#stopForWindow(state)
-    const craft = await state.session.craft({ item, count, blockPosition, blockRuntimeId, face, blockName })
+    const craft = await state.session.craft({ item, count, with: ingredient, blockPosition, blockRuntimeId, face, blockName })
     return { ...this.#status(profile), craft }
   }
 

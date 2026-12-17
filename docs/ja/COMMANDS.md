@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 6e05d947060e441cc5560b43fb9be4c367911015 -->
+<!-- source: docs/COMMANDS.md 6878bb99f1696530f2edf92a4da7fe42731a6ca3 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -729,6 +729,7 @@ Bot が持っているもので、自分の 2x2 のマスか作業台を使っ�
 /bot <name> craft <item> [count]
 /bot <name> craft <item> [count] at <x> <y> <z>
 /bot <name> craft <item> [count] at crafting_table [within <area>] [except <area>]
+/bot <name> craft ... with <item>
 ```
 
 例:
@@ -737,16 +738,18 @@ Bot が持っているもので、自分の 2x2 のマスか作業台を使っ�
 /bot Alice craft stick 4
 /bot Alice craft oak_planks 16
 /bot Alice craft iron_pickaxe at crafting_table
+/bot Alice craft stick 4 with birch_planks
 ```
 
 - `at` がないときは、プレイヤーがインベントリを開いたときと同じ、自分の 2x2 のマスを使います。道具のように 3x3 が要るレシピには `at` と、6 ブロック以内でほかのブロックに隠れていない作業台が必要です。
 - `count` は作る個数で、クラフトの回数に切り上げます。`craft stick 6` は 2 回クラフトして 8 本作ります。省略すると 1 回です。最大は 2304 です。
 - Bot は参加したときに BDS から届いたレシピを使うので、サーバーのバージョンに合ったレシピになります。今のところ作れるのは `minecraft:` のアイテムだけで、アドオン独自のアイテムを作る、または使うレシピは使いません。任意の板材や原木、羊毛などを使うレシピでは、持っているものから選び、できるだけ 1 種類にそろえます。
+- `with` は、使う材料を 1 つ指定します。その材料を使えるレシピだけを対象にし、それが入るマスにはほかのものを使いません。`craft stick 4 with birch_planks` はほかの板材を残し、シラカバの板材がなくなれば止まります。ほかの材料はいつもどおり選ぶので、`with spruce_log` で作る焚き火には石炭か木炭を使います。
 - 返事は、BDS が受け付けて実際に作れた個数です。例: `stick を 4 個作りました`、`stick を 4 個作りました (指定は 8 個、材料がなくなりました)`。一部だけ作れたときは、理由を付けて成功になります。
-- 1 つも作れなければエラーです。`<item> を作るクラフトのレシピはありません`、`<item> には作業台が必要です。at crafting_table を付けてください`、または 1 回のクラフトに要る材料を示す `<item> の材料が足りません。1回に ... が必要です` になります。
+- 1 つも作れなければエラーです。`<item> を作るクラフトのレシピはありません`、`<材料> を使って <item> を作るレシピはありません`、`<item> には作業台が必要です。at crafting_table を付けてください`、または 1 回のクラフトに要る材料を示す `<item> の材料が足りません。1回に ... が必要です` になります。
 - 作ったアイテムはインベントリに入ります。終わったときにマスに残っていたものも戻します。その材料を戻す空きを完成品でふさがないよう、空きが足りなくなると早めに止めます (`持ち物がいっぱいです`)。それでも戻せないものがあれば、返事に `材料の一部をインベントリに戻せませんでした` が付きます。その材料は、ウィンドウを閉じたときに BDS が戻すか落とします。
 - コンテナと同じく、クラフトは最長 6 秒の 1 回の操作で、先に移動、採掘、繰り返しのアクションを止めます。スニーク中の Bot は作業台を使えません。かまど、鍛冶台、石切台などほかの作業場所は使いません。
-- フォームでは、**インベントリ... / クラフト (craft)...** で、アイテム、個数、必要なら作業台を指定します。
+- フォームでは、**インベントリ... / クラフト (craft)...** で、アイテム、個数、必要なら使う材料と作業台を指定します。
 - グループでは、メンバーが 1 人ずつ順にクラフトします。それぞれが作った個数は `/botgroup result #group` で見られます。
 
 <a id="blocks-and-entities"></a>
@@ -889,7 +892,8 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 /bot <name> destroy count <blocks>
 /bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
-/bot <name> destroy ... tool auto [spare <uses>]
+/bot <name> destroy ... tool best [spare <uses>]
+/bot <name> destroy ... tool <item> [spare <uses>]
 ```
 
 | 書き方 | 掘るもの |
@@ -918,7 +922,7 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 <a id="before-you-start"></a>
 #### 始める前に
 
-- 先に `hotbar` で道具を選ぶか、`tool auto` を付けてください ([下記](#choosing-the-tool))。採掘は歩きません。
+- 先に `hotbar` で道具を選ぶか、`tool best` か `tool <item>` を付けてください ([下記](#choosing-the-tool))。採掘は歩きません。
 - 開始時に、移動、攻撃、アイテムの使用の入力はクリアされます。
 - 相対座標は Bot から測ります。サーバーコンソールからのコマンドでも同じです。
 - 面は `interact` と同じ名前を使います。
@@ -926,11 +930,12 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 <a id="choosing-the-tool"></a>
 #### 道具を選ぶ
 
-`tool auto` は、ブロックを壊す前に、[`hold best`](#holding-the-best-tool) と同じようにいちばん合うアイテムを持ちます。何かを壊す書き方ならどれにも付けられます: `destroy tool auto`、`destroy <x> <y> <z> tool auto`、`destroy oak_log tool auto`、`destroy continuous count 64 tool auto spare 10`。
+`tool best` は、ブロックを壊す前に、[`hold best`](#holding-the-best-tool) と同じようにいちばん合うアイテムを持ちます。`tool <item>` は、`destroy stone tool iron_pickaxe` のように、指定したアイテムを持ちます。どちらも、何かを壊す書き方ならどれにも付けられます: `destroy tool best`、`destroy <x> <y> <z> tool best`、`destroy oak_log tool stone_axe`、`destroy continuous count 64 tool best spare 10`。
 
 - 連続採掘は新しいブロックごとに選び直すので、石、土、原木と続けば道具を持ち替えながら掘ります。壊している途中のブロックは道具を変えません。
 - `spare <uses>` は、`hold best` と同じく、傷んだ道具を残します。持つものがなくなると、1 ブロックの採掘は断られ、連続採掘はメッセージを出して終わります。
-- Endbot が壊すデータを持っていないブロックでは、今持っているアイテムのままです。
+- `tool <item>` で同じアイテムが複数あるときは、その中から `hold best` と同じ基準で選びます。1 つもないとき、または `spare` で残す傷んだものしかないときは、1 ブロックの採掘は断られ、連続採掘は終わります。ほかの道具で代用はしません。
+- `tool best` のとき、Endbot が壊すデータを持っていないブロックでは、今持っているアイテムのままです。
 - アイテムを変えると、持っているアイテムが変わったときと同じくブロックを壊し直すので、持ち替えは最初の一撃の前に行われます。
 
 <a id="what-counts-as-in-the-way"></a>
@@ -1286,7 +1291,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
-/bot Alice destroy ... tool auto [spare <uses>]
+/bot Alice destroy ... tool best|<item> [spare <uses>]
 /bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target
@@ -1303,7 +1308,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
-/bot Alice craft <item> [count] [at <x> <y> <z> | at crafting_table [within <area>]]
+/bot Alice craft <item> [count] [with <item>] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop
 ```
 

@@ -406,7 +406,7 @@ test('crafting stops the running inputs, checks the request first and passes the
   assert.equal(session.inputSnapshots.at(-1).movement, null)
   lifecycle.flag('Alice', 'sneak', false)
   await lifecycle.craft('Alice', { item: 'minecraft:stick', ...table })
-  assert.deepEqual(session.crafted, { item: 'minecraft:stick', count: undefined, ...table })
+  assert.deepEqual(session.crafted, { item: 'minecraft:stick', count: undefined, with: undefined, ...table })
 })
 
 test('an error after the login closes that session before the Bot connects again', async () => {

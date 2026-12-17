@@ -583,7 +583,7 @@ Only after reviewed evidence should `endstone.lock`, the compatibility manifest,
 
 ### Tool table
 
-`hold best` and `destroy ... tool auto` choose by a table of block hardness, the tool each block's material is mined
+`hold best` and `destroy ... tool best` choose by a table of block hardness, the tool each block's material is mined
 with, the tools that make a block drop, and tool speeds: `core/src/endbot_core/tool_table.py`. BDS does not tell a
 plugin how fast an item breaks a block, and Endstone has no API for it, so the table comes from minecraft-data, which
 the runtime already pins. `python scripts/generate_tool_table.py` writes it from the runtime's minecraft-data
@@ -595,14 +595,14 @@ On a new BDS version:
 
 1. Regenerate the table after the runtime's minecraft-data moves, and read the diff: new blocks, changed hardness,
    new tool tiers.
-2. Run `python scripts/raknet_spike.py --tools`. A Bot runs `hold best` and `destroy ... tool auto` on a real BDS, and
+2. Run `python scripts/raknet_spike.py --tools`. A Bot runs `hold best` and `destroy ... tool best` on a real BDS, and
    BDS is asked what each block without a tool tier drops to a hand, to Silk Touch and to shears. A difference from
    the lists in `core/src/endbot_core/tools.py` fails the run and is named in the report.
 3. A block missing from the table keeps the held item, so a gap costs a slower choice, never a wrong break: BDS still
    decides break time, drops and durability.
 
 Checked on 2026-12-17, Bots only, Windows, BDS 1.26.71.1: ten `hold best` cases (tiers, swaps, Efficiency, Silk Touch,
-`spare`), four `tool auto` cases including a loop that changes tools between blocks, and the drops of 912 blocks. Not
+`spare`), four `tool best` cases including a loop that changes tools between blocks, and the drops of 912 blocks. Not
 checked: real break times against the predicted ones, the forms on a real client, and the web.
 
 Platform coverage:

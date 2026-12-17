@@ -709,9 +709,6 @@
           },
           "tool": {
             "type": "string",
-            "choices": [
-              "auto"
-            ],
             "clause": "tool"
           },
           "spare": {
@@ -759,9 +756,6 @@
           },
           "tool": {
             "type": "string",
-            "choices": [
-              "auto"
-            ],
             "clause": "tool"
           },
           "spare": {
@@ -809,9 +803,6 @@
         "options": {
           "tool": {
             "type": "string",
-            "choices": [
-              "auto"
-            ],
             "clause": "tool"
           },
           "spare": {
@@ -849,9 +840,6 @@
           },
           "tool": {
             "type": "string",
-            "choices": [
-              "auto"
-            ],
             "clause": "tool"
           },
           "spare": {
@@ -1018,6 +1006,10 @@
         "options": {
           "count": {
             "type": "integer"
+          },
+          "with": {
+            "type": "string",
+            "clause": "with"
           },
           "at": {
             "type": "string",

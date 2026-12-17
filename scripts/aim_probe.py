@@ -201,7 +201,9 @@ def exercise_aim(output: Path, console, control, wait, report, log):
     def request(data):
         temporary = output / "aim-request.tmp"
         temporary.write_text(json.dumps(data))
-        temporary.replace(output / "aim-request.json")
+        from e2e_consumer import replace_file
+
+        replace_file(temporary, output / "aim-request.json")
 
     def command(line, expected, timeout=10):
         offset = len(log())
@@ -247,7 +249,9 @@ def exercise_aim(output: Path, console, control, wait, report, log):
         The harness's own wait looks once a second, which would hide the first second after the change."""
         temporary = output / "aim-patch.tmp"
         temporary.write_text(json.dumps({"fixture": label, "id": name, "cells": cells}))
-        temporary.replace(output / "aim-patch.json")
+        from e2e_consumer import replace_file
+
+        replace_file(temporary, output / "aim-patch.json")
         deadline = time.monotonic() + 10
         while state().get("patch") != name:
             if time.monotonic() > deadline:

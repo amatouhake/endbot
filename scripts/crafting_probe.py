@@ -11,9 +11,33 @@ from pathlib import Path
 
 BOT = "RakNetSpike"
 GROUP = "#crafters"
+LUAU = """params {}
+local b = bot("BOT")
+local function show(label, r, text)
+    log(label .. "=" .. tostring(r.ok) .. "," .. tostring(r.code) .. "," .. tostring(text))
+end
+local r = b:craft("stick", {count = 8, with = "birch_planks"})
+show("with", r, r.ok and r.data.made .. "/" .. r.data.asked .. " " .. tostring(r.data.reason))
+r = b:craft("iron_pickaxe", {at = "crafting_table"})
+show("table", r, r.ok and r.data.made)
+r = b:craft("stick", {with = "dirt"})
+show("refused", r, r.data)
+r = b:put("iron_pickaxe", {into = "chest"})
+show("put", r, r.ok and r.data.count)
+r = b:container("chest")
+show("container", r, nil)
+r = b:take("iron_pickaxe", {from = "chest"})
+show("take", r, r.ok and r.data.count)
+r = b:hold({block = "oak_log", spare = 5})
+show("hold", r, nil)
+r = b:destroy("oak_log", {tool = "stone_axe"})
+show("destroy", r, nil)
+""".replace("BOT", BOT)
 
 
-def exercise_crafting(output: Path, console, control, wait, report, logtext):
+def exercise_crafting(output: Path, console, control, wait, report, logtext, luau=False):
+    from e2e_consumer import replace_file
+
     results = report["crafting"] = []
     counter = 0
 
@@ -30,12 +54,7 @@ def exercise_crafting(output: Path, console, control, wait, report, logtext):
         counter += 1
         temporary = output / "container-fixture.tmp"
         temporary.write_text(json.dumps({"id": f"craft-{counter}", **request}), encoding="utf-8")
-        for _ in range(50):
-            try:
-                temporary.replace(output / "container-fixture.json")
-                break
-            except PermissionError:
-                time.sleep(0.02)
+        replace_file(temporary, output / "container-fixture.json")
         wait("crafting fixture", lambda: state().get("id") == f"craft-{counter}", 10)
 
     def setup(items, block=None):
@@ -187,6 +206,30 @@ def exercise_crafting(output: Path, console, control, wait, report, logtext):
     results.append({"case": "group: craft", "held": held, "ok": held == {"stick": 4},
                     **({} if held == {"stick": 4} else {"expected": {"stick": 4}})})
     console(f"botgroup delete {GROUP}")
+
+    if luau:
+        from scripting_probe import save_script, start_script_run
+
+        fixture(reset=True, blocks=[[0, 0, 2, "minecraft:crafting_table"], [1, 0, 2, "minecraft:chest"],
+                                    [-1, 0, 2, "minecraft:oak_log"]])
+        fixture(set=[[slot, f"minecraft:{name}", count, None] for slot, (name, count) in enumerate(
+            (("oak_planks", 8), ("birch_planks", 2), ("iron_ingot", 3), ("stone_axe", 1), ("wooden_axe", 1)))])
+        time.sleep(1)
+        save_script(output, wait, logtext, "crafting", LUAU)
+        _, offset = start_script_run(console, wait, logtext, "crafting")
+        wait("Luau crafting script", lambda: " crafting ended: " in logtext()[offset:], 60)
+        time.sleep(2)  # The last break may still run when the script ends.
+        said = dict(re.findall(r"(with|table|refused|put|container|take|hold|destroy)=(\S+?,\S+?,[^\r\n]*)",
+                               logtext()[offset:]))
+        want = {"with": "true,ok,4/8 missing", "table": "true,ok,1", "refused": "false,invalid_argument,",
+                "put": "true,ok,1", "container": "true,ok,", "take": "true,ok,1", "hold": "true,ok,",
+                "destroy": "true,ok,"}
+        held = totals()
+        good = all(said.get(key, "").startswith(value) for key, value in want.items())
+        # The table recipe uses two of the four sticks; the other planks stay.
+        kept = {"oak_planks": 8, "stick": 2, "iron_pickaxe": 1}
+        results.append({"case": "Luau", "said": said, "held": held, "want": want,
+                        "ok": good and all(held.get(name) == count for name, count in kept.items())})
     fixture(reset=True)  # The stages after this one walk where the table stood.
 
     failed = [entry["case"] for entry in results if not entry["ok"]]

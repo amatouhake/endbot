@@ -419,7 +419,9 @@ def _state(output: Path) -> dict:
 def _write(output: Path, name: str, data: dict) -> None:
     temporary = output / f"{name}.tmp"
     temporary.write_text(json.dumps(data), encoding="utf-8")
-    temporary.replace(output / name)
+    from e2e_consumer import replace_file
+
+    replace_file(temporary, output / name)
 
 
 def summarise(entries: list[dict], base: list[int], origin: list[int]) -> dict:

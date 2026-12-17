@@ -74,7 +74,9 @@ def scripting_state(output: Path) -> dict:
 def submit_fixture(output: Path, wait, data: dict) -> None:
     temporary = output / "scripting-request.tmp"
     temporary.write_text(json.dumps(data), encoding="utf-8")
-    temporary.replace(output / "scripting-request.json")
+    from e2e_consumer import replace_file
+
+    replace_file(temporary, output / "scripting-request.json")
     wait("scripting fixture " + data["id"], lambda: scripting_state(output).get("id") == data["id"], 15)
 
 

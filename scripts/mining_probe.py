@@ -29,7 +29,9 @@ def mining_state(output: Path) -> dict:
 def mining_request(output: Path, data: dict) -> None:
     temporary = output / "mining-request.tmp"
     temporary.write_text(json.dumps(data), encoding="utf-8")
-    temporary.replace(output / "mining-request.json")
+    from e2e_consumer import replace_file
+
+    replace_file(temporary, output / "mining-request.json")
 
 
 def setup_mining_fixture(output: Path, console, control, wait, name: str, block: str,
@@ -828,7 +830,9 @@ def exercise_inventory(output: Path, console, control, wait, report):
     def request(data):
         temporary = output / "mining-request.tmp"
         temporary.write_text(json.dumps(data))
-        temporary.replace(output / "mining-request.json")
+        from e2e_consumer import replace_file
+
+        replace_file(temporary, output / "mining-request.json")
 
     results = {}
     for label, name, slot, amount, existing, named in (

@@ -46,6 +46,7 @@ def install_probe(plugin_class):
                 x, z = origin
                 try:
                     if request.get("reset"):
+                        dimension.level.time = 1000  # Zombies would push the Bot off its place at night.
                         for actor in dimension.actors:
                             if isinstance(actor, Item):
                                 actor.remove()
@@ -105,6 +106,8 @@ def configure_fixture(root: Path, output: Path, environment: dict):
 
 
 def exercise_containers(output: Path, console, control, wait, report, logtext):
+    from e2e_consumer import replace_file
+
     results = report["containers"] = []
     counter = 0
 
@@ -121,12 +124,7 @@ def exercise_containers(output: Path, console, control, wait, report, logtext):
         counter += 1
         temporary = output / "container-fixture.tmp"
         temporary.write_text(json.dumps({"id": counter, **request}), encoding="utf-8")
-        for _ in range(50):
-            try:
-                temporary.replace(output / "container-fixture.json")
-                break
-            except PermissionError:
-                time.sleep(0.02)
+        replace_file(temporary, output / "container-fixture.json")
         wait("container fixture", lambda: state().get("id") == counter, 10)
 
     def setup(block, items=(), more=()):

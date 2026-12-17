@@ -65,7 +65,9 @@ def configure_fixture(root: Path, output: Path, environment: dict):
 def _request(output: Path, wait, data: dict) -> None:
     temporary = output / "events-request.tmp"
     temporary.write_text(json.dumps(data), encoding="utf-8")
-    temporary.replace(output / "events-request.json")
+    from e2e_consumer import replace_file
+
+    replace_file(temporary, output / "events-request.json")
 
     def done():
         try:

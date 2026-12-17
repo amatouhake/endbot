@@ -675,7 +675,7 @@ instead, such as `hold best for oak_log`.
   vines and seagrass only to shears, so those items come first there.
 - An empty hotbar slot stands for a bare hand. A tie keeps the selected slot, then prefers the hotbar.
 - `spare <uses>` never wears a tool below that many uses left, so it is not broken. A break spends one use, two
-  with a sword, and none on a block that breaks at once. With every item left out and no empty hotbar slot, it is
+  with a sword, and none on a block that breaks at once, except with shears. With every item left out and no empty hotbar slot, it is
   an error.
 - Holding works as `hold <item>`: a hotbar slot is selected, a main slot swaps into the selected hotbar slot.
 - A block Endbot has no break data for (see [the tool table](COMPATIBILITY.md#tool-table)) keeps the held item.

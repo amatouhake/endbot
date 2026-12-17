@@ -116,6 +116,10 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(tools.wear("bamboo", "minecraft:wooden_sword"), 2)
         self.assertEqual(tools.wear("stone", "minecraft:wooden_pickaxe"), 1)
         self.assertEqual(tools.wear("short_grass", "minecraft:wooden_sword"), 0)
+        self.assertEqual(tools.wear("seagrass", "minecraft:shears"), 1)
+        for remaining, item in ((1, None), (2, "minecraft:shears")):
+            shears = tool(1, "shears", remaining=remaining, maximum=238)
+            self.assertEqual(tools.choose("seagrass", [shears], held=1, spare=1).item, item, remaining)
         worn = tool(1, "wooden_sword", remaining=2, maximum=WOODEN)
         self.assertIsNone(tools.choose("bamboo", [worn], held=1, spare=1).item)
         sound = tool(1, "wooden_sword", remaining=3, maximum=WOODEN)

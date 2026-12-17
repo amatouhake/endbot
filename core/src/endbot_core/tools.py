@@ -20,7 +20,7 @@ drop nothing otherwise, which the data does not record; they are listed here by 
 (the plugin reports ``"silkTouch"``) or shears counts as the only item that makes them drop.
 
 ``spare`` counts uses a break would spend: none on a block that breaks at once, two for a sword (as a player's
-sword wears on blocks), one for any other damageable item.
+sword wears on blocks), one for any other damageable item; shears spend one on every block.
 """
 
 from __future__ import annotations
@@ -85,7 +85,11 @@ def break_ticks(
 
 def wear(block_type: str, item: str | None) -> int:
     """Uses one break of ``block_type`` spends from a damageable ``item``."""
-    if item is None or BLOCKS[_block_type(block_type)][0] == 0:
+    if item is None:
+        return 0
+    if item == SHEARS:
+        return 1  # shears wear on every block, also one that breaks at once
+    if BLOCKS[_block_type(block_type)][0] == 0:
         return 0
     return 2 if item.endswith("_sword") else 1
 

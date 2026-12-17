@@ -1070,7 +1070,7 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
   `interrupted` (the visit ended early).
 - Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
   the container could not be used, such as `blocked` or `out_of_reach`.
-- The Bot's running inputs end with the reason `container opened`. Another action during the visit gets `conflict`.
+- The Bot's running inputs end with the reason `container opened`.
 
 How options map to the typed command:
 

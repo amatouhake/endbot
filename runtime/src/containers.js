@@ -197,6 +197,8 @@ export class ContainerVisit {
       }
       if (reason === 'time' || reason === 'interrupted' || left <= 0) break
     }
+    // A stack that stayed does not matter once others made up the count.
+    if (left <= 0) reason = undefined
     return { available, moved: [...moved].map(([item, total]) => ({ item, count: total })),
       movedCount: [...moved.values()].reduce((total, value) => total + value, 0), ...(reason && { reason }) }
   }

@@ -951,7 +951,7 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
 
 - `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`refused`、`time`、`interrupted` (途中で終わった) のどれかになります。
 - 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否)、または `blocked` や `out_of_reach` のようにコンテナを使えなかった理由です。
-- Bot が続けていた入力は、`container opened` という理由で終わります。操作中のほかのアクションは `conflict` になります。
+- Bot が続けていた入力は、`container opened` という理由で終わります。
 
 オプションと入力するコマンドの対応:
 

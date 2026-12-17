@@ -740,8 +740,9 @@ Example:
   more)`. Moving only a part is a success that names the reason; moving nothing is an error.
 - A visit lasts at most 6 seconds. A visit that ends early, for example because the chest breaks or the Bot dies,
   keeps what already moved and reports it.
-- Opening a container stops movement, mining and repeated actions. Until it closes, other actions are refused with
-  `Bot is using a container`; `stop` ends the visit.
+- Trying to open a container stops movement, mining and repeated actions, also when it does not open. A block that is
+  not one of these containers, or one out of reach, leaves them alone.
+- Commands run in order, so one typed during a visit, `stop` included, runs after it.
 - A sneaking Bot cannot open containers; use `sneak off` first. A container that a player could not open either, such
   as a chest under a solid block, reports `The container did not open`.
 - Numbers are slots and `all` is a keyword; anything else is an item, so `take chest` takes the chest item.

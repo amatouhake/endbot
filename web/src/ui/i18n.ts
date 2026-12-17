@@ -612,7 +612,9 @@ const FIELD_WORDS: Record<string, string> = {
   facingX: "向き X", facingY: "向き Y", facingZ: "向き Z", gamertag: "ゲーマータグ", hold: "押し続ける時間", interval: "間隔",
   area: "範囲", item: "アイテム", limit: "上限", mode: "モード", name: "名前", pitch: "ピッチ", selector: "セレクター", slot: "スロット",
   target: "対象", ticks: "時間 (tick)", topic: "項目", type: "種類", value: "値", visibility: "公開範囲", yaw: "ヨー",
-  from: "変更前", to: "変更後", except: "除外", container: "コンテナ", block: "ブロック", player: "プレイヤー", duration: "継続時間", time: "時刻",
+  from: "変更前", to: "変更後", except: "除外", container: "コンテナ",
+  fromX: "コンテナ X", fromY: "コンテナ Y", fromZ: "コンテナ Z", intoX: "コンテナ X", intoY: "コンテナ Y", intoZ: "コンテナ Z",
+  block: "ブロック", player: "プレイヤー", duration: "継続時間", time: "時刻",
 };
 const STATE_WORDS: Record<string, string> = {
   online: "オンライン", offline: "オフライン", connecting: "接続中", reconnecting: "再接続中", disconnecting: "切断中",

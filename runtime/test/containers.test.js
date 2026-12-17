@@ -123,6 +123,12 @@ test('a refused stack is given up after a few slots and the rest still moves', a
   assert.equal(server.sent.length, 5)
 })
 
+test('a stack that stayed is no reason once others made up the count', async () => {
+  const server = world({ player: { 0: [1, 5], 1: [1, 5] }, refuse: action => action.source.slot === 0 })
+  const result = await server.visit.run({ direction: 'put', selector: 'minecraft:stone', count: 5 })
+  assert.deepEqual([result.movedCount, result.reason], [5, undefined])
+})
+
 test('a chest that does not open is reported and nothing is sent', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const server = world({ opens: false })

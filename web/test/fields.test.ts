@@ -171,6 +171,7 @@ describe("the operation forms", () => {
     }
     expect(modesOf(shapeOf("destroy", "x", "y", "z"))).toEqual([]);
     expect(namesOf(shapeOf("destroy", "x", "y", "z"), null)).toEqual(["x", "y", "z", "face"]);
+    expect(namesOf(shapeOf("take", "selector"), null)).toEqual(["selector", "count", "from", "fromX", "fromY", "fromZ", "area"]);
   });
 
   it("offers one form per thing to ask, not one per script spelling", () => {

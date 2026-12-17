@@ -156,6 +156,17 @@ def control_request(port: int, token: str, method: str, **params: object) -> obj
     return decoded.get("result")
 
 
+def replace_file(source: Path, target: Path) -> None:
+    """Replace a file the server may be reading; Windows refuses that for a moment."""
+    for _ in range(50):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            time.sleep(0.02)
+    source.replace(target)
+
+
 def latest_server_log(instance: Path) -> Path | None:
     logs = instance / "state" / "run" / "logs"
     if not logs.is_dir():

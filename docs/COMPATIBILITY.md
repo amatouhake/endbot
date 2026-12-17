@@ -424,21 +424,25 @@ On the current pair:
   - a full chest, a full inventory, partial moves, renamed items and tools kept apart, and a shulker box refused inside
     another;
   - a chest covered by a block, a sneaking Bot, a chest broken during a visit, and a visit after a reconnect;
-  - the same three for a Group of one Bot.
+  - the same three for a Group of one Bot;
+  - with Endstone 0.11.18 only, each of the three once from a Luau script.
 
-  Not checked live: Luau calls, the web, the forms on a real client, two players at one container, a plugin that
+  Not checked live: the web, the forms on a real client, two players at one container, a plugin that
   cancels the opening, and enchanted or damaged items.
-- `craft`, with `scripts/raknet_spike.py --crafting` through `/bot`, with BDS reporting what the Bot then held: 140
+- `craft`, with `scripts/raknet_spike.py --crafting` through `/bot`, with BDS reporting what the Bot then held: 147
   cases, all as expected.
   - The Bot's own 2x2 grid and a crafting table, rounding up, running out, a batch of 64 crafts, a full inventory, and
     refusals: no recipe, no table, a chest instead of a table, a sneaking Bot;
   - every item the runtime counts as a tag's member (planks, logs, wooden slabs, wool and the rest), one craft each;
-  - swap and drop after a craft, and a Group of one Bot.
+  - `with`: one kind of planks, one ingredient of several, what ran out, and an item the recipe does not take;
+  - swap and drop after a craft, and a Group of one Bot;
+  - from a Luau script (with `--scripting` added): `craft` with `with` and at a table, a refusal, `hold` with `block`
+    and `destroy` with `tool`.
 
   Of the 2695 crafting-table recipes BDS sent, the runtime reads 2635. The rest have several outputs, or an output with
   its own data such as a banner or a firework star.
 
-  Not checked live: Luau calls, the web, the forms on a real client, and most recipes one by one.
+  Not checked live: the web, the forms on a real client, and most recipes one by one.
 
 On the earlier pair (`1.26.52.3`), not repeated since:
 
@@ -602,8 +606,9 @@ On a new BDS version:
    decides break time, drops and durability.
 
 Checked on 2026-12-17, Bots only, Windows, BDS 1.26.71.1: ten `hold best` cases (tiers, swaps, Efficiency, Silk Touch,
-`spare`), four `tool best` cases including a loop that changes tools between blocks, and the drops of 912 blocks. Not
-checked: real break times against the predicted ones, the forms on a real client, and the web.
+`spare`), four `tool best` cases including a loop that changes tools between blocks, one named
+tool, and the drops of 912 blocks. Not checked: real break times against the predicted ones, the forms on a real
+client, and the web.
 
 Platform coverage:
 

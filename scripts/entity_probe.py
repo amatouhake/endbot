@@ -190,7 +190,9 @@ def exercise_entity(output: Path, console, control, wait, report, log):
     def request(data):
         temporary = output / "entity-request.tmp"
         temporary.write_text(json.dumps(data))
-        temporary.replace(output / "entity-request.json")
+        from e2e_consumer import replace_file
+
+        replace_file(temporary, output / "entity-request.json")
 
     def command(line, expected):
         offset = len(log())

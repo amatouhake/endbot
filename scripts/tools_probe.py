@@ -191,6 +191,8 @@ def drop_list_errors(drops: dict) -> list[str]:
 
 
 def exercise_tools(output: Path, console, wait, report, logtext):
+    from e2e_consumer import replace_file
+
     # The smoke may run from a bundle's Python, which has an installed endbot_core of its own.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core/src"))
     for name in [name for name in sys.modules if name.split(".")[0] == "endbot_core"]:
@@ -213,12 +215,7 @@ def exercise_tools(output: Path, console, wait, report, logtext):
         counter += 1
         temporary = output / "tools-fixture.tmp"
         temporary.write_text(json.dumps({"id": counter, **request}), encoding="utf-8")
-        for _ in range(50):
-            try:
-                temporary.replace(output / "tools-fixture.json")
-                break
-            except PermissionError:
-                time.sleep(0.02)
+        replace_file(temporary, output / "tools-fixture.json")
         wait("tools fixture", lambda: state().get("id") == counter, 10)
         if state()["error"]:
             raise RuntimeError(f"tools fixture: {state()['error']}")

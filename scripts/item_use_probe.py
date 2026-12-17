@@ -164,7 +164,9 @@ def exercise_item_use(output: Path, console, control, wait, log, report):
         control("stop")
         temporary = output / "item-use-request.tmp"
         temporary.write_text(json.dumps({"id": label, "item": item, "count": count}))
-        temporary.replace(output / "item-use-request.json")
+        from e2e_consumer import replace_file
+
+        replace_file(temporary, output / "item-use-request.json")
         wait(
             "item-use fixture ready", lambda label=label: state().get("id") == label, 10
         )
@@ -224,7 +226,9 @@ def exercise_item_use(output: Path, console, control, wait, log, report):
     control("stop")
     temporary = output / "item-use-request.tmp"
     temporary.write_text(json.dumps({"id": "bow-hold", "item": "minecraft:bow", "count": 1}))
-    temporary.replace(output / "item-use-request.json")
+    from e2e_consumer import replace_file
+
+    replace_file(temporary, output / "item-use-request.json")
     wait("bow hold fixture ready", lambda: state().get("id") == "bow-hold", 10)
     time.sleep(0.6)
     control("hotbar", slot=1)

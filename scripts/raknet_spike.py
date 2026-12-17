@@ -903,6 +903,7 @@ def exercise(
                     output, lambda line: console(bds, line),
                     lambda method, **params: control_request(control_port, token, method, name=BOT, **params),
                     lambda label, predicate, timeout: wait_for(label, predicate, timeout, bds), report, logtext,
+                    luau=scripting,
                 )
             if aim:
                 from aim_probe import exercise_aim

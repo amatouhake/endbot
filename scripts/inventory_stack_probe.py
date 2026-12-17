@@ -244,7 +244,9 @@ def exercise_inventory_stack(output: Path, console, control, wait, report):
     def write(name, value):
         temporary = output / (name + ".tmp")
         temporary.write_text(json.dumps(value), encoding="utf-8")
-        temporary.replace(output / name)
+        from e2e_consumer import replace_file
+
+        replace_file(temporary, output / name)
 
     results = report["inventory_stack"] = {}
     for case in inventory_stack_cases():

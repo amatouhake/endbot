@@ -351,6 +351,17 @@ test('the output never takes the room that ingredients left in the grid need to 
   assert.equal(server.grid.size, 0)
 })
 
+test('when the largest batch leaves no room, a smaller one that uses up a small stack is tried', async () => {
+  const given = { 0: ['minecraft:birch_planks', 2], 1: ['minecraft:oak_planks', 64] }
+  for (let slot = 2; slot < 36; slot++) given[slot] = ['minecraft:cobblestone', 64]
+  const server = bench({ player: given })
+  const result = await server.start('minecraft:stick', 128)
+  // The birch planks make the first sticks; their stack then takes the sticks the oak planks make, until it is full.
+  assert.deepEqual([result.made, result.crafts, result.reason, result.returned], [64, 16, 'full', true])
+  assert.deepEqual([server.counts()[0], server.counts()[1]], [['minecraft:stick', 64], ['minecraft:oak_planks', 34]])
+  assert.equal(server.grid.size, 0)
+})
+
 test('the recipe choice counts refills of the grid', () => {
   const [stick] = BOOK.get('minecraft:stick')
   const held = inventory({ 0: ['minecraft:oak_planks', 64], 1: ['minecraft:oak_planks', 64],

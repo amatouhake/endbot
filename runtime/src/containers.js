@@ -283,11 +283,10 @@ export class ContainerVisit {
   }
 
   async #craftBatches (recipe, grid, crafts, deadline, result) {
-    const stackSize = name => this.facts(name).stackSize
     const output = craftedItem(recipe)
     while (result.crafts < crafts) {
-      const plan = batchPlan(recipe, grid, this.player, this.itemName, stackSize, crafts - result.crafts)
-      if (!plan) return 'missing'
+      const { plan, reason } = this.#batch(recipe, grid, output, crafts - result.crafts)
+      if (!plan) return reason
       for (const cell of plan.cells) {
         for (const { index, count } of cell.sources) {
           const ended = this.#ended(deadline, result)
@@ -323,6 +322,38 @@ export class ContainerVisit {
         result.made += recipe.output.count
       }
     }
+  }
+
+  // The largest batch whose first craft leaves room for both the output and what stays in the grid. A smaller batch
+  // can use up a small stack of another kind, which frees a slot that a larger one would not.
+  #batch (recipe, grid, output, wanted) {
+    const stackSize = name => this.facts(name).stackSize
+    let reason = 'missing'
+    for (let limit = wanted; limit >= 1;) {
+      const plan = batchPlan(recipe, grid, this.player, this.itemName, stackSize, limit)
+      if (!plan) break
+      if (this.#firstCraftFits(recipe, output, plan)) return { plan }
+      reason = 'full'
+      limit = plan.batch - 1
+    }
+    return { reason }
+  }
+
+  #firstCraftFits (recipe, output, plan) {
+    const left = [...this.player]
+    const leftovers = []
+    for (const { cell, sources } of plan.cells) {
+      for (const { index, count } of sources) {
+        const rest = Number(left[index].count) - count
+        left[index] = rest > 0 ? { ...left[index], count: rest } : { network_id: 0, count: 0 }
+      }
+      const rest = (plan.batch - 1) * cell.count
+      if (rest > 0) leftovers.push({ ...this.player[sources[0].index], count: rest })
+    }
+    const target = this.#destination(output, left, new Set(), recipe.output.count)
+    if (!target) return false
+    left[target.index] = { ...output, count: Number(filled(left[target.index]) ? left[target.index].count : 0) + recipe.output.count }
+    return this.#roomFor(leftovers, left)
   }
 
   // Whether every item fits into the slots, merging into stacks first as #clearGrid moves them.

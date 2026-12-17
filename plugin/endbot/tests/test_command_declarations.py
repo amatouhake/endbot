@@ -132,7 +132,12 @@ DOCUMENTED_NAMED_FORMS = [
                    ("blocks", "diamond_ore", "radius", "12", "limit", "5"), ("dismount",))],
     *[[target, *tail] for target in ("Alice", "#miners", "#miners[1]")
       for tail in (("swap", "10", "2"), ("swap", "1", "36"), ("swap", "1", "1"),
-                   ("hold", "diamond_pickaxe"), ("hold", "minecraft:stone"), ("hold", "Stone"))],
+                   ("hold", "diamond_pickaxe"), ("hold", "minecraft:stone"), ("hold", "Stone"),
+                   ("container",), ("container", "chest"), ("container", "1", "64", "2"),
+                   ("container", "chest", "within", "4"), ("take", "all"),
+                   ("take", "iron_ingot", "32", "from", "chest"),
+                   ("take", "5", "from", "~", "~-1", "~"), ("put", "all", "into", "barrel", "within", "4"),
+                   ("put", "minecraft:stone"))],
     *[[target, "drop", *tail] for target in ("Alice", "#miners", "#miners[1]")
       for tail in (("1",), ("12",), ("36",), ("offhand",), ("head",), ("chest",), ("legs",), ("feet",),
                    ("all",), ("stone",), ("minecraft:stone", "7"), ("stone", "0"), ("head", "2"))],

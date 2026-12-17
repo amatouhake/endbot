@@ -18,6 +18,7 @@ BOT = "RakNetSpike"
 # A block with chance drops (seeds, saplings) is asked this many times.
 ROLLS = 12
 KINDS = ("hand", "silk", "shears")
+CHANCE = {f"minecraft:{name}" for name in ("short_grass", "tall_grass", "fern", "large_fern")}
 
 
 def install_probe(plugin_class):
@@ -182,8 +183,8 @@ def drop_list_errors(drops: dict) -> list[str]:
         if not any(real.values()):
             continue  # Nothing makes it drop, so no choice gets it wrong.
         listed = not all(said.values())
-        # An unlisted block may miss every roll of a chance drop. Only a hand matters there, and leaves are known for it.
-        chance = not listed and (real["hand"] or "_leaves" in name)
+        # An unlisted block may miss every roll of a chance drop: saplings from leaves, seeds from grass and ferns.
+        chance = not listed and (real["hand"] or "_leaves" in name or name in CHANCE)
         if said != real and not chance:
             wrong.append(f"{name}: table {said}, BDS {real}")
     return wrong

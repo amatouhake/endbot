@@ -711,7 +711,7 @@ class GroupCommandService(BotCommandService):
                                      operation=command.operation)
             if not members:
                 raise ValueError("Group has no members")
-            query = command.operation in {"status", "inventory", "entities", "entity", "target", "block",
+            query = command.operation in {"status", "inventory", "container", "entities", "entity", "target", "block",
                                           "blocks"} or (
                 command.operation in {"hotbar", "radius"} and not command.parameters)
             # hold best reads each member's own inventory and sight, so it runs member by member.

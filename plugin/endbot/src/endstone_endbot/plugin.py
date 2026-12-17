@@ -149,6 +149,10 @@ COMMAND_USAGES = [
     "/bot <name: string> (drop)<operation: EndbotDropChest> (chest)<slot: EndbotDropChestSlot>",
     "/bot <name: string> (drop)<operation: EndbotDropLegs> (legs)<slot: EndbotDropLegsSlot>",
     "/bot <name: string> (drop)<operation: EndbotDropFeet> (feet)<slot: EndbotDropFeetSlot>",
+    "/bot <name: string> (container)<operation: EndbotContainer>",
+    "/bot <name: string> (container)<operation: EndbotContainerTarget> <target: message>",
+    "/bot <name: string> (take)<operation: EndbotTake> <items: message>",
+    "/bot <name: string> (put)<operation: EndbotPut> <items: message>",
     # Group targets. Bedrock Id/string rejects a leading '#', so only a
     # first-position message carries "#group[1] <operation> ...". It natively
     # matches any input, which leaves syntax rejection to the Python parser.

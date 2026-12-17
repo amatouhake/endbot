@@ -339,6 +339,51 @@ test('hotbar interaction and drop target only the named live session', async () 
   assert.deepEqual(sessions[1].drops, [])
 })
 
+test('a container visit stops the running inputs and refuses other actions until it closes', async () => {
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  const [session] = sessions
+  let finish
+  session.visitContainer = options => {
+    session.visited = options
+    session.usingContainer = true
+    return new Promise((resolve, reject) => { finish = { resolve, reject } }).finally(() => { session.usingContainer = false })
+  }
+  session.cancelContainer = reason => finish.reject(new Error(reason))
+  const visit = { blockPosition: [1, 64, 2], blockRuntimeId: 5, face: 2, blockName: 'minecraft:chest' }
+
+  lifecycle.flag('Alice', 'sneak', true)
+  await assert.rejects(lifecycle.container('Alice', visit), /sneaking/)
+  assert.equal(session.visited, undefined)
+  lifecycle.flag('Alice', 'sneak', false)
+
+  lifecycle.move('Alice', 'forward')
+  lifecycle.action('Alice', 'attack', 'continuous')
+  session.mining = { state: 'active' }
+  await assert.rejects(lifecycle.container('Alice', { ...visit, blockName: 'minecraft:furnace' }), /Not a container/)
+  await assert.rejects(lifecycle.container('Alice', { ...visit, move: { direction: 'take', selector: 'all', count: 1 } }))
+  assert.equal(session.mining.state, 'active')
+  assert.equal(lifecycle.status('Alice').inputs.movement, 'forward')
+  const opened = lifecycle.container('Alice', visit)
+  const inputs = session.inputSnapshots.at(-1)
+  assert.equal(session.mining.reason, 'container opened')
+  assert.equal(inputs.movement, null)
+  assert.ok([undefined, 'stop'].includes(inputs.actions.attack?.mode))
+  const busy = { code: 'busy' }
+  assert.throws(() => lifecycle.move('Alice', 'forward'), busy)
+  assert.throws(() => lifecycle.drop('Alice'), busy)
+  assert.throws(() => lifecycle.swap('Alice', 1, 2), busy)
+  await assert.rejects(lifecycle.container('Alice', visit), busy)
+  lifecycle.move('Alice', 'stop')
+  finish.resolve({ available: 0, moved: [], movedCount: 0, size: 27, slots: [] })
+  assert.equal((await opened).container.size, 27)
+
+  lifecycle.move('Alice', 'forward')
+  const second = lifecycle.container('Alice', visit)
+  lifecycle.stop('Alice')
+  await assert.rejects(second, /stopped/)
+})
+
 test('an error after the login closes that session before the Bot connects again', async () => {
   // #306 Q-B3i: the session was dropped while still open, and the retry joined beside it as "Alice(2)".
   const events = []

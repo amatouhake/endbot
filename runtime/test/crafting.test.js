@@ -10,7 +10,7 @@ import {
 } from '../src/crafting.js'
 import { ContainerVisit, itemFacts } from '../src/containers.js'
 import { createStackRequest } from '../src/stack-requests.js'
-import { EMPTY_ITEM } from '../src/packets.js'
+import { createResyncTransaction, EMPTY_ITEM } from '../src/packets.js'
 
 const require = createRequire(import.meta.url)
 const { createSerializer, createDeserializer } = require('bedrock-protocol/src/transforms/serializer')
@@ -118,10 +118,18 @@ test('recipes with MoLang ingredients, odd sizes or no network ID are left out',
   assert.equal(book.size, 0)
 })
 
+test('an ingredient written with its data value is the same item', () => {
+  const book = readRecipes({ shapeless_recipes: [
+    shapeless('ButtonOak', 31, [byName('minecraft:oak_planks:0')], output('minecraft:stick', 1)),
+    shapeless('other', 32, [byName('other:thing:0')], output('minecraft:stick', 1))] }, itemName)
+  assert.deepEqual(book.get('minecraft:stick').map(recipe => recipe.cells),
+    [[{ name: 'minecraft:oak_planks', metadata: 0, count: 1 }]])
+})
+
 test('tags crafting recipes use are read from item names', () => {
   for (const [tag, yes, no] of [
     ['minecraft:planks', ['oak_planks', 'pale_oak_planks', 'crimson_planks'], ['oak_log', 'oak_slab']],
-    ['minecraft:logs', ['oak_log', 'stripped_birch_wood', 'warped_stem', 'crimson_hyphae'], ['oak_planks']],
+    ['minecraft:logs', ['oak_log', 'stripped_birch_wood', 'warped_stem', 'crimson_hyphae'], ['oak_planks', 'mushroom_stem', 'pumpkin_stem']],
     ['minecraft:logs_that_burn', ['oak_log', 'cherry_wood'], ['crimson_stem', 'stripped_warped_hyphae']],
     ['minecraft:wooden_slabs', ['oak_slab', 'bamboo_slab'], ['stone_slab', 'bamboo_mosaic_slab']],
     ['minecraft:stone_tool_materials', ['cobblestone', 'cobbled_deepslate', 'blackstone'], ['stone', 'deepslate']],
@@ -130,6 +138,9 @@ test('tags crafting recipes use are read from item names', () => {
     ['minecraft:soul_fire_base_blocks', ['soul_sand', 'soul_soil'], ['sand']],
     ['minecraft:oak_logs', ['oak_log', 'stripped_oak_wood'], ['dark_oak_log', 'birch_log']],
     ['minecraft:crimson_stems', ['crimson_stem', 'stripped_crimson_hyphae'], ['warped_stem']],
+    ['minecraft:egg', ['egg', 'brown_egg'], ['turtle_egg']],
+    ['minecraft:metal_nuggets', ['copper_nugget'], ['iron_ingot']],
+    ['minecraft:mushrooms_for_stew', ['red_mushroom'], ['red_mushroom_block']],
     ['minecraft:unknown_tag', [], ['oak_planks']]
   ]) {
     for (const name of yes) assert.ok(tagHas(tag, `minecraft:${name}`), `${tag} has ${name}`)
@@ -142,7 +153,8 @@ test('every planks, log and wool item of the locked game matches its tag', () =>
   const planks = items.filter(name => name.endsWith('_planks'))
   assert.ok(planks.length >= 12)
   for (const name of planks) assert.ok(tagHas('minecraft:planks', name), name)
-  for (const name of items.filter(name => /_(?:log|stem)$/.test(name))) assert.ok(tagHas('minecraft:logs', name), name)
+  const plants = ['mushroom_stem', 'pumpkin_stem', 'melon_stem']
+  for (const name of items.filter(name => /_(?:log|stem)$/.test(name) && !plants.includes(name))) assert.ok(tagHas('minecraft:logs', name), name)
   for (const name of items.filter(name => name.endsWith('_wool'))) assert.ok(tagHas('minecraft:wool', name), name)
 })
 
@@ -201,6 +213,8 @@ test('a craft request survives the locked protocol', () => {
     ['craft_recipe', 'results_deprecated', 'consume', 'consume', 'place'])
   assert.equal(request.actions[0].recipe_network_id, 11)
   assert.equal(request.actions[1].result_items[0].name, 'minecraft:stick')
+  // The numbers a real BDS takes; any other closes the connection.
+  assert.deepEqual(request.actions.map(action => action.legacy_type_id), [12, 20, 5, 5, 1])
   const slot = ({ slot_type: type, slot, stack_id: stackId }) => [type.container_id, slot, stackId]
   assert.deepEqual(slot(request.actions[2].source), ['crafting_input', 28, 7])
   assert.deepEqual(slot(request.actions[4].source), ['creative_output', 50, -5])
@@ -210,7 +224,7 @@ test('a craft request survives the locked protocol', () => {
 
 // A stand-in for BDS's crafting: its own inventory and grid with stack IDs that every request must name, and the
 // recipes above checked against what lies in the grid.
-function bench ({ player = {}, table = false, sendsInventory = true, opens = true } = {}) {
+function bench ({ player = {}, table = false, answersResync = true, opens = true } = {}) {
   let stack = 900
   const server = { player: inventory(player), grid: new Map(), sent: [], crafted: [], refuse: () => false }
   const later = (name, packet) => queueMicrotask(() => visit.handle(name, packet))
@@ -228,7 +242,13 @@ function bench ({ player = {}, table = false, sendsInventory = true, opens = tru
   const click = () => {
     if (!opens) return
     later('container_open', table ? { window_id: 3, window_type: 'workbench' } : { window_id: 0, window_type: 'inventory' })
-    if (sendsInventory) later('inventory_content', { window_id: 'inventory', input: structuredClone(server.player) })
+    // BDS sends the inventory with a table's window, but not with the Bot's own.
+    if (table) later('inventory_content', { window_id: 'inventory', input: structuredClone(server.player) })
+  }
+  const resync = () => {
+    const packet = roundTrip('inventory_transaction', createResyncTransaction())
+    assert.equal(packet.transaction.transaction_type, 'inventory_mismatch')
+    if (answersResync) later('inventory_content', { window_id: 'inventory', input: structuredClone(server.player) })
   }
   const send = (name, params) => {
     const packet = roundTrip(name, params)
@@ -271,7 +291,7 @@ function bench ({ player = {}, table = false, sendsInventory = true, opens = tru
   let id = -1
   const visit = new ContainerVisit({
     slots: 'crafting_input', send, click, facts, itemName, near: () => true, nextRequestId: () => (id -= 2),
-    onInventory: () => {}, knownPlayer: structuredClone(server.player)
+    onInventory: () => {}, resync
   })
   server.visit = visit
   server.start = (item, count, book = BOOK) => {
@@ -314,11 +334,11 @@ test('an iron pickaxe is crafted at a crafting table and leftovers go back befor
   assert.deepEqual(refused.counts(), { 0: ['minecraft:iron_ingot', 3], 1: ['minecraft:stick', 2] })
 })
 
-test('without the inventory the stacks the session knew stand in, and a wrong window is refused', async () => {
-  const server = bench({ sendsInventory: false, player: { 2: ['minecraft:oak_log', 1] } })
-  const result = await server.start('minecraft:oak_planks', 4)
-  assert.deepEqual([result.made, result.reason], [4, undefined])
-  assert.deepEqual(server.counts(), { 0: ['minecraft:oak_planks', 4] })
+test('without the inventory nothing is crafted, and a wrong window is refused', async () => {
+  const server = bench({ answersResync: false, player: { 2: ['minecraft:oak_log', 1] } })
+  await assert.rejects(server.start('minecraft:oak_planks', 4),
+    { code: 'blocked', message: 'The server did not send the inventory' })
+  assert.deepEqual(server.counts(), { 2: ['minecraft:oak_log', 1] })
   const table = bench({ table: true, player: { 2: ['minecraft:oak_log', 1] } })
   table.visit.craft = { book: BOOK, grid: GRIDS.inventory, item: 'minecraft:oak_planks', count: 1 }
   await assert.rejects(table.visit.run(), { code: 'blocked', message: 'The inventory did not open' })
@@ -360,6 +380,33 @@ test('when the largest batch leaves no room, a smaller one that uses up a small 
   assert.deepEqual([result.made, result.crafts, result.reason, result.returned], [64, 16, 'full', true])
   assert.deepEqual([server.counts()[0], server.counts()[1]], [['minecraft:stick', 64], ['minecraft:oak_planks', 34]])
   assert.equal(server.grid.size, 0)
+})
+
+test('a smaller batch is taken when a large one would leave no room in a full inventory', async () => {
+  const given = { 0: ['minecraft:oak_planks', 2], 1: ['minecraft:birch_planks', 63] }
+  for (let slot = 2; slot < 36; slot++) given[slot] = ['minecraft:cobblestone', 64]
+  const server = bench({ player: given })
+  // The birch planks make the largest batch but empty no slot; the two oak planks do, and the sticks then stack there.
+  const result = await server.start('minecraft:stick', 64)
+  assert.deepEqual([result.made, result.reason, result.returned], [64, undefined, true])
+  assert.deepEqual([server.counts()[0], server.counts()[1]], [['minecraft:stick', 64], ['minecraft:birch_planks', 33]])
+  assert.equal(server.grid.size, 0)
+  const stuck = { 0: ['minecraft:oak_log', 64] }
+  for (let slot = 1; slot < 36; slot++) stuck[slot] = ['minecraft:cobblestone', 64]
+  const none = bench({ player: stuck })
+  const nothing = await none.start('minecraft:oak_planks', 4)
+  assert.deepEqual([nothing.made, nothing.reason], [0, 'full'])
+  assert.equal(none.sent.filter(([name]) => name === 'item_stack_request').length, 0)
+})
+
+test('block items keep their hashed ID, which recipes send signed', () => {
+  const book = readRecipes({ shaped_recipes: [shaped('t', 5, 1, 1, [byName('minecraft:coal')],
+    { ...output('minecraft:torch', 4), block_runtime_id: -5 })] }, itemName)
+  const [torch] = book.get('minecraft:torch')
+  assert.equal(torch.output.blockRuntimeId, 0xfffffffb)
+  const [request] = roundTrip('item_stack_request', createStackRequest(-5, craftActions(torch,
+    [{ slot: 28, item: { stack_id: 7 }, count: 1 }], -5, 3, EMPTY_ITEM))).requests
+  assert.equal(request.actions[1].result_items[0].block_runtime_id >>> 0, 0xfffffffb)
 })
 
 test('the recipe choice counts refills of the grid', () => {

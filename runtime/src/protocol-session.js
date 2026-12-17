@@ -24,6 +24,7 @@ import {
   createLeaveVehicle,
   createMiningAction,
   createReleaseTransaction,
+  createResyncTransaction,
   createUseInput,
   EMPTY_ITEM,
   hasUsableHeldItem,
@@ -754,7 +755,7 @@ export class BedrockSession extends EventEmitter {
     return this.#visit({
       slots: 'crafting_input',
       craft: { book: this.recipes, grid, item, count },
-      knownPlayer: this.inventory.map(entry => ({ ...entry })),
+      resync: () => this.client.queue('inventory_transaction', createResyncTransaction()),
       click: () => (center
         ? this.interactBlock({ blockPosition, blockRuntimeId, face })
         // Players open their own inventory, and its 2x2 grid, this way.

@@ -25,8 +25,6 @@ export function containerSlots (blockName) {
 }
 
 const OPEN_TIMEOUT_MS = 2000
-// How long an opened window may go without the inventory's contents before the last ones known are used.
-const CONTENTS_GRACE_MS = 400
 const RESPONSE_TIMEOUT_MS = 1000
 const CLOSE_TIMEOUT_MS = 750
 // Opening, every move and closing must end before the control connection does (8 seconds by default).
@@ -81,9 +79,9 @@ export class ContainerVisit {
   #pending
 
   // `craft`, when given, makes this a crafting visit: `slots` is then `crafting_input` and `craft` holds the recipes,
-  // the grid, the item and how many. `knownPlayer` is the inventory as the session last knew it, with stack IDs.
-  constructor ({ send, click, slots, nextRequestId, near, itemName, facts, onInventory, openWindow, craft, knownPlayer }) {
-    Object.assign(this, { send, click, slots, nextRequestId, near, itemName, facts, onInventory, craft, knownPlayer })
+  // the grid, the item and how many. `resync` asks BDS for the inventory again.
+  constructor ({ send, click, slots, nextRequestId, near, itemName, facts, onInventory, openWindow, craft, resync }) {
+    Object.assign(this, { send, click, slots, nextRequestId, near, itemName, facts, onInventory, craft, resync })
     // A window an earlier right-click left open; BDS opens no second one over it.
     this.window = openWindow
     this.container = undefined
@@ -254,14 +252,11 @@ export class ContainerVisit {
     const kind = grid.windowType === 'inventory' ? 'inventory' : 'crafting table'
     if (!await this.#until(() => this.window, OPEN_TIMEOUT_MS)) throw failure(`The ${kind} did not open`, 'blocked')
     if (this.window.window_type !== grid.windowType) throw failure(`The ${kind} did not open`, 'blocked')
-    // Opening a block's window makes BDS send the inventory again; for the Bot's own inventory that is unchecked,
-    // so the stacks the session knew stand in when nothing comes.
-    if (!await this.#until(() => this.player, CONTENTS_GRACE_MS)) {
-      const known = this.knownPlayer?.slice(0, PLAYER_SLOTS)
-      if (!known || known.some(entry => filled(entry) && !entry.has_stack_id)) {
-        throw failure('The server did not send the inventory', 'blocked')
-      }
-      this.player = [...known]
+    // Opening a block's window makes BDS send the inventory with its stack IDs; opening the Bot's own does not, so it
+    // is asked for.
+    if (kind === 'inventory') this.resync()
+    if (!await this.#until(() => this.player, OPEN_TIMEOUT_MS)) {
+      throw failure('The server did not send the inventory', 'blocked')
     }
     this.container = Array.from({ length: CREATED_OUTPUT_SLOT + 1 }, () => EMPTY_ITEM)
     const stackSize = name => this.facts(name).stackSize

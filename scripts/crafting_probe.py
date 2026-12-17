@@ -98,6 +98,43 @@ def exercise_crafting(output: Path, console, control, wait, report, logtext):
     case("no such recipe", "craft bedrock", "No crafting recipe makes bedrock", {"stick": 12})
     setup([("iron_ingot", 3), ("stick", 2)])
     case("3x3 needs a table", "craft iron_pickaxe", "needs a crafting table", {"iron_ingot": 3, "stick": 2})
+    # Recipes that name tags and items with data, as BDS really sends them.
+    for item, count, held in (("crafting_table", 1, [("crimson_planks", 4)]), ("wooden_button", 1, [("oak_planks", 1)]),
+                              ("white_carpet", 3, [("white_wool", 2)]), ("iron_ingot", 9, [("iron_block", 1)]),
+                              ("soul_torch", 4, [("coal", 1), ("stick", 1), ("soul_soil", 1)]),
+                              ("shears", 1, [("iron_ingot", 2)]), ("red_dye", 1, [("poppy", 1)])):
+        setup(held, "crafting_table")
+        case(f"{item} by its recipe", f"craft {item} at crafting_table", rf"crafted {item} x{count}$", {item: count})
+    # Which items carry a tag is this runtime's own list, so BDS must take every member it can pick.
+    woods = ("acacia", "birch", "cherry", "crimson", "dark_oak", "jungle", "mangrove", "oak", "pale_oak", "poplar",
+             "spruce", "warped")
+    colors = ("white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan",
+              "purple", "blue", "brown", "green", "red", "black")
+    logs = [f"{strip}{wood}_{kind}" for wood in woods for strip in ("", "stripped_")
+            for kind in (("stem", "hyphae") if wood in {"crimson", "warped"} else ("log", "wood"))]
+    stones = ("cobblestone", "cobbled_deepslate", "blackstone")
+    for tag, made, members, count, others in (
+            ("logs", "smoker", logs, 4, [("furnace", 1)]),
+            ("planks", "crafting_table", [f"{wood}_planks" for wood in (*woods, "bamboo")], 4, []),
+            ("wooden_slabs", "composter", [f"{wood}_slab" for wood in (*woods, "bamboo")], 7, []),
+            ("wool", "painting", [f"{color}_wool" for color in colors], 1, [("stick", 8)]),
+            ("coals", "copper_torch", ("coal", "charcoal"), 1, [("copper_nugget", 1), ("stick", 1)]),
+            ("stone_tool_materials", "stone_sword", stones, 2, [("stick", 1)]),
+            ("stone_crafting_materials", "furnace", stones, 8, []),
+            ("soul_fire_base_blocks", "soul_torch", ("soul_sand", "soul_soil"), 1, [("coal", 1), ("stick", 1)]),
+            ("egg", "pumpkin_pie", ("egg", "brown_egg", "blue_egg"), 1, [("pumpkin", 1), ("sugar", 1)]),
+            ("metal_nuggets", "name_tag", ("iron_nugget", "gold_nugget", "copper_nugget"), 1, [("paper", 1)]),
+            ("mushrooms_for_stew", "mushroom_stew", ("brown_mushroom", "red_mushroom", "shelf_mushroom"), 2,
+             [("bowl", 1)])):
+        for member in members:
+            setup([(member, count), *others], "crafting_table")
+            case(f"{tag}: {member}", f"craft {made} at crafting_table", rf"crafted {made} x\d+$")
+    # A full inventory: the output takes the slot the ingredients leave.
+    setup([("oak_log", 1)] + [("cobblestone", 64)] * 35)
+    case("full inventory, one log", "craft oak_planks", "crafted oak_planks x4$",
+         {"oak_planks": 4, "cobblestone": 35 * 64})
+    setup([("oak_log", 2)] + [("cobblestone", 64)] * 35)
+    case("full inventory, no room", "craft oak_planks", "the inventory is full", {"oak_log": 2, "cobblestone": 35 * 64})
     # The ordinary transactions must know the slots a craft changed.
     setup([("oak_planks", 4)])
     case("craft before a swap", "craft stick", "crafted stick x4$")

@@ -144,6 +144,12 @@ export function createSwapTransaction ({ a, b, itemA = EMPTY_ITEM, itemB = EMPTY
     ], transaction_data: undefined } }
 }
 
+/** A player's client reports slots it disagrees about this way, and BDS answers with the whole inventory. */
+export function createResyncTransaction () {
+  return { transaction: { legacy: { legacy_request_id: 0 }, transaction_type: 'inventory_mismatch', actions: [],
+    transaction_data: undefined } }
+}
+
 export function createDropTransaction ({ hotbarSlot, heldItem, stack, windowId = 0, slot = hotbarSlot, count = stack ? Number(heldItem?.count) : 1 }) {
   if (!hasUsableHeldItem(heldItem)) throw new Error('Selected hotbar slot is empty')
   if (![0, 119, 120].includes(windowId)) throw new Error('Invalid drop window')

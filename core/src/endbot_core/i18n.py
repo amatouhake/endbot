@@ -152,6 +152,36 @@ JA: dict[str, str] = {
     "hold {item}: selected hotbar {slot} requested": "hold {item}: ホットバー {slot} の選択を要求しました",
     "hold {item}: moved slot {source} to hotbar {slot} requested":
         "hold {item}: スロット {source} からホットバー {slot} への移動を要求しました",
+    "best holds the cheapest item that breaks the block in sight (or the block type) about as fast as any.":
+        "best は、見ているブロック (または指定したブロックの種類) をほぼ最速で壊せるアイテムのうち、"
+        "いちばん安いものを持ちます。",
+    "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.":
+        "spare を付けると、壊した後の残りの耐久値がその回数を下回る道具は使いません。"
+        "Endbot が知らないブロックでは持ち替えません。",
+    "tool auto holds the best item for each block first, as hold best does; spare keeps worn tools.":
+        "tool auto を付けると、ブロックごとに hold best と同じ選び方で持ち替えてから壊します。"
+        "spare で傷んだ道具を残せます。",
+    "Use hold best [for <block type>] [spare <uses>]":
+        "hold best [for <ブロックの種類>] [spare <回数>] を使用してください",
+    "Use destroy ... tool auto [spare <uses>]": "destroy ... tool auto [spare <回数>] を使用してください",
+    "spare keeps worn tools only with tool auto; use destroy ... tool auto spare <uses>":
+        "spare は tool auto と一緒に使います。destroy ... tool auto spare <回数> を使用してください",
+    "destroy stop ends mining; tool auto goes with a destroy that breaks blocks":
+        "destroy stop は採掘を止めます。tool auto はブロックを壊す destroy に付けてください",
+    "No block in sight; use hold best for <block type>":
+        "見ている先にブロックがありません。hold best for <ブロックの種類> を使用してください",
+    "No item to hold for {block}: every tool would drop below {spare} uses left and the hotbar is full":
+        "{block} 用に持てるアイテムがありません。どの道具も残り耐久が {spare} を下回り、ホットバーに空きがありません",
+    "hold best: no break data for {block}; kept the held item":
+        "hold best: {block} の壊し方のデータがないため、持っているアイテムのままにしました",
+    "hold best for {block}: {item} in hotbar {slot} is already held (about {ticks} ticks)":
+        "hold best for {block}: ホットバー {slot} の {item} をすでに持っています (約 {ticks} ティック)",
+    "hold best for {block}: selected {item} in hotbar {slot} (about {ticks} ticks)":
+        "hold best for {block}: ホットバー {slot} の {item} を選びました (約 {ticks} ティック)",
+    "hold best for {block}: moved {item} from slot {source} to hotbar {slot} (about {ticks} ticks)":
+        "hold best for {block}: スロット {source} の {item} をホットバー {slot} に移しました (約 {ticks} ティック)",
+    "; nothing in the inventory makes it drop": "。持ち物のどれで壊しても何も落ちません",
+    "empty hand": "素手",
     "Hold item...": "アイテムを手に持つ (hold)...",
     "Swap slots...": "スロットを交換する (swap)...",
     "First slot (1-36)": "一つ目のスロット (1-36)",

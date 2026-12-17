@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from endbot_core import areas
+from endbot_core import areas, tools
 from endbot_core.control import RuntimeControlError, bot_profiles
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
 from endbot_core.limits import BotLimits
@@ -410,9 +410,11 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("Slots are 1-36. An empty side is a move; equipment is excluded. BDS validates the request.",),
     ),
     "hold": HelpTopic(
-        "hold", "select an item by exact identifier", ("hold <item>",),
+        "hold", "select an item by exact identifier", ("hold <item>", "hold best [for <block type>] [spare <uses>]"),
         ("Selects the lowest matching hotbar slot, or swaps the lowest main stack into the selected hotbar slot.",
-         "Item IDs accept minecraft: or no prefix. Replies describe the request; BDS validates it.",),
+         "Item IDs accept minecraft: or no prefix. Replies describe the request; BDS validates it.",
+         "best holds the cheapest item that breaks the block in sight (or the block type) about as fast as any.",
+         "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.",),
     ),
     "inventory": HelpTopic(
         "inventory",
@@ -531,6 +533,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "destroy <x> <y> <z> [down|up|north|south|west|east]",
             "destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]",
             "destroy ... [within <area>] [except <area>]",
+            "destroy ... tool auto [spare <uses>]",
         ),
         (
             "once (default) breaks one block in sight; x y z breaks that block. ~ is relative to the Bot.",
@@ -538,6 +541,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "within and except narrow a block type or a continuous loop; see /bot help area.",
             "continuous holds left-click along the Bot's sight, also after you log off; waits when empty.",
             "Other commands do not cancel it; only destroy stop, stop, death or disconnect end it.",
+            "tool auto holds the best item for each block first, as hold best does; spare keeps worn tools.",
             "for ends continuous mining after that many ticks, aborting a block in progress.",
             "count ends it after that many broken blocks; waiting costs nothing, and both limits combine.",
             "No interval mode. No automatic walking; BDS controls speed, drops and durability.",
@@ -1127,6 +1131,43 @@ DESTROY_CLAUSES = {
 }
 
 DESTROY_USAGE = "destroy accepts once, continuous, stop, [continuous] for <ticks> [count <blocks>], or x y z [face]"
+TOOL_USAGE = "Use destroy ... tool auto [spare <uses>]"
+HOLD_BEST_USAGE = "Use hold best [for <block type>] [spare <uses>]"
+# The most durability any tool has (netherite, 2031) stays well inside; past it, spare would keep every tool.
+SPARE_MAX = 10_000
+
+
+def _spare(raw: str) -> int:
+    if not raw.isascii() or not raw.isdecimal() or not 1 <= int(raw) <= SPARE_MAX:
+        raise CommandSyntaxError("{clause} must be an integer from {low} to {high}", clause="spare", low=1,
+                                 high=SPARE_MAX)
+    return int(raw)
+
+
+def _take_tool(tokens: list[str]) -> tuple[dict, list[str]]:
+    """Pull destroy's ``tool auto`` and ``spare <uses>`` out of any place in the command."""
+    found, rest = {}, []
+    index = 0
+    while index < len(tokens):
+        word = tokens[index].lower()
+        if word not in {"tool", "spare"}:
+            rest.append(tokens[index])
+            index += 1
+            continue
+        key = "toolChoice" if word == "tool" else "spare"
+        if key in found or index + 1 >= len(tokens):
+            raise CommandSyntaxError(TOOL_USAGE)
+        value = tokens[index + 1]
+        if word == "tool":
+            if value.lower() != "auto":
+                raise CommandSyntaxError(TOOL_USAGE)
+            found[key] = "auto"
+        else:
+            found[key] = _spare(value)
+        index += 2
+    if "spare" in found and "toolChoice" not in found:
+        raise CommandSyntaxError("spare keeps worn tools only with tool auto; use destroy ... tool auto spare <uses>")
+    return found, rest
 DESTROY_SINGLE_BLOCK = "destroy for <ticks> and count <blocks> run continuous mining; one block has no duration"
 
 
@@ -1303,6 +1344,17 @@ def parse_command(arguments: list[str]) -> BotCommand:
         return BotCommand(operation, name, {"a": a, "b": b})
     if operation in {"container", "take", "put"}:
         return _container_command(name, operation, remaining)
+    if operation == "hold" and remaining and remaining[0].lower() == "best":
+        parameters = {"best": True}
+        tokens = remaining[1:]
+        while tokens:
+            clause = tokens.pop(0).lower()
+            key = {"for": "blockType", "spare": "spare"}.get(clause)
+            if key is None or key in parameters or not tokens:
+                raise CommandSyntaxError(HOLD_BEST_USAGE)
+            value = tokens.pop(0)
+            parameters[key] = _block_type(value) if key == "blockType" else _spare(value)
+        return BotCommand(operation, name, parameters)
     if operation == "hold":
         if len(remaining) != 1:
             raise CommandSyntaxError("Use hold <item>")
@@ -1362,6 +1414,14 @@ def parse_command(arguments: list[str]) -> BotCommand:
         if area is not None:
             parameters["area"] = area
         return BotCommand(operation, name, parameters)
+    if operation == "destroy":
+        # tool auto picks the item per block; it rides on every form that breaks something.
+        choice, rest = _take_tool(remaining)
+        if choice:
+            command = parse_command([name, operation, *rest])
+            if command.parameters.get("mode") == "stop":
+                raise CommandSyntaxError("destroy stop ends mining; tool auto goes with a destroy that breaks blocks")
+            return BotCommand(operation, command.name, {**command.parameters, **choice})
     if operation in {"destroy", "interact"}:
         # within/except narrow the blocks a typed target or a continuous loop may pick (BOT-027).
         area, rest = _take_area(remaining)
@@ -1497,6 +1557,8 @@ class BotCommandService:
         self._mining_unreachable = {}
         # Consecutive polls a loop found nothing to break, per loop entry.
         self._mining_waiting = {}
+        # `destroy continuous ... tool auto`: (loop entry, spare) by loop key; each new block gets its tool.
+        self._mining_tools = {}
         # Repeating targeted inputs the poll worker follows, by (Bot name, channel). Entries are
         # (name, identity, channel, job, source, target, area, label). A `target` is what an interact job
         # clicks each time (crosshair, coordinates or a block type): the worker resolves it in the
@@ -1660,7 +1722,7 @@ class BotCommandService:
                         request = len(requests)
                         requests.append({"identityId": identity, "blockType": position or None,
                                          **({"area": area} if area is not None else {})})
-                    pending.append((key, entry, mining, request))
+                    pending.append((key, entry, mining, request, status.get("selectedHotbarSlot")))
                     continue
                 if reason is False:
                     continue  # still breaking
@@ -1696,7 +1758,7 @@ class BotCommandService:
                     results, failure = None, RuntimeError(MINING_BATCH_RESULT_ERROR)
         # Phase three finishes in the original loop order, with the same
         # per-loop try/except as a single retarget had.
-        for key, entry, mining, request in pending:
+        for key, entry, mining, request, held in pending:
             name, identity, loop_id, source, _, _ = entry
             try:
                 if request is None:
@@ -1710,6 +1772,11 @@ class BotCommandService:
                     if "error" in item:
                         raise error_from_wire(item["error"])
                     target = item.get("target")
+                with self._mining_lock:
+                    tool = self._mining_tools.get(key)
+                if target and tool is not None and tool[0] is entry:
+                    # tool auto: the item for this block is held before the runtime starts breaking it.
+                    self._hold_best(self.control, name, identity, held, target["blockName"], tool[1])
                 waiting = self._continue_mining_loop(name, identity, loop_id, source, mining, target)
                 if self._waited(key, entry, waiting) == WAITING_NOTICE_POLLS:
                     notices.append(self._waiting_notice(entry))
@@ -2048,6 +2115,64 @@ class BotCommandService:
         except areas.AreaError as error:
             raise CommandSyntaxError(error.template, **error.params) from error
 
+    def _hold_best_reply(self, control, command: BotCommand, lang: str) -> CommandResult:
+        status = control.request("status", name=command.name)
+        name, identity, held = status["name"], status["identityId"], status.get("selectedHotbarSlot")
+        block = command.parameters.get("blockType")
+        if block is None:
+            if self.world is None:
+                raise ValueError("Bot is not present in the world")
+            seen = self.world.target(identity)
+            if seen.get("kind") != "block":
+                raise LocalizedError("No block in sight; use hold best for <block type>")
+            block = seen["block"]["type"]
+        choice = self._hold_best(control, name, identity, held, block, command.parameters.get("spare"))
+        shown = block.removeprefix("minecraft:")
+        data = {"name": name, "blockType": block, "known": choice is not None}
+        if choice is None:
+            text = tr(lang, "hold best: no break data for {block}; kept the held item", block=shown)
+            return CommandResult(True, (reply(text, name),), data=data)
+        data.update(slot=choice.slot, item=choice.item, ticks=choice.ticks, drops=choice.drops,
+                    changed=not choice.held, selectedHotbarSlot=choice.slot if choice.slot <= 9 else held)
+        item = choice.item.removeprefix("minecraft:") if choice.item else Text("empty hand")
+        text = tr(
+            lang,
+            "hold best for {block}: {item} in hotbar {slot} is already held (about {ticks} ticks)" if choice.held
+            else "hold best for {block}: selected {item} in hotbar {slot} (about {ticks} ticks)" if choice.slot <= 9
+            else "hold best for {block}: moved {item} from slot {source} to hotbar {slot} (about {ticks} ticks)",
+            block=shown, item=item, slot=data["selectedHotbarSlot"], source=choice.slot, ticks=choice.ticks,
+        )
+        if not choice.drops:
+            text += tr(lang, "; nothing in the inventory makes it drop")
+        return CommandResult(True, (reply(text, name),), data=data)
+
+    def _hold_best(self, control, name: str, identity: str, held, block_type: str,
+                   spare: int | None = None) -> tools.Choice | None:
+        """Hold what ``tools.choose`` picks for ``block_type`` through the ordinary hotbar select or swap.
+
+        None means Endbot has no break data for the block, and the held item stays.
+        """
+        if self.world is None:
+            raise ValueError("Bot is not present in the world")
+        if not isinstance(held, int) or not 1 <= held <= 9:
+            raise LocalizedError("Bot is not online")
+        slots = self.world.inventory(name, identity)["slots"]
+        try:
+            choice = tools.choose(block_type, slots, held, spare)
+        except LookupError:
+            raise LocalizedError(
+                "No item to hold for {block}: every tool would drop below {spare} uses left and the hotbar is full",
+                block=block_type.removeprefix("minecraft:"), spare=spare,
+            ) from None
+        if choice is None or choice.held:
+            return choice
+        if choice.slot <= 9:
+            control.request("hotbar", name=name, slot=choice.slot)
+        else:
+            # As `hold <item>` does: the main stack trades places with the selected hotbar slot.
+            control.request("swap", name=name, a=choice.slot, b=held)
+        return choice
+
     def _use_container(self, command: BotCommand, sender, lang: str, control) -> CommandResult:
         """Open one container, move items for ``take`` and ``put``, and report what is or was there."""
         if self.world is None:
@@ -2179,7 +2304,10 @@ class BotCommandService:
         with self._mining_lock:
             if entry is not None and self._mining_loops.get(key) is not entry:
                 return None
-            return self._mining_loops.pop(key, None)
+            taken = self._mining_loops.pop(key, None)
+            if taken is not None and self._mining_tools.get(key, (None,))[0] is taken:
+                self._mining_tools.pop(key)
+            return taken
 
     def _end_mining_loop(self, key, entry=None):
         entry = self._take_mining_loop(key, entry)
@@ -2491,10 +2619,14 @@ class BotCommandService:
                                                  parameters.get("area"))
                     parameters = {"coordinates": cell}
                 target = self.world.resolve_mining(status["identityId"], parameters, sender)
+                if command.parameters.get("toolChoice") == "auto" and target:
+                    self._hold_best(control, command.name, status["identityId"], status.get("selectedHotbarSlot"),
+                                    target["blockName"], command.parameters.get("spare"))
             result = control.request("mine", name=command.name, **target)
             key = command.name.casefold()
             with self._mining_lock:
                 self._mining_loops.pop(key, None)
+                self._mining_tools.pop(key, None)
                 if mode == "continuous":
                     # The block type a typed loop retargets to (None: sight), then its resolved area.
                     self._mining_loops[key] = (
@@ -2505,6 +2637,8 @@ class BotCommandService:
                         command.parameters.get("blockType"),
                         area,
                     )
+                    if command.parameters.get("toolChoice") == "auto":
+                        self._mining_tools[key] = (self._mining_loops[key], command.parameters.get("spare"))
                 elif mode != "stop":
                     self._mining_loops[key] = (
                         result["name"],
@@ -2706,6 +2840,8 @@ class BotCommandService:
         elif command.operation == "swap":
             result = control.request("swap", name=command.name, **command.parameters)
             return say("swap {a} {b} requested", result["name"], **command.parameters)
+        elif command.operation == "hold" and command.parameters.get("best"):
+            return self._hold_best_reply(control, command, lang)
         elif command.operation == "hold":
             result = control.request("hold", name=command.name, **command.parameters)
             item = command.parameters["item"]

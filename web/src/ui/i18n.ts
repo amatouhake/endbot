@@ -615,6 +615,7 @@ const FIELD_WORDS: Record<string, string> = {
   from: "変更前", to: "変更後", except: "除外", container: "コンテナ",
   fromX: "コンテナ X", fromY: "コンテナ Y", fromZ: "コンテナ Z", intoX: "コンテナ X", intoY: "コンテナ Y", intoZ: "コンテナ Z",
   block: "ブロック", player: "プレイヤー", duration: "継続時間", time: "時刻",
+  tool: "道具の持ち替え", spare: "残す耐久",
 };
 const STATE_WORDS: Record<string, string> = {
   online: "オンライン", offline: "オフライン", connecting: "接続中", reconnecting: "再接続中", disconnecting: "切断中",

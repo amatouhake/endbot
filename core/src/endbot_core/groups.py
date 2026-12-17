@@ -714,7 +714,8 @@ class GroupCommandService(BotCommandService):
             query = command.operation in {"status", "inventory", "container", "entities", "entity", "target", "block",
                                           "blocks"} or (
                 command.operation in {"hotbar", "radius"} and not command.parameters)
-            if not indexed and command.operation in GROUP_INPUT_OPERATIONS:
+            # hold best reads each member's own inventory and sight, so it runs member by member.
+            if not indexed and command.operation in GROUP_INPUT_OPERATIONS and not command.parameters.get("best"):
                 rows = self._execute_inputs(command, sender, members)
                 return self._finish(sender, group, tokens[0], " ".join(tokens[1:])[:128], rows, query=query)
             lang = _language(sender)

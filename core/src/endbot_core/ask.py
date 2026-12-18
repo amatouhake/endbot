@@ -350,11 +350,18 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
     questions: dict[str, dict[str, Any]] = {
         "scope": {
             "type": "noul",
-            "instructions": "Does the input ask a Minecraft Bot to perform exactly one of these actions: "
-                            "stop, come, hit/attack, mine/break/collect, or give/hand over?",
+            # Measured against gemini-decision-2 (2026-12-19): without the imperative hint, "Alice hit the cow" read as
+            # a past-tense statement (P(yes) 0.03); without the count hint, "3 times" read as several actions.
+            "instructions": "The input was typed by a player as a command to a Minecraft Bot, usually starting with "
+                            "the Bot's name, so read 'Alice hit the cow' as the command 'Alice, hit the cow', not as "
+                            "a past-tense statement. Does it ask the Bot to do exactly one of these kinds of action: "
+                            "stop, come, hit/attack, mine/break/collect, or give/hand over? A count, a repetition or "
+                            "an interval (3 times, every 2 seconds) is still one kind of action.",
             "criteria": {
-                "true_description": "The sentence is a request for one Bot action, even if details are uncertain.",
-                "false_description": "The sentence is conversation, a question, or requests something else.",
+                "true_description": "One kind of Bot action from that list, with or without a count or interval, "
+                                    "even if details are uncertain.",
+                "false_description": "Conversation, a question, a different kind of action, or two different kinds "
+                                     "of action.",
             },
         },
         "skill": _choice(

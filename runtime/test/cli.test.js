@@ -29,7 +29,7 @@ const until = async (condition, label, seconds = 30) => {
   assert.ok(condition(), `${label} did not come`)
 }
 
-function runtime (t, { controlPort = 0 } = {}) {
+function runtime (t, { controlPort = 0, config: overrides = {} } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-cli-'))
   const config = path.join(directory, 'endbot-runtime.json')
   const preload = path.join(directory, 'preload.mjs')
@@ -38,7 +38,8 @@ function runtime (t, { controlPort = 0 } = {}) {
     controlTokenPath: './secrets/control.token',
     ownerPrivateKeyPath: './secrets/owner-private.pem',
     ownerPublicKeyPath: './secrets/owner-public.pem',
-    controlPort
+    controlPort,
+    ...overrides
   }))
   fs.writeFileSync(preload, PRELOAD)
   const child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, CLI, '--config', config], {
@@ -59,6 +60,7 @@ function runtime (t, { controlPort = 0 } = {}) {
     seen,
     errors: () => events(seen.stderr).filter(line => line.event === 'endbot_runtime_error'),
     gaveUp: () => events(seen.stderr).filter(line => line.event === 'endbot_runtime_giving_up'),
+    warmUpWarnings: () => events(seen.stderr).filter(line => line.event === 'endbot_bedrock_protocol_warmup_warning'),
     ready: async () => {
       await until(() => seen.stdout.includes('endbot_runtime_ready') || seen.exit !== undefined, 'the ready line')
       assert.equal(seen.exit, undefined, `the runtime ended before it was ready: ${seen.stderr}`)
@@ -122,4 +124,15 @@ test('a runtime that cannot start still ends at once', async t => {
   assert.match(started.seen.stderr, /EADDRINUSE/)
   assert.equal(started.seen.stdout.includes('endbot_runtime_ready'), false)
   assert.deepEqual(started.errors(), [])
+})
+
+test('a warm-up failure is written down and does not stop the runtime', async t => {
+  const started = runtime(t, { config: { gameVersion: '0.0.0' } })
+  const address = await started.ready()
+  await until(() => started.warmUpWarnings().length === 1, 'the warm-up warning')
+  assert.match(started.warmUpWarnings()[0].warning, /0\.0\.0|unsupported|protocol/i)
+  assert.deepEqual((await control(address, 'profiles')).result, [])
+  assert.deepEqual((await control(address, 'shutdown')).result, { stopping: true })
+  await until(() => started.seen.exit !== undefined, 'the end of the runtime process')
+  assert.deepEqual(started.seen.exit, { code: 0, signal: null })
 })

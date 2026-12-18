@@ -4,6 +4,7 @@
 
 import path from 'node:path'
 
+import { warmUpBedrockProtocol } from './bedrock-protocol-loader.js'
 import { loadConfig } from './config.js'
 import { ControlServer } from './control-server.js'
 import { BotLifecycle } from './lifecycle.js'
@@ -17,6 +18,17 @@ const configPath = configIndex >= 0 ? process.argv[configIndex + 1] : 'endbot-ru
 if (!configPath) throw new Error('--config requires a filename')
 
 const config = loadConfig(configPath)
+try {
+  await warmUpBedrockProtocol({ version: config.gameVersion, transport: config.transport })
+} catch (error) {
+  let warning
+  try {
+    warning = error instanceof Error ? error.message : String(error)
+  } catch {
+    warning = 'the warm-up error could not be described'
+  }
+  process.stderr.write(`${JSON.stringify({ event: 'endbot_bedrock_protocol_warmup_warning', warning })}\n`)
+}
 const token = loadOrCreateControlToken(config.controlTokenPath)
 prepareOwnerKeyPair(config.ownerPrivateKeyPath, config.ownerPublicKeyPath)
 const store = new ProfileStore(path.join(config.dataDirectory, 'profiles'), {

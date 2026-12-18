@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from endbot_cli.config import DEFAULT_CONTROL_PORT, ConfigError, load_config
+from endbot_cli.config import DEFAULT_CONTROL_PORT, DEFAULT_WEB_LOCAL_PORT, ConfigError, load_config
 
 
 class ConfigTests(unittest.TestCase):
@@ -44,6 +44,44 @@ class ConfigTests(unittest.TestCase):
                 self.write(base + f"[web]\n{setting}\n")
                 with self.assertRaisesRegex(ConfigError, key):
                     load_config(self.path)
+
+    def test_web_local_defaults_types_and_port_bounds(self):
+        base = "[server]\npath='server'\n[controllers]\ngamertags=[]\n"
+        self.write(base)
+        web = load_config(self.path).web
+        self.assertFalse(web.local)
+        self.assertEqual(web.local_port, DEFAULT_WEB_LOCAL_PORT)
+        self.write(base + "[web]\nlocal=true\nlocal-port=20002\n")
+        web = load_config(self.path).web
+        self.assertTrue(web.local)
+        self.assertEqual(web.local_port, 20002)
+        for setting, key in (
+            ('local="true"', "web.local"),
+            ("local=1", "web.local"),
+            ('local-port="20002"', "web.local-port"),
+            ("local-port=true", "web.local-port"),
+            ("local-port=0", "web.local-port"),
+            ("local-port=65536", "web.local-port"),
+            ("local-port=1.5", "web.local-port"),
+            ("local_port=20002", "web.local_port"),
+            ("bundle-directory='x'", "web.bundle-directory"),
+        ):
+            with self.subTest(setting=setting):
+                self.write(base + f"[web]\n{setting}\n")
+                with self.assertRaisesRegex(ConfigError, key):
+                    load_config(self.path)
+
+    def test_web_local_port_collisions_are_refused_only_in_local_mode(self):
+        base = ("[server]\npath='server'\n[controllers]\ngamertags=[]\n"
+                "[runtime]\ncontrol-port=20000\n[endbotd]\nlink-port=20001\n")
+        self.write(base + "[web]\nlocal=true\nlocal-port=20000\n")
+        with self.assertRaisesRegex(ConfigError, "runtime.control-port"):
+            load_config(self.path)
+        self.write(base + "[web]\nlocal=true\nlocal-port=20001\n")
+        with self.assertRaisesRegex(ConfigError, "endbotd.link-port"):
+            load_config(self.path)
+        self.write(base + "[web]\nlocal=false\nlocal-port=20000\n")
+        self.assertEqual(load_config(self.path).web.local_port, 20000)
 
     def test_web_origin_and_trusted_site_are_carried_as_written(self):
         base = "[server]\npath='server'\n[controllers]\ngamertags=[]\n"

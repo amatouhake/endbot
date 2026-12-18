@@ -17,6 +17,7 @@ from endbot_cli.compat import tomllib
 
 DEFAULT_CONTROL_PORT = 19142
 DEFAULT_LINK_PORT = 19143
+DEFAULT_WEB_LOCAL_PORT = 19144
 DEFAULT_CHUNK_RADIUS = 5
 DEFAULT_TRANSPORT = "nethernet"
 # BDS 1.26.70 removed RakNet and the server.properties transport key; Bots use NetherNet.
@@ -117,6 +118,8 @@ class EventsConfig:
 @dataclass(frozen=True, slots=True)
 class WebConfig:
     enabled: bool = False
+    local: bool = False
+    local_port: int = DEFAULT_WEB_LOCAL_PORT
     origin: str = ""
     display_name: str = ""
     # Written by `endbot web deploy`; neither is secret.
@@ -431,16 +434,42 @@ def _load_permissions(path: Path, document: dict[str, Any]) -> PermissionsConfig
     return PermissionsConfig(bots_default=values["bots-default"], groups_default=values["groups-default"])
 
 
-def _load_web(path: Path, document: dict[str, Any]) -> WebConfig:
+def _load_web(path: Path, document: dict[str, Any], runtime: RuntimeConfig, endbotd: EndbotdConfig) -> WebConfig:
     table = document.get("web", {})
     if not isinstance(table, dict):
         raise _fail(path, "web", "must be a table", "write it as a [web] section")
     _reject_unknown_keys(
-        path, table, "web", ("enabled", "origin", "display-name", "account-id", "worker-name", "trusted-site"),
+        path, table, "web",
+        ("enabled", "local", "local-port", "origin", "display-name", "account-id", "worker-name", "trusted-site"),
     )
     enabled = table.get("enabled", False)
     if type(enabled) is not bool:
         raise _fail(path, "web.enabled", "must be a boolean", "use enabled = false or true")
+    local = table.get("local", False)
+    if type(local) is not bool:
+        raise _fail(path, "web.local", "must be a boolean", "use local = false or true")
+    local_port = table.get("local-port", DEFAULT_WEB_LOCAL_PORT)
+    if isinstance(local_port, bool) or not isinstance(local_port, int) or not 1 <= local_port <= 65535:
+        raise _fail(
+            path,
+            "web.local-port",
+            f"must be an integer from 1 to 65535, found {local_port!r}",
+            f"use a free loopback TCP port, e.g. local-port = {DEFAULT_WEB_LOCAL_PORT}",
+        )
+    if local and local_port == runtime.control_port:
+        raise _fail(
+            path,
+            "web.local-port",
+            "must differ from runtime.control-port when web.local is true",
+            "use another free loopback TCP port",
+        )
+    if local and local_port == endbotd.link_port:
+        raise _fail(
+            path,
+            "web.local-port",
+            "must differ from endbotd.link-port when web.local is true",
+            "use another free loopback TCP port",
+        )
     origin = table.get("origin", "")
     if not isinstance(origin, str):
         raise _fail(path, "web.origin", "must be a string", 'use origin = "https://your-host"')
@@ -460,8 +489,8 @@ def _load_web(path: Path, document: dict[str, Any]) -> WebConfig:
         _reject_unknown_keys(path, site, "web.trusted-site", ("enabled", "name", "mode", "issuer", "start-url", "keys"))
         if type(site.get("enabled", False)) is not bool:
             raise _fail(path, "web.trusted-site.enabled", "must be a boolean", "use enabled = false or true")
-    return WebConfig(enabled=enabled, origin=origin, display_name=display_name, account_id=deployed["account-id"],
-                     worker_name=deployed["worker-name"], trusted_site=site)
+    return WebConfig(enabled=enabled, local=local, local_port=local_port, origin=origin, display_name=display_name,
+                     account_id=deployed["account-id"], worker_name=deployed["worker-name"], trusted_site=site)
 
 
 def load_config(path: Path) -> EndbotConfig:
@@ -487,15 +516,16 @@ def load_config(path: Path) -> EndbotConfig:
                 path, key, "is not recognized", f"remove it or fix the spelling (known keys: {', '.join(SECTIONS)})"
             )
     runtime = _load_runtime(path, document)
+    endbotd = _load_endbotd(path, document, runtime)
     return EndbotConfig(
         server=_load_server(path, document),
         controllers=_load_controllers(path, document),
         runtime=runtime,
-        endbotd=_load_endbotd(path, document, runtime),
+        endbotd=endbotd,
         limits=_load_limits(path, document),
         ui=_load_ui(path, document),
         scripting=_load_scripting(path, document),
         permissions=_load_permissions(path, document),
         events=_load_events(path, document),
-        web=_load_web(path, document),
+        web=_load_web(path, document, runtime, endbotd),
     )

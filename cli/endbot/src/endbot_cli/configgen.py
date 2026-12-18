@@ -420,6 +420,8 @@ def generate_endbotd_config(server: Path, paths: InstancePaths, config: EndbotCo
 
     web = tomlkit.table()
     web["enabled"] = config.web.enabled
+    web["local"] = config.web.local
+    web["local-port"] = config.web.local_port
     if config.web.origin:
         web["origin"] = config.web.origin
     if config.web.display_name:

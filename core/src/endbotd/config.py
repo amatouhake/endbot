@@ -11,7 +11,8 @@ Sections::
     [permissions]    bots-default, groups-default    Bot and Group ownership defaults (BOT-024 4a)
     [authorization]  [limits]  [ui]  [scripting]      as the plugin config had them
     [events]         max-watched-blocks              event watches (BOT-022, docs/EVENTS.md)
-    [web]            enabled, origin, display-name, link-key-file, [web.trusted-site]   the web (docs/WEB.md)
+    [web]            enabled, local, local-port, origin, display-name, link-key-file,
+                     bundle-directory, [web.trusted-site]   the web (docs/WEB.md)
 
 Relative paths resolve against the file's directory. Developers with a manual
 plugin install write this file themselves (docs/ENDBOTD.md S3).
@@ -25,6 +26,7 @@ from pathlib import Path
 
 DEFAULT_LINK_PORT = 19143
 DEFAULT_RUNTIME_PORT = 19142
+DEFAULT_WEB_LOCAL_PORT = 19144
 
 
 def _table(document: dict, name: str) -> dict:
@@ -63,6 +65,9 @@ class EndbotdConfig:
     web: dict = field(default_factory=dict)
     events: dict = field(default_factory=dict)
     web_link_key_file: Path | None = None
+    web_local: bool = False
+    web_local_port: int = DEFAULT_WEB_LOCAL_PORT
+    web_bundle_directory: Path | None = None
 
     @classmethod
     def load(cls, path: Path) -> EndbotdConfig:
@@ -74,12 +79,21 @@ class EndbotdConfig:
             candidate = Path(str(value if value is not None else default))
             return candidate if candidate.is_absolute() else base / candidate
 
-        link, runtime, plugin, stores, run = (
-            _table(document, name) for name in ("link", "runtime", "plugin", "stores", "run")
+        link, runtime, plugin, stores, run, web = (
+            _table(document, name) for name in ("link", "runtime", "plugin", "stores", "run", "web")
         )
         timeout = runtime.get("timeout-seconds", 10.0)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
             raise ValueError("runtime.timeout-seconds must be a number from 0 to 300")
+        web_local = web.get("local", False)
+        if type(web_local) is not bool:
+            raise ValueError("web.local must be a boolean")
+        web_local_port = web.get("local-port", DEFAULT_WEB_LOCAL_PORT)
+        if isinstance(web_local_port, bool) or not isinstance(web_local_port, int) or not 1 <= web_local_port <= 65535:
+            raise ValueError("web.local-port must be an integer from 1 to 65535")
+        bundle_directory = web.get("bundle-directory")
+        if bundle_directory is not None and (not isinstance(bundle_directory, str) or not bundle_directory):
+            raise ValueError("web.bundle-directory must be a non-empty string")
         return cls(
             base=base,
             link_host=str(link.get("host", "127.0.0.1")),
@@ -99,7 +113,10 @@ class EndbotdConfig:
             ui=_table(document, "ui"),
             scripting=_table(document, "scripting"),
             permissions=_table(document, "permissions"),
-            web=_table(document, "web"),
+            web=web,
             events=_table(document, "events"),
-            web_link_key_file=resolve(_table(document, "web").get("link-key-file"), "web-link.key"),
+            web_link_key_file=resolve(web.get("link-key-file"), "web-link.key"),
+            web_local=web_local,
+            web_local_port=web_local_port,
+            web_bundle_directory=resolve(bundle_directory, "") if bundle_directory is not None else None,
         )

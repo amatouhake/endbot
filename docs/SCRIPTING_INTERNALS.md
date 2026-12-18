@@ -132,6 +132,8 @@ stops only at those.
 
 - `waitMining` polling runs on the host, every `max(0.25, 1 / operations-per-second)` wall seconds.
 - No command worker is held while a wait sleeps.
+- `job:stop()` reads the status and sends any stop inside one ordered command-worker task, so another command cannot
+  interleave between the check and the stop.
 
 ## Generated API reference
 

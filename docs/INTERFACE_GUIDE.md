@@ -99,6 +99,8 @@ and filter to a script that starts runs, managed under `/botscript trigger ...`.
 - State waits stay on the handle: `b:waitOnline{timeout = ...}`.
 - Every wait accepts `{timeout = ticks}` and returns the common result shape; a timeout is `ok = false, code =
   "timeout"` and does not stop the job.
+- `job:stop()` stops a job only where that same job is still running, without ending other channels or a replacement;
+  a teleport cannot be stopped.
 - The older `waitOnline(b)` and `b:waitMining{}` remain as documented aliases until 1.0 so stored scripts keep working.
 
 ### D3. Command roots

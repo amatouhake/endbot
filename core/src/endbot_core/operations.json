@@ -1306,6 +1306,7 @@
     "log": "log",
     "wait": "wait",
     "waitJob": "wait",
+    "stopJob": "act.bot",
     "waitMining": "wait",
     "waitOnline": "wait",
     "members": "read.world",

@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md aa8f6b2476015cb197c6ae511aeea5e82ae142f8 -->
+<!-- source: docs/SCRIPTING.md fe99f4109f601c1f93c20d9c8c30e59aba9d152b -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -430,13 +430,16 @@ log("done")
 <a id="jobs-and-waits"></a>
 ### ジョブと待機
 
-続く操作の結果は、その**ジョブ**を持っています。ジョブとは、操作が返った後も Bot がし続けることです。`job:wait` で待ちます。
+続く操作の結果は、その**ジョブ**を持っています。ジョブとは、操作が返った後も Bot がし続けることです。`job:wait` で待ち、`job:stop` で止めます。
 
 ```lua
 local r = bot("Alice"):move("forward", {ticks = 40})
 local w = r.job:wait{timeout = 200}   -- {ok, code, reason, results}
 if w.ok then log("stopped: " .. w.reason) end  -- duration elapsed, count reached, completed, stopped, replaced, ...
 group("#miners"):destroy("stone", {count = 64}).job:wait{timeout = 2400}
+
+local digging = bot("Alice"):destroy("stone", {count = 64}).job
+local stopped = digging:stop()               -- {ok, code, reason, results}
 ```
 
 - `move`、`jump`、`attack`、`use`、`interact` (続くモードならどれでも。`hold` 付きの `use` once も含みます)、`destroy`、`tp` がジョブを返します。グループでは、ジョブを始めたすべてのメンバーを 1 つのジョブがまとめます。
@@ -451,6 +454,12 @@ group("#miners"):destroy("stone", {count = 64}).job:wait{timeout = 2400}
 | タイムアウト | `ok=false, code="timeout"`。ジョブは動き続けます |
 | メンバーがオフライン | `ok=false, code="conflict", reason="offline"` |
 | メンバーがもう動いておらず、その終了が同じ種類の後のジョブで上書きされた | `ended` |
+
+**`job:stop`。** `job:stop()` はオプションを取らず、待機と同じ結果の形で、メンバーごとの 1 行を返します。状態の確認でこのジョブがまだ動いているメンバーには、その種類だけを止める普通の停止を送ります。移動には `move stop`、動作にはそれぞれ `jump stop`、`attack stop`、`use stop`、`interact stop`、破壊のジョブには `destroy stop` です。
+
+Bot 全体を止める `stop` は使いません。停止が受け付けられると、その行は `ok=true, reason="stopped"` です。ジョブがすでに終わっているとき、その行は `ok=true` で、`reason` には記録された終了理由があればそれを、なければ `already ended` が入ります。同じ種類の別のジョブが動いているときは、何も止めず、その行は `ok=true, reason="replaced"` で、新しいジョブは動いたままです。オフラインのメンバーは `ok=false, code="conflict", reason="offline"` です。外側の `ok`、`code`、`reason` は、待機と同じように各行をまとめます。
+
+テレポートは止められません。`tp` のジョブでは、`job:stop()` は `ok=false, code="invalid_argument", reason="a teleport cannot be stopped"` を返します。メンバーの id を持たないハンドルも止められません。代わりに、その種類を止める普通の操作を使ってください。
 
 **`waitOnline`。** `bot:waitOnline{timeout=...}` (グループにもあります) は、対象がオンラインになるまで待ち、タイムアウトでは `ok=false, code="timeout"` を返します。`timeout` がなければ、`waitOnline(b)` と同じく待ちます。対象の状態を読めないとき、たとえば Bot やグループが存在しないとき (`code="not_found"`) は、`timeout` の有無にかかわらず、その code とともにすぐ `ok=false` を返します。
 

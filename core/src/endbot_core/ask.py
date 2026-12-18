@@ -1,0 +1,739 @@
+"""Pure interpretation of natural-language Bot commands for /botask."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from endbot_core.tool_table import BLOCKS
+
+MAX_SENTENCE = 200
+MAX_BOTS = 254
+MAX_TARGET_CANDIDATES = 253
+SKILLS = ("stop", "come", "hit", "mine", "give")
+TARGET_SKILLS = frozenset({"hit", "mine", "give"})
+TYPE_NAME = re.compile(r"^[A-Za-z0-9_:]+$")
+NUMERIC_TYPE = re.compile(r"(?:\d+(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)")
+LITERAL_WORD = re.compile(r"(?<![A-Za-z0-9_:])[A-Za-z][A-Za-z0-9_]*(?::[A-Za-z0-9_]+)?(?![A-Za-z0-9_:])")
+LITERAL_TYPE = re.compile(r"[a-z][a-z0-9_]*(:[a-z0-9_]+)?")
+NUMBER = re.compile(r"[0-9０-９]+")
+FULL_WIDTH = str.maketrans("０１２３４５６７８９", "0123456789")
+NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet"})
+SKILL_WORDS = frozenset(SKILLS)
+Role = Literal["count", "every"]
+
+UNITS: tuple[tuple[str, Role, int], ...] = (
+    ("ticks", "every", 1),
+    ("tick", "every", 1),
+    ("ティック", "every", 1),
+    ("times", "count", 1),
+    ("sec", "every", 20),
+    ("回", "count", 1),
+    ("個", "count", 1),
+    ("本", "count", 1),
+    ("匹", "count", 1),
+    ("体", "count", 1),
+    ("枚", "count", 1),
+    ("秒", "every", 20),
+    ("x", "count", 1),
+    ("t", "every", 1),
+    ("s", "every", 20),
+)
+INTERVAL_MARKERS = ("おきに", "ごとに", "every")
+
+MINE_CANDIDATES: tuple[tuple[str, str], ...] = (
+    ("oak_log", "Oak Log / オークの原木"),
+    ("spruce_log", "Spruce Log / トウヒの原木"),
+    ("birch_log", "Birch Log / シラカバの原木"),
+    ("jungle_log", "Jungle Log / ジャングルの原木"),
+    ("acacia_log", "Acacia Log / アカシアの原木"),
+    ("dark_oak_log", "Dark Oak Log / ダークオークの原木"),
+    ("mangrove_log", "Mangrove Log / マングローブの原木"),
+    ("cherry_log", "Cherry Log / サクラの原木"),
+    ("pale_oak_log", "Pale Oak Log / ペールオークの原木"),
+    ("poplar_log", "Poplar Log / ポプラの原木"),
+    ("bamboo_block", "Bamboo Block / 竹ブロック"),
+    ("crimson_stem", "Crimson Stem / 真紅の幹"),
+    ("warped_stem", "Warped Stem / 歪んだ幹"),
+    ("stone", "Stone / 石"),
+    ("cobblestone", "Cobblestone / 丸石"),
+    ("deepslate", "Deepslate / 深層岩"),
+    ("dirt", "Dirt / 土"),
+    ("grass_block", "Grass Block / 草ブロック"),
+    ("sand", "Sand / 砂"),
+    ("gravel", "Gravel / 砂利"),
+    ("clay", "Clay / 粘土"),
+    ("coal_ore", "Coal Ore / 石炭鉱石"),
+    ("iron_ore", "Iron Ore / 鉄鉱石"),
+    ("copper_ore", "Copper Ore / 銅鉱石"),
+    ("gold_ore", "Gold Ore / 金鉱石"),
+    ("redstone_ore", "Redstone Ore / レッドストーン鉱石"),
+    ("lapis_ore", "Lapis Lazuli Ore / ラピスラズリ鉱石"),
+    ("diamond_ore", "Diamond Ore / ダイヤモンド鉱石"),
+    ("emerald_ore", "Emerald Ore / エメラルド鉱石"),
+    ("deepslate_coal_ore", "Deepslate Coal Ore / 深層石炭鉱石"),
+    ("deepslate_iron_ore", "Deepslate Iron Ore / 深層鉄鉱石"),
+    ("deepslate_copper_ore", "Deepslate Copper Ore / 深層銅鉱石"),
+    ("deepslate_gold_ore", "Deepslate Gold Ore / 深層金鉱石"),
+    ("deepslate_redstone_ore", "Deepslate Redstone Ore / 深層レッドストーン鉱石"),
+    ("deepslate_lapis_ore", "Deepslate Lapis Lazuli Ore / 深層ラピスラズリ鉱石"),
+    ("deepslate_diamond_ore", "Deepslate Diamond Ore / 深層ダイヤモンド鉱石"),
+    ("deepslate_emerald_ore", "Deepslate Emerald Ore / 深層エメラルド鉱石"),
+    ("netherrack", "Netherrack / ネザーラック"),
+    ("obsidian", "Obsidian / 黒曜石"),
+    ("andesite", "Andesite / 安山岩"),
+    ("diorite", "Diorite / 閃緑岩"),
+    ("granite", "Granite / 花崗岩"),
+)
+
+SKILL_DESCRIPTIONS = {
+    "stop": "Stop what the Bot is doing. Japanese: 止まって.",
+    "come": "Come to the speaker. Japanese: 来て/こっち来て.",
+    "hit": "Hit or attack an entity, possibly repeatedly. Japanese: 殴って/攻撃して/倒して.",
+    "mine": "Mine, break, or collect blocks. Japanese: 掘って/壊して/集めて.",
+    "give": "Give or hand items to the speaker. Japanese: 渡して/ちょうだい/くれ.",
+    "other": "None of the above.",
+}
+
+
+@dataclass(frozen=True)
+class NumberMention:
+    """One integer in the sentence; ``role`` is None when the model must assign it."""
+
+    value: int
+    position: int
+    unit: str | None
+    role: Role | None
+    end: int
+    multiplier: int = 1
+
+    @property
+    def scaled_value(self) -> int:
+        """The value in the unit chain uses: ticks for an interval, otherwise the count itself."""
+        return self.value * self.multiplier
+
+
+@dataclass(frozen=True)
+class Extracted:
+    """The deterministic facts extracted from a capped sentence."""
+
+    sentence: str
+    bots: tuple[str, ...]
+    numbers: tuple[NumberMention, ...]
+    mentioned_bots: tuple[str, ...]
+    bot: str | None
+    literal_words: tuple[str, ...]
+    refusal: str | None
+
+
+@dataclass(frozen=True)
+class Questions:
+    """A Decisions API ``questions`` body plus the synthetic-key mappings needed to read it."""
+
+    input: str
+    questions: dict[str, dict[str, Any]]
+    bot_keys: dict[str, str] = field(default_factory=dict)
+    target_keys: dict[str, str] = field(default_factory=dict)
+    number_keys: dict[str, int] = field(default_factory=dict)
+    purpose: str = "first"
+    skill: str | None = None
+
+    def read(self, response: Mapping[str, Any]) -> Answers:
+        """Pair a response with these questions; synthetic keys cannot be read without them."""
+        return Answers(self, response)
+
+
+@dataclass(frozen=True)
+class Answers:
+    """A Decisions response together with the Questions object that produced its keys."""
+
+    questions: Questions
+    response: Mapping[str, Any]
+
+
+AnswerInput = Answers | tuple[Questions, Mapping[str, Any]] | Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Plan:
+    bot: str
+    skill: str
+    target: str | None
+    count: int | None
+    every: int | None
+    step: str
+    confidence: float
+
+
+@dataclass(frozen=True)
+class Candidates:
+    plans: tuple[Plan, ...]
+    confidence: float
+
+
+@dataclass(frozen=True)
+class Refusal:
+    reason: str
+
+
+@dataclass(frozen=True)
+class _ReadAnswer:
+    key: str
+    kind: str
+    choice: str | None
+    noul: float | None
+    confidence: float
+    probabilities: tuple[tuple[str, float], ...]
+
+
+@dataclass(frozen=True)
+class _Built:
+    outcome: Plan | Refusal
+    contributions: dict[str, float]
+    answers: dict[str, _ReadAnswer]
+
+
+class _BadAnswer(Exception):
+    pass
+
+
+def _ascii_word_character(character: str) -> bool:
+    return character.isascii() and (character.isalnum() or character in "_:")
+
+
+def _unit_at(text: str, position: int) -> tuple[str, Role, int, int] | None:
+    for unit, role, multiplier in UNITS:
+        end = position + len(unit)
+        if text[position:end].lower() != unit:
+            continue
+        if unit.isascii() and end < len(text) and _ascii_word_character(text[end]):
+            continue
+        return unit, role, multiplier, end
+    return None
+
+
+def _marker_at(text: str, position: int) -> int | None:
+    for marker in INTERVAL_MARKERS:
+        end = position + len(marker)
+        if text[position:end].lower() != marker:
+            continue
+        if marker.isascii() and end < len(text) and _ascii_word_character(text[end]):
+            continue
+        return end
+    return None
+
+
+def _numbers(text: str) -> tuple[NumberMention, ...]:
+    numbers = []
+    for match in NUMBER.finditer(text):
+        start, digits_end = match.span()
+        decimal = ((start and text[start - 1] == ".")
+                   or (digits_end + 1 < len(text) and text[digits_end] == "."
+                       and text[digits_end + 1] in "0123456789０１２３４５６７８９"))
+        if decimal or (start and _ascii_word_character(text[start - 1])):
+            continue
+        position = digits_end
+        while position < len(text) and text[position].isspace():
+            position += 1
+        found = _unit_at(text, position)
+        if found is None and digits_end < len(text) and _ascii_word_character(text[digits_end]):
+            continue
+        value = int(match.group(0).translate(FULL_WIDTH))
+        number_start = start
+        if start and text[start - 1] in "+-":
+            number_start = start - 1
+            if text[start - 1] == "-":
+                value = -value
+        unit: str | None = None
+        role: Role | None = None
+        multiplier = 1
+        end = digits_end
+        if found is not None:
+            unit, role, multiplier, end = found
+            after_unit = end
+            while after_unit < len(text) and text[after_unit].isspace():
+                after_unit += 1
+            marker_end = _marker_at(text, after_unit)
+            if marker_end is not None:
+                end = marker_end
+        numbers.append(NumberMention(value, number_start, unit, role, end, multiplier))
+    return tuple(numbers)
+
+
+def _mention_spans(sentence: str, bots: Sequence[str]) -> tuple[tuple[int, int, str], ...]:
+    spans = []
+    for name in bots:
+        if not name:
+            continue
+        if name.isascii():
+            haystack, needle = sentence.casefold(), name.casefold()
+            start = haystack.find(needle)
+            while start >= 0:
+                end = start + len(needle)
+                before = start > 0 and (sentence[start - 1].isalnum() or sentence[start - 1] == "_")
+                after = end < len(sentence) and (sentence[end].isalnum() or sentence[end] == "_")
+                if not before and not after:
+                    spans.append((start, end, name))
+                start = haystack.find(needle, end)
+        else:
+            start = sentence.find(name)
+            while start >= 0:
+                end = start + len(name)
+                spans.append((start, end, name))
+                start = sentence.find(name, end)
+    return tuple(sorted(spans))
+
+
+def _overlaps(start: int, end: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(start < other_end and end > other_start for other_start, other_end in spans)
+
+
+def _literal_words(sentence: str, bots: Sequence[str], mentions: Sequence[tuple[int, int, str]],
+                   numbers: Sequence[NumberMention]) -> tuple[str, ...]:
+    covered = [(start, end) for start, end, _ in mentions]
+    covered += [(number.position, number.end) for number in numbers]
+    names = {name.casefold() for name in bots}
+    words = []
+    for match in LITERAL_WORD.finditer(sentence):
+        word = match.group(0).lower()
+        if (not 2 <= len(word) <= 64 or not LITERAL_TYPE.fullmatch(word) or word in SKILL_WORDS
+                or word.casefold() in names or _overlaps(*match.span(), covered)):
+            continue
+        words.append(word)
+    return tuple(words)
+
+
+def extract(sentence: str, bots: Sequence[str]) -> Extracted:
+    """Extract numbers, Bot mentions, and literal type words from at most 200 characters."""
+    capped = sentence[:MAX_SENTENCE]
+    bot_tuple = tuple(bots)
+    refusal = None
+    if len(sentence) > MAX_SENTENCE:
+        refusal = "too_long"
+    elif not bot_tuple:
+        refusal = "no_bots"
+    elif len(bot_tuple) > MAX_BOTS:
+        refusal = "too_many_bots"
+    mentions = _mention_spans(capped, bot_tuple)
+    mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
+    fixed = mentioned[0] if len(mentioned) == 1 else None
+    mention_cells = [(start, end) for start, end, _ in mentions]
+    numbers = tuple(number for number in _numbers(capped)
+                    if not _overlaps(number.position, number.end, mention_cells))
+    literals = _literal_words(capped, bot_tuple, mentions, numbers)
+    return Extracted(capped, bot_tuple, numbers, mentioned, fixed, literals, refusal)
+
+
+def _choice(instructions: str, criteria: Mapping[str, str]) -> dict[str, Any]:
+    return {"type": "choice", "instructions": instructions, "criteria": dict(criteria)}
+
+
+def _number_context(sentence: str, position: int) -> str:
+    start = max(0, position - 12)
+    end = min(len(sentence), position + 16)
+    return sentence[start:end]
+
+
+def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
+    """Build the first Decisions request: scope, skill, Bot if needed, and unassigned numbers."""
+    if extracted.refusal is not None:
+        return Questions(extracted.sentence, {})
+    bot_tuple = tuple(bots)
+    questions: dict[str, dict[str, Any]] = {
+        "scope": {
+            "type": "noul",
+            "instructions": "Does the input ask a Minecraft Bot to perform exactly one of these actions: "
+                            "stop, come, hit/attack, mine/break/collect, or give/hand over?",
+            "criteria": {
+                "true_description": "The sentence is a request for one Bot action, even if details are uncertain.",
+                "false_description": "The sentence is conversation, a question, or requests something else.",
+            },
+        },
+        "skill": _choice(
+            "Choose the single Bot skill requested by the input.",
+            SKILL_DESCRIPTIONS,
+        ),
+    }
+    bot_keys: dict[str, str] = {}
+    if extracted.bot is None:
+        width = max(2, len(str(len(bot_tuple))))
+        bot_keys = {f"b{index:0{width}d}": name for index, name in enumerate(bot_tuple, 1)}
+        criteria = {key: name for key, name in bot_keys.items()}
+        criteria["other"] = "None of the above."
+        questions["bot"] = _choice(
+            "Choose which Bot the input addresses or means. Use other when no listed Bot is meant.",
+            criteria,
+        )
+    number_keys: dict[str, int] = {}
+    unassigned = [index for index, number in enumerate(extracted.numbers) if number.role is None]
+    for question_index, number_index in enumerate(unassigned, 1):
+        number = extracted.numbers[number_index]
+        key = f"n{question_index}"
+        number_keys[key] = number_index
+        context = _number_context(extracted.sentence, number.position)
+        questions[key] = _choice(
+            f"The number {number.value} appears at zero-based character {number.position} in the input, "
+            f"near \"{context}\". Choose what that number means for the action.",
+            {
+                "count": "How many times to hit, how many blocks to mine, or how many items to give.",
+                "every": "An interval in ticks between repeated hits.",
+                "other": "None of the above; the number is not an action amount or interval.",
+            },
+        )
+    return Questions(extracted.sentence, questions, bot_keys=bot_keys, number_keys=number_keys)
+
+
+def _valid_type(type_id: object) -> bool:
+    return (isinstance(type_id, str) and len(type_id) <= 64 and TYPE_NAME.fullmatch(type_id) is not None
+            and NUMERIC_TYPE.fullmatch(type_id) is None)
+
+
+def _bare(type_id: str) -> str:
+    return type_id.lower().removeprefix("minecraft:")
+
+
+def _same_type(left: str, right: str) -> bool:
+    return _bare(left) == _bare(right)
+
+
+def _usable_candidates(skill: str, candidates: Sequence[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    supplied = tuple(candidates)[:MAX_TARGET_CANDIDATES]
+    return tuple((type_id, description) for type_id, description in supplied
+                 if _valid_type(type_id) and not (skill == "give" and type_id.lower() in NOT_ITEMS))
+
+
+def _target_literal(skill: str, candidates: Sequence[tuple[str, str]],
+                    extracted: Extracted) -> str | None:
+    """Resolve the first sentence word that is a usable literal target for this skill."""
+    if skill == "mine":
+        for word in extracted.literal_words:
+            block = word if ":" in word else f"minecraft:{word}"
+            if block in BLOCKS:
+                return word
+        return None
+    if skill not in {"hit", "give"}:
+        return None
+    usable = _usable_candidates(skill, candidates)
+    for word in extracted.literal_words:
+        for type_id, _ in usable:
+            if _same_type(word, type_id):
+                return type_id
+    return None
+
+
+def target_questions(skill: str, candidates: Sequence[tuple[str, str]],
+                     extracted: Extracted) -> Questions | None:
+    """Build the target-resolution request, or None when a literal type already resolves it."""
+    if skill not in {"hit", "mine", "give"}:
+        return None
+    if _target_literal(skill, candidates, extracted) is not None:
+        return None
+    valid = list(_usable_candidates(skill, candidates))
+    if not valid and skill != "hit":
+        return None
+    keys = {f"t{index:03d}": type_id for index, (type_id, _) in enumerate(valid, 1)}
+    criteria = {key: description for key, (type_id, description) in zip(keys, valid, strict=True)}
+    if skill == "hit":
+        criteria["any"] = "The nearest entity, any type."
+    criteria["other"] = "None of the above."
+    thing = {"hit": "entity type to hit", "mine": "block type to mine", "give": "item type to give"}[skill]
+    questions = {
+        "target": _choice(f"Choose the {thing} requested by the input.", criteria),
+    }
+    return Questions(extracted.sentence, questions, target_keys=keys, purpose="target", skill=skill)
+
+
+def _probability(value: object) -> float:
+    if type(value) not in {int, float} or not math.isfinite(value) or not 0 <= value <= 1:
+        raise _BadAnswer
+    return float(value)
+
+
+def _read_answer(key: str, question: Mapping[str, Any], answer: object) -> _ReadAnswer:
+    if not isinstance(answer, Mapping) or answer.get("type") != question.get("type"):
+        raise _BadAnswer
+    confidence = _probability(answer.get("confidence"))
+    if question.get("type") == "noul":
+        return _ReadAnswer(key, "noul", None, _probability(answer.get("noul")), confidence, ())
+    if question.get("type") != "choice" or not isinstance(question.get("criteria"), Mapping):
+        raise _BadAnswer
+    options = {str(option) for option in question["criteria"]}
+    choice = answer.get("choice")
+    probabilities = answer.get("probabilities")
+    if not isinstance(choice, str) or choice not in options or not isinstance(probabilities, Mapping):
+        raise _BadAnswer
+    if set(probabilities) != options:
+        raise _BadAnswer
+    values = tuple((str(option), _probability(probabilities[option])) for option in probabilities)
+    return _ReadAnswer(key, "choice", choice, None, confidence, values)
+
+
+def _read_answers(bound: Answers) -> dict[str, _ReadAnswer]:
+    if not isinstance(bound.response, Mapping) or not isinstance(bound.response.get("answers"), Mapping):
+        raise _BadAnswer
+    offered = bound.response["answers"]
+    read = {}
+    for key, question in bound.questions.questions.items():
+        if key not in offered:
+            raise _BadAnswer
+        read[key] = _read_answer(key, question, offered[key])
+    return read
+
+
+def _coerce_answers(value: object, fallback: Questions | None = None) -> Answers:
+    if isinstance(value, Answers):
+        return value
+    if (isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], Questions)
+            and isinstance(value[1], Mapping)):
+        return Answers(value[0], value[1])
+    if fallback is not None and isinstance(value, Mapping):
+        return Answers(fallback, value)
+    raise _BadAnswer
+
+
+def _selected(answer: _ReadAnswer, overrides: Mapping[str, str]) -> str | None:
+    return overrides.get(answer.key, answer.choice)
+
+
+def _option_probability(answer: _ReadAnswer, option: str) -> float:
+    return next((probability for key, probability in answer.probabilities if key == option), 0.0)
+
+
+def _contribution(answer: _ReadAnswer, overrides: Mapping[str, str]) -> float:
+    if answer.kind == "noul":
+        return answer.noul if answer.noul is not None else 0.0
+    selected = _selected(answer, overrides)
+    if selected != answer.choice and selected is not None:
+        return _option_probability(answer, selected)
+    return answer.confidence
+
+
+def _check_first(extracted: Extracted, bound: Answers) -> None:
+    if bound.questions != first_questions(extracted, extracted.bots):
+        raise _BadAnswer
+    if "scope" not in bound.questions.questions or "skill" not in bound.questions.questions:
+        raise _BadAnswer
+
+
+def _check_second(extracted: Extracted, skill: str, bound: Answers) -> None:
+    questions = bound.questions
+    if questions.purpose != "target" or questions.input != extracted.sentence or questions.skill != skill:
+        raise _BadAnswer
+    if set(questions.questions) != {"target"}:
+        raise _BadAnswer
+    criteria = questions.questions["target"].get("criteria")
+    if not isinstance(criteria, Mapping):
+        raise _BadAnswer
+    expected = set(questions.target_keys) | {"other"} | ({"any"} if skill == "hit" else set())
+    if set(criteria) != expected or any(not _valid_type(type_id) for type_id in questions.target_keys.values()):
+        raise _BadAnswer
+
+
+def _number_roles(extracted: Extracted, first: Answers, read: Mapping[str, _ReadAnswer],
+                  overrides: Mapping[str, str]) -> tuple[list[NumberMention], list[NumberMention]]:
+    roles: dict[int, Role] = {}
+    for index, number in enumerate(extracted.numbers):
+        if number.role is not None:
+            roles[index] = number.role
+    for key, index in first.questions.number_keys.items():
+        if index >= len(extracted.numbers) or key not in read:
+            raise _BadAnswer
+        role = _selected(read[key], overrides)
+        if role == "count":
+            roles[index] = "count"
+        elif role == "every":
+            roles[index] = "every"
+    counts = [extracted.numbers[index] for index, role in sorted(roles.items()) if role == "count"]
+    everys = [extracted.numbers[index] for index, role in sorted(roles.items()) if role == "every"]
+    return counts, everys
+
+
+def _target(extracted: Extracted, skill: str, candidates: Sequence[tuple[str, str]], second: Answers | None,
+            second_read: Mapping[str, _ReadAnswer], overrides: Mapping[str, str]) -> tuple[str | None, str | None]:
+    if second is None:
+        target = _target_literal(skill, candidates, extracted)
+        if target is None:
+            return None, "no_target"
+    else:
+        answer = second_read["target"]
+        selected = _selected(answer, overrides)
+        if selected == "other":
+            return None, "no_target"
+        if skill == "hit" and selected == "any":
+            return None, None
+        if selected not in second.questions.target_keys:
+            raise _BadAnswer
+        target = second.questions.target_keys[selected]
+    if target is None:
+        return None, "no_target" if skill in {"mine", "give"} else None
+    if not _valid_type(target) or (skill == "give" and target.lower() in NOT_ITEMS):
+        return None, "no_target"
+    return target, None
+
+
+def _contributions(first: Answers, read: Mapping[str, _ReadAnswer], second: Answers | None,
+                   second_read: Mapping[str, _ReadAnswer], overrides: Mapping[str, str]) -> dict[str, float]:
+    values = {}
+    for key in first.questions.questions:
+        values[key] = _contribution(read[key], overrides)
+    if second is not None:
+        values["target"] = _contribution(second_read["target"], overrides)
+    return values
+
+
+def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _ReadAnswer],
+                second: Answers | None, second_read: Mapping[str, _ReadAnswer],
+                overrides: Mapping[str, str], candidates: Sequence[tuple[str, str]]) -> _Built:
+    def finish(outcome: Plan | Refusal) -> _Built:
+        answers = dict(first_read)
+        if second is not None:
+            answers["target"] = second_read["target"]
+        return _Built(outcome, _contributions(first, first_read, second, second_read, overrides), answers)
+
+    scope = first_read["scope"]
+    if scope.noul is None:
+        raise _BadAnswer
+    if scope.noul < 0.5:
+        return finish(Refusal("out_of_scope"))
+    skill = _selected(first_read["skill"], overrides)
+    if skill == "other":
+        return finish(Refusal("no_skill"))
+    if skill not in SKILLS:
+        raise _BadAnswer
+    if extracted.bot is not None:
+        bot = extracted.bot
+    else:
+        chosen = _selected(first_read["bot"], overrides)
+        if chosen == "other":
+            return finish(Refusal("no_bot"))
+        if chosen not in first.questions.bot_keys:
+            raise _BadAnswer
+        bot = first.questions.bot_keys[chosen]
+
+    if skill in {"stop", "come"}:
+        confidence = min(_contributions(first, first_read, None, {}, overrides).values())
+        return finish(Plan(bot, skill, None, None, None, skill, confidence))
+
+    counts, everys = _number_roles(extracted, first, first_read, overrides)
+    if len(counts) > 1:
+        return finish(Refusal("ambiguous_count"))
+    if len(everys) > 1:
+        return finish(Refusal("ambiguous_every"))
+
+    count = counts[0].scaled_value if counts else None
+    every = everys[0].scaled_value if everys else None
+    if skill == "hit":
+        if count is not None and not 1 <= count <= 1000:
+            return finish(Refusal("invalid_number"))
+        if every is not None:
+            if count is None:
+                return finish(Refusal("every_without_count"))
+            if not 1 <= every <= 1200:
+                return finish(Refusal("invalid_number"))
+    else:
+        if every is not None:
+            return finish(Refusal("unsupported_every"))
+        maximum = 1000 if skill == "mine" else 10455
+        if count is not None and not 1 <= count <= maximum:
+            return finish(Refusal("invalid_number"))
+        count = 1 if count is None else count
+    target, problem = _target(extracted, skill, candidates, second, second_read, overrides)
+    if problem is not None:
+        return finish(Refusal(problem))
+    if skill == "hit":
+        parts = ["hit"]
+        if target is not None:
+            parts.append(target)
+        if count is not None:
+            parts.append(str(count))
+        if every is not None:
+            parts.append(str(every))
+    else:
+        if target is None:
+            return finish(Refusal("no_target"))
+        parts = [skill, target]
+        if count != 1:
+            parts.append(str(count))
+    contributions = _contributions(first, first_read, second, second_read, overrides)
+    confidence = min(contributions.values())
+    return finish(Plan(bot, skill, target, count, every, " ".join(parts), confidence))
+
+
+def _second_if_valid(extracted: Extracted, skill: str, value: object) -> tuple[Answers, dict[str, _ReadAnswer]] | None:
+    if value is None:
+        return None
+    bound = _coerce_answers(value)
+    _check_second(extracted, skill, bound)
+    return bound, _read_answers(bound)
+
+
+def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: AnswerInput | None,
+              *, threshold: float, candidates: Sequence[tuple[str, str]] | None = None,
+              ) -> Plan | Candidates | Refusal:
+    """Interpret bound Decisions responses as one validated chain step, alternatives, or a refusal.
+
+    Synthetic target keys cannot be read from a bare response, so pass ``Questions.read(response)``
+    (or a ``(questions, response)`` tuple). A bare first response dict is accepted because the first
+    questions are deterministic from ``extracted``. When no target request was needed, pass the same
+    target candidates supplied to ``target_questions`` so direct literal resolution agrees.
+    """
+    if extracted.refusal is not None:
+        return Refusal(extracted.refusal)
+    target_candidates = () if candidates is None else tuple(candidates)
+    try:
+        first = _coerce_answers(first_answers, first_questions(extracted, extracted.bots))
+        _check_first(extracted, first)
+        first_read = _read_answers(first)
+        skill_answer = first_read.get("skill")
+        if skill_answer is None or skill_answer.choice not in {*SKILLS, "other"}:
+            raise _BadAnswer
+        second_pair = None
+        if skill_answer.choice in {"hit", "mine", "give"}:
+            second_pair = _second_if_valid(extracted, skill_answer.choice, second_answers)
+        second, second_read = second_pair if second_pair is not None else (None, {})
+        built = _build_plan(extracted, first, first_read, second, second_read, {}, target_candidates)
+    except (KeyError, TypeError, ValueError, _BadAnswer):
+        return Refusal("bad_answer")
+    if isinstance(built.outcome, Refusal):
+        return built.outcome
+    best = built.outcome
+    if best.confidence >= threshold:
+        return best
+
+    least = min(built.contributions, key=lambda key: built.contributions[key])
+    answer = built.answers[least]
+    plans = [best]
+    seen = {(best.bot, best.skill, best.target, best.count, best.every, best.step)}
+    if answer.kind == "choice":
+        ranked = sorted(answer.probabilities, key=lambda item: (-item[1], item[0]))
+        for option, _ in ranked[1:3]:
+            if len(plans) >= 3:
+                break
+            if option == "other" or option == answer.choice:
+                continue
+            if least == "skill" and option in TARGET_SKILLS and option != best.skill:
+                continue
+            try:
+                variant = _build_plan(extracted, first, first_read, second, second_read,
+                                      {least: option}, target_candidates)
+            except (KeyError, TypeError, ValueError, _BadAnswer):
+                continue
+            if isinstance(variant.outcome, Refusal):
+                continue
+            key = (variant.outcome.bot, variant.outcome.skill, variant.outcome.target,
+                   variant.outcome.count, variant.outcome.every, variant.outcome.step)
+            if key not in seen:
+                seen.add(key)
+                plans.append(variant.outcome)
+    return Candidates(tuple(plans), best.confidence)
+
+
+def command(plan: Plan) -> str:
+    """The one-chain-step `/botscript` command for a plan, quoted as shlex reads it."""
+    bot = plan.bot
+    if not bot or any(character.isspace() or character in "\"'\\" for character in bot):
+        bot = '"' + bot.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return f'/botscript run chain {bot} "{plan.step}"'

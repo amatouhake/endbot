@@ -11,7 +11,7 @@
 --   come                         [来て]      teleport to you (walking is not built yet)
 --   hit [entity] [count] [every] [殴って]    attack the nearest entity of that type (default: nearest);
 --                                            without count it keeps attacking, so it must be the last step
---   mine <block> [count]         [掘って]    break that many blocks of a type (default 1)
+--   mine <block> [count]         [掘って]    break that many blocks of a type (default 1) with the best tool
 --   give <item> [count]          [渡して]    come to you, then drop that many of the item (default 1)
 local a = params {
     param.bot "bot",
@@ -179,7 +179,9 @@ function skills.hit(b, step)
 end
 
 function skills.mine(b, step)
-    local r = if step.count == nil then b:destroy(step.name) else b:destroy(step.name, {count = step.count})
+    -- The best tool the Bot carries for each block, as `destroy ... tool best`.
+    local r = if step.count == nil then b:destroy(step.name, {tool = "best"})
+        else b:destroy(step.name, {count = step.count, tool = "best"})
     if not r.ok then return false, r.reason end
     if r.job == nil then return true end
     local w = await(r.job, 600 + (step.count or 1) * 300)

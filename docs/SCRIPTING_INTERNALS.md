@@ -64,8 +64,9 @@ is gated by the controller role instead (`Principal` in `core/src/endbot_core/pr
   built-in, Bot identity) is kept, so a run accepted earlier that reaches its first request later (even
   after the newer one ended) is cancelled instead. The old run's cleanup is ownership-aware, so it never
   undoes inputs the new run already started.
-- Known gap: mining waits have no job id (`_wait_mining` watches the Bot's current mining), so a `mine` step waits for
-  a newer `destroy` started by someone else. Fixing it means carrying the mining loop id into the script job. Skills are table entries, so a later decision model can produce the same step text.
+- A `mine` step sends `destroy ... tool best` and waits on that destroy's own mining job id, so a newer `destroy`
+  started by someone else ends the step as replaced instead of satisfying it. Skills are table entries, so a later
+  decision model can produce the same step text.
 
 ### Names and storage
 

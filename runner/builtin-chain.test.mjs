@@ -54,7 +54,7 @@ test('runs every step in order, waiting for each one to end', async () => {
   assert.deepEqual(fake.calls, [
     ['tp', { target: 'me' }], ['wait', 'tp'],
     ['attack', { target: '@zombie', count: 3 }], ['wait', 'attack'],
-    ['destroy', { type: 'minecraft:oak_log', count: 10 }], ['wait', 'mining'],
+    ['destroy', { type: 'minecraft:oak_log', count: 10, tool: 'best' }], ['wait', 'mining'],
     ['tp', { target: 'me' }], ['wait', 'tp'], ['inventory', {}],
     ['drop', { selector: 'minecraft:oak_log', count: 10 }],
     ['stop', {}],
@@ -69,7 +69,7 @@ test('Japanese skill names, new lines and defaults', async () => {
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
     ['tp', { target: 'me' }],
-    ['destroy', { type: 'minecraft:stone' }],
+    ['destroy', { type: 'minecraft:stone', tool: 'best' }],
     ['attack', { target: '@nearest', count: 2, interval: 10 }],
     ['tp', { target: 'me' }], ['inventory', {}], ['drop', { selector: 'minecraft:cobblestone', count: 1 }],
   ]);
@@ -140,7 +140,7 @@ test('types are namespaced, so a type is never read as a command word', async ()
   const run = startRun(source, { bot: 'Alice', steps: 'mine once; mine Continuous 2' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
-    ['destroy', { type: 'minecraft:once' }], ['destroy', { type: 'minecraft:continuous', count: 2 }],
+    ['destroy', { type: 'minecraft:once', tool: 'best' }], ['destroy', { type: 'minecraft:continuous', count: 2, tool: 'best' }],
   ]);
 });
 

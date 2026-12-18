@@ -272,7 +272,7 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `stop` | `止まって` `止まれ` `止めて` | Stops the bot's continuing inputs | at once |
 | `come` | `来て` `こっち来て` | Teleports to whoever started the run (`tp me`) | it arrived |
 | `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
-| `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1) | `count` blocks |
+| `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best` | `count` blocks |
 | `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer gives nothing | dropped |
 
 - The whole text is checked before the bot moves: an unknown skill or a bad count names the step and runs nothing.

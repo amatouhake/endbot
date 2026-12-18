@@ -4,11 +4,24 @@
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const serializerModulePath = require.resolve('bedrock-protocol/src/transforms/serializer.js')
-const serializerRequire = createRequire(serializerModulePath)
-const protodef = serializerRequire('protodef')
-const { Serializer } = protodef
-const { CompiledProtodef, ProtoDefCompiler } = protodef.Compiler
+// Resolved on first use, so the runtime still starts (and reports the problem) when the
+// dependencies are missing, as it did when bedrock-protocol was imported lazily.
+let serializerModulePath
+let serializerRequire
+let Serializer
+let CompiledProtodef
+let ProtoDefCompiler
+
+function resolveDependencies () {
+  if (serializerModulePath) return
+  const modulePath = require.resolve('bedrock-protocol/src/transforms/serializer.js')
+  const fromSerializer = createRequire(modulePath)
+  const protodef = fromSerializer('protodef')
+  ;({ Serializer } = protodef)
+  ;({ CompiledProtodef, ProtoDefCompiler } = protodef.Compiler)
+  serializerRequire = fromSerializer
+  serializerModulePath = modulePath
+}
 
 const generatedSources = new Map()
 const pregeneratedProtocols = new Map()
@@ -116,6 +129,7 @@ function createIndependentDeserializer (version) {
 // be replaced before the bedrock-protocol entry point is required.
 function installSerializerCompilation () {
   if (serializerModule) return serializerModule
+  resolveDependencies()
   serializerModule = require(serializerModulePath)
   originalCreateProtocol = serializerModule.createProtocol
   originalCreateDeserializer = serializerModule.createDeserializer

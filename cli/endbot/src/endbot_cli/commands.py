@@ -29,7 +29,7 @@ from endbot_cli.configgen import (
     uses_lan_discovery,
 )
 from endbot_cli.controllers import ControllersError, load_controllers, remove_binding, save_controllers
-from endbot_cli.doctor import FAIL, DoctorContext, check_local_bot_auth, run_doctor
+from endbot_cli.doctor import FAIL, DoctorContext, check_local_bot_auth, local_web_origin, run_doctor
 from endbot_cli.instance import InstancePaths
 from endbot_cli.instance_lock import uses_instance_lock
 from endbot_cli.netcheck import lan_discovery_port_problem
@@ -222,6 +222,10 @@ def run_start(
     problem = lan_port_check() if uses_lan_discovery(config) and lan_port_check is not None else None
     if problem is not None:
         return _fail(f"FAIL start: {problem}")
+
+    web_failed = any(result.name == "web" and result.status == FAIL for result in results)
+    if config.web.enabled and config.web.local and not web_failed:
+        _print(f"Web UI: {local_web_origin(config.web.local_port)}")
     if install_signal_handlers:
         _install_signal_handlers(supervisor)
     return supervisor.run()
@@ -346,6 +350,9 @@ def run_web_deploy(paths: InstancePaths, *, environ: Mapping[str, str] | None = 
     from endbot_cli.webdeploy import deploy, read_token
 
     try:
+        if load_config(paths.endbot_toml).web.local:
+            return _fail("FAIL web deploy: [web] local = true serves the web on this PC; "
+                         "set local = false to use Cloudflare")
         token = read_token(os.environ if environ is None else environ)
         return 0 if deploy(paths, token=token, report=_print, request=_web_operator_request(paths), **options) else 1
     except KeyboardInterrupt:

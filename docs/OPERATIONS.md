@@ -541,10 +541,12 @@ chat = false
 | Setting | Default | Effect | Applies |
 | --- | --- | --- | --- |
 | `enabled` | `false` | Turns the web on. Also keeps endbotd running when BDS exits ([with the web enabled](#with-the-web-enabled)). | Next start |
-| `origin` | empty | `https://host`, normally written by `endbot web deploy`. With it set, `/botweb link` issues codes and the outbound link opens when `state/secrets/web-link.key` exists. | Next start |
-| `display-name` | empty | Shown on the sign-in page, at most 64 printable characters. It is the one thing of yours Cloudflare keeps. | Next start |
+| `local` | `false` | Localhost mode: endbotd serves the web only on this PC instead of using Cloudflare ([WEB.md](WEB.md#localhost-mode)). | Next start |
+| `local-port` | `19144` | The loopback TCP port for localhost mode; it must differ from the runtime control port and the endbotd link port. | Next start |
+| `origin` | empty | `https://host`, normally written by `endbot web deploy`. With it set in Cloudflare mode, `/botweb link` issues codes and the outbound link opens when `state/secrets/web-link.key` exists. | Next start |
+| `display-name` | empty | Shown on the sign-in page, at most 64 printable characters. In Cloudflare mode it is the one thing of yours Cloudflare keeps. | Next start |
 | `account-id`, `worker-name` | empty | Written by `endbot web deploy`; not secret | Written by `endbot web deploy` |
-| `[web.trusted-site]` | absent | The optional trusted site ([WEB.md P12](WEB.md#p12-trusted-external-site-optional-off-by-default)); `endbot doctor` checks it | Next start |
+| `[web.trusted-site]` | absent | The optional trusted site ([WEB.md P12](WEB.md#p12-trusted-external-site-optional-off-by-default)); `endbot doctor` checks it. Ignored in localhost mode. | Next start |
 
 ### Bot limits
 

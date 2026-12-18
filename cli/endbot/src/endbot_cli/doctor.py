@@ -29,6 +29,7 @@ from endbot_cli.controllers import ControllersError, ControllerState, load_contr
 from endbot_cli.instance import InstancePaths
 from endbot_cli.leveldat import LevelDatError, parse_level_dat
 from endbot_cli.lock import LockData, LockError, bds_versions_match, load_lock
+from endbot_cli.netcheck import loopback_tcp_port_problem
 from endbot_cli.properties import (
     PreflightError,
     direct_signalling_bind_problem,
@@ -394,11 +395,103 @@ def check_local_bot_auth(server: Path, paths: InstancePaths) -> CheckResult:
 _WEB_ORIGIN = re.compile(r"(https://[a-z0-9.-]+(:(?!443$)[0-9]{1,5})?|http://localhost(:(?!80$)[0-9]{1,5})?)")
 
 
-def check_web(context: DoctorContext, config: EndbotConfig, paths: InstancePaths) -> CheckResult:
-    """Origin configured, link key present and, with --live, whether endbotd reports the link up (docs/WEB.md)."""
+def local_web_origin(port: int) -> str:
+    return "http://localhost" if port == 80 else f"http://localhost:{port}"
+
+
+def _saved_controller_rows(config: EndbotConfig, paths: InstancePaths, state: ControllerState,
+                           server: Path | None) -> list[dict]:
+    """The offline effective-controller rows: the saved configuration the next endbotd start applies."""
+
+    from endbot_cli.controller_status import load_policy, saved_report
+
+    policy = load_policy(paths.state_controllers.parent / "controller-policy.json")
+    legacy = {}
+    if server is not None:
+        error, document = _load_plugin_config(server)
+        if error is not None:
+            raise ControllersError("cannot read legacy authorization from plugin config")
+        if document is not None:
+            legacy = document.get("authorization", {})
+    return saved_report(config.controllers.gamertags, state, policy, legacy)
+
+
+def _local_web_bundle_check(paths: InstancePaths) -> tuple[str, str]:
+    """Resolve the bundle exactly as endbotd does; an unavailable resolver is a limitation of this CLI."""
+
+    bundle_directory = None
+    error, document = _load_endbotd_config(paths)
+    if error is None and isinstance(document, dict) and isinstance(document.get("web"), dict):
+        configured = document["web"].get("bundle-directory")
+        if isinstance(configured, str) and configured:
+            bundle_directory = configured
+    try:
+        from endbotd.web_assets import WebBundleError, resolve_bundle
+    except (ImportError, OSError) as error:
+        return WARN, f"the web bundle cannot be checked because endbotd.web_assets cannot be imported ({error})"
+    try:
+        resolve_bundle(paths.state_generated, bundle_directory)
+    except WebBundleError as error:
+        return FAIL, str(error)
+    return PASS, "the web bundle resolves"
+
+
+def _local_web_access_check(config: EndbotConfig, paths: InstancePaths, server: Path | None) -> tuple[str, str]:
+    try:
+        state = load_controllers(paths.state_controllers)
+        rows = _saved_controller_rows(config, paths, state, server)
+    except (ControllersError, OSError, ValueError, TypeError, KeyError) as error:
+        return WARN, f"controllers cannot be checked offline: {error}"
+    able = [row for row in rows if row["state"] in ("allowed", "conditional")]
+    if able:
+        count = f"{len(able)} controller{'s' if len(able) != 1 else ''}"
+        return PASS, f"{count} can sign in with the saved configuration"
+    return WARN, "no controller can sign in with the saved configuration for next start"
+
+
+def _check_local_web(context: DoctorContext, config: EndbotConfig, paths: InstancePaths,
+                     server: Path | None) -> CheckResult:
+    """Offline localhost-mode checks, then the listener itself with --live."""
+
+    name = "web"
+    origin = local_web_origin(config.web.local_port)
+    findings: list[tuple[str, str]] = []
+
+    from endbot_cli.runstate import RUNNING, inspect_supervisor
+
+    if inspect_supervisor(paths.state_run).status == RUNNING:
+        findings.append((PASS, "the port check is skipped while Endbot is running"))
+    else:
+        problem = loopback_tcp_port_problem(config.web.local_port)
+        findings.append((FAIL, problem) if problem else (PASS, "the local port is free"))
+    findings.append(_local_web_bundle_check(paths))
+    findings.append(_local_web_access_check(config, paths, server))
+
+    problems = [(status, message) for status, message in findings if status in (WARN, FAIL)]
+    if problems:
+        status = FAIL if any(item[0] == FAIL for item in problems) else WARN
+        return CheckResult(status, name, f"{origin}: " + "; ".join(message for _status, message in problems))
+    if not context.live:
+        details = "; ".join(message for _status, message in findings)
+        return CheckResult(PASS, name, f"{origin}: {details}; `endbot doctor --live` checks the listener")
+
+    from endbot_cli.endbotd_client import EndbotdError, web_request
+
+    try:
+        result = web_request(paths.state_run, paths.endbotd_token, config.endbotd.link_port, "status", timeout=5)
+    except (OSError, EndbotdError) as error:
+        return CheckResult(WARN, name, f"cannot ask endbotd about the local web: {error}")
+    return CheckResult(PASS if result.get("linked") else FAIL, name, result["messages"][0])
+
+
+def check_web(context: DoctorContext, config: EndbotConfig, paths: InstancePaths,
+              server: Path | None = None) -> CheckResult:
+    """Cloudflare settings or localhost offline checks, then endbotd's web state with --live (docs/WEB.md)."""
     name = "web"
     if not config.web.enabled:
         return CheckResult(SKIP, name, "the web is off")
+    if config.web.local:
+        return _check_local_web(context, config, paths, server)
     if not config.web.origin:
         return CheckResult(WARN, name, "[web] enabled but no origin; run `endbot web deploy`")
     if not _WEB_ORIGIN.fullmatch(config.web.origin):
@@ -426,6 +519,8 @@ def check_trusted_site(config: EndbotConfig, paths: InstancePaths) -> CheckResul
     site = config.web.trusted_site
     if not site or site.get("enabled") is not True:
         return CheckResult(SKIP, name, "the trusted site is off")
+    if config.web.local:
+        return CheckResult(WARN, name, "the trusted site is ignored in localhost mode")
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
@@ -1198,7 +1293,6 @@ def check_controllers(config: EndbotConfig, state: ControllerState) -> list[Chec
 
 
 def check_effective_controllers(context, config, state, server) -> list[CheckResult]:
-    from endbot_cli.controller_status import load_policy, saved_report
     from endbot_cli.endbotd_client import controllers_request
     from endbot_cli.runstate import RUNNING, inspect_supervisor
 
@@ -1212,15 +1306,7 @@ def check_effective_controllers(context, config, state, server) -> list[CheckRes
                 return [CheckResult(FAIL, name, "; ".join(result["messages"]))]
             rows = result["entries"]
         else:
-            policy = load_policy(context.paths.state_controllers.parent / "controller-policy.json")
-            legacy = {}
-            if server is not None:
-                error, document = _load_plugin_config(server)
-                if error is not None:
-                    raise ControllersError("cannot read legacy authorization from plugin config")
-                if document is not None:
-                    legacy = document.get("authorization", {})
-            rows = saved_report(config.controllers.gamertags, state, policy, legacy)
+            rows = _saved_controller_rows(config, context.paths, state, server)
         source = "live" if live else "saved configuration for next start"
         if not rows:
             return [CheckResult(WARN, name, f"{source}: no player controllers; server console is authorized")]
@@ -1336,7 +1422,7 @@ def run_doctor(context: DoctorContext) -> list[CheckResult]:
         results.append(CheckResult(SKIP, "endbotd-config", "endbot.toml is invalid"))
     else:
         results.append(check_endbotd_config(config, paths))
-        results.append(check_web(context, config, paths))
+        results.append(check_web(context, config, paths, server))
         results.append(check_trusted_site(config, paths))
     results.append(check_endbotd_link(paths))
 

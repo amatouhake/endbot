@@ -3,6 +3,8 @@
 The web lets your controllers sign in from a phone or a PC to see the server, edit scripts and control Bots. It runs as
 a Cloudflare Worker in **your own** Cloudflare account, and your server PC opens no inbound port.
 
+If you have no Cloudflare account and only need the page on the server PC itself, use [localhost mode](WEB.md#localhost-mode) instead.
+
 The design and its reasons are in [WEB.md](WEB.md), the security boundary in [SECURITY.md](SECURITY.md#the-web), and
 what was checked on Cloudflare in [COMPATIBILITY.md](COMPATIBILITY.md#web). If Cloudflare behaves differently from what
 is written here, trust what you see and report it.

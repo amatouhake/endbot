@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import socket
 import socketserver
+import sys
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import fakenbt
-from fakeinstance import build_instance, generate_key_pem, write_endbot_toml, write_endstone_toml
+from fakeinstance import build_instance, free_port, generate_key_pem, write_endbot_toml, write_endstone_toml
 
 from endbot_cli.doctor import FAIL, PASS, SKIP, WARN, DoctorContext, exit_code, run_doctor
 from endbot_cli.instance import InstancePaths
@@ -216,6 +220,67 @@ class WebTests(DoctorTestCase):
         with open(self.paths.endbot_toml, "a", encoding="utf-8") as stream:
             stream.write(f"\n[web]\n{text}\n")
 
+    def enable_local(self, port: int, extra: str = "") -> None:
+        self.enable(f"enabled = true\nlocal = true\nlocal-port = {port}\n{extra}")
+
+    @staticmethod
+    def local_port() -> int:
+        port = free_port()
+        while port in (19142, 19143):
+            port = free_port()
+        return port
+
+    def held_local_port(self) -> tuple[socket.socket, int]:
+        while True:
+            holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            holder.bind(("127.0.0.1", 0))
+            port = holder.getsockname()[1]
+            if port not in (19142, 19143):
+                holder.listen()
+                self.addCleanup(holder.close)
+                return holder, port
+            holder.close()
+
+    def bind_controller(self) -> None:
+        self.paths.state_controllers.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "bindings": [
+                        {
+                            "gamertag": "ExampleTag",
+                            "xuid": "2535412345678901",
+                            "uuid": "11111111-2222-4333-8444-555555555555",
+                            "boundAt": "2026-09-19T00:00:00Z",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    @contextlib.contextmanager
+    def bundle_resolver(self, error: str | None = None):
+        calls = []
+        package = types.ModuleType("endbotd")
+        package.__path__ = []
+        module = types.ModuleType("endbotd.web_assets")
+
+        class WebBundleError(RuntimeError):
+            pass
+
+        def resolve_bundle(config_dir: Path, bundle_directory=None) -> Path:
+            calls.append((config_dir, bundle_directory))
+            if error is not None:
+                raise WebBundleError(error)
+            return self.root / "web-bundle"
+
+        module.WebBundleError = WebBundleError
+        module.resolve_bundle = resolve_bundle
+        package.web_assets = module
+        with patch.dict(sys.modules, {"endbotd": package, "endbotd.web_assets": module}):
+            yield calls
+
     def test_skipped_when_off(self) -> None:
         self.assertEqual(self.status_of(self.doctor(), "web"), SKIP)
 
@@ -228,6 +293,79 @@ class WebTests(DoctorTestCase):
         self.assertEqual(self.status_of(self.doctor(), "web"), FAIL)
         (self.paths.state_secrets / "web-link.key").write_text("x", encoding="utf-8")
         self.assertEqual(self.status_of(self.doctor(), "web"), PASS)
+
+    def test_localhost_mode_reports_the_url_and_passes_offline_checks_without_cloudflare(self) -> None:
+        port = self.local_port()
+        self.enable_local(port)
+        self.bind_controller()
+        with self.bundle_resolver() as calls:
+            results = self.doctor()
+        self.assertEqual(self.status_of(results, "web"), PASS)
+        message = self.messages_of(results, "web")[0]
+        self.assertIn(f"http://localhost:{port}", message)
+        self.assertIn("local port is free", message)
+        self.assertIn("web bundle resolves", message)
+        self.assertIn("1 controller can sign in", message)
+        self.assertEqual(calls, [(self.paths.state_generated, None)])
+        self.assertFalse((self.paths.state_secrets / "web-link.key").exists())
+
+    def test_localhost_mode_fails_when_the_port_is_held(self) -> None:
+        _holder, port = self.held_local_port()
+        self.enable_local(port)
+        self.bind_controller()
+        with self.bundle_resolver():
+            results = self.doctor()
+        self.assertEqual(self.status_of(results, "web"), FAIL)
+        message = self.messages_of(results, "web")[0]
+        self.assertIn(f"http://localhost:{port}", message)
+        self.assertIn(f"TCP {port} on 127.0.0.1 is already in use", message)
+
+    def test_localhost_mode_skips_the_port_probe_while_endbot_is_running(self) -> None:
+        _holder, port = self.held_local_port()
+        self.enable_local(port)
+        self.bind_controller()
+        self.paths.state_run.mkdir(parents=True, exist_ok=True)
+        (self.paths.state_run / "supervisor.pid").write_text(str(os.getpid()), encoding="utf-8")
+        with self.bundle_resolver():
+            results = self.doctor()
+        self.assertEqual(self.status_of(results, "web"), PASS)
+        self.assertIn("port check is skipped while Endbot is running", self.messages_of(results, "web")[0])
+
+    def test_localhost_mode_fails_when_the_bundle_does_not_resolve(self) -> None:
+        self.enable_local(self.local_port())
+        self.bind_controller()
+        self.paths.state_generated.mkdir(parents=True, exist_ok=True)
+        (self.paths.state_generated / "endbotd.toml").write_text(
+            "[web]\nbundle-directory = 'configured'\n", encoding="utf-8"
+        )
+        with self.bundle_resolver(error="configured bundle has no manifest.json") as calls:
+            results = self.doctor()
+        self.assertEqual(self.status_of(results, "web"), FAIL)
+        self.assertIn("configured bundle has no manifest.json", self.messages_of(results, "web")[0])
+        self.assertEqual(calls, [(self.paths.state_generated, "configured")])
+
+    def test_localhost_mode_warns_when_no_controller_can_sign_in(self) -> None:
+        self.enable_local(self.local_port())
+        with self.bundle_resolver():
+            results = self.doctor()
+        self.assertEqual(self.status_of(results, "web"), WARN)
+        self.assertIn("no controller can sign in", self.messages_of(results, "web")[0])
+
+    def test_localhost_mode_live_reports_the_local_listener(self) -> None:
+        port = self.local_port()
+        self.enable_local(port)
+        self.bind_controller()
+        status = {"linked": True, "messages": [f"Local web is listening at http://localhost:{port}"]}
+        with self.bundle_resolver(), patch("endbot_cli.endbotd_client.web_request", return_value=status):
+            results = self.doctor(live=True)
+        self.assertEqual(self.status_of(results, "web"), PASS)
+        self.assertEqual(self.messages_of(results, "web")[0], status["messages"][0])
+
+    def test_localhost_mode_warns_that_a_trusted_site_is_ignored(self) -> None:
+        self.enable_local(self.local_port(), extra="[web.trusted-site]\nenabled = true\n")
+        results = self.doctor()
+        self.assertEqual(self.status_of(results, "web-trusted-site"), WARN)
+        self.assertIn("ignored in localhost mode", self.messages_of(results, "web-trusted-site")[0])
 
 
 class TrustedSiteTests(DoctorTestCase):

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 from collections.abc import Callable
 
 NETHERNET_DISCOVERY_PORT = 7551
@@ -72,6 +73,26 @@ def _problem(port: int, detail: str) -> str:
         "usually Minecraft with a world open to LAN on this machine, is holding it, so BDS could not answer "
         "discovery and Bots could never join. Close that world (or stop that program) and run `endbot start` again"
     )
+
+
+def loopback_tcp_port_problem(port: int, host: str = "127.0.0.1") -> str | None:
+    """Return a problem description when a TCP listener cannot own ``host``:``port``."""
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        elif os.name == "posix" and sys.platform != "cygwin":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind((host, port))
+    except OSError as error:
+        return (
+            f"TCP {port} on {host} is already in use (errno {error.errno}); close the program holding it "
+            "or choose another local-port"
+        )
+    finally:
+        probe.close()
+    return None
 
 
 def lan_discovery_port_problem(

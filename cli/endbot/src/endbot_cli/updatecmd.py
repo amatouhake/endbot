@@ -440,6 +440,10 @@ def _redeploy_web(
     web_deploy: Callable[[Path, Path, str], int],
 ) -> None:
     web = load_config(paths.endbot_toml).web
+    if web.enabled and web.local:
+        _print("update: web: localhost mode is on; endbotd serves the new bundle itself after restart, "
+               "so the Worker redeploy is skipped")
+        return
     if not (web.enabled and web.origin and web.account_id):
         return
     if not (paths.root / "app" / version / "web" / "manifest.json").is_file():

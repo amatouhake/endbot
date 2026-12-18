@@ -149,12 +149,15 @@ class EndbotService:
         self.authority = Authority.from_config(self.link.presence, config.authorization, config.base, log=self._log)
         for gamertag in self.authority.controllers.pending():
             self._log("info", f"Controller {gamertag} is pending; it binds on its first Xbox-authenticated join.")
-        self.web = WebService(config.web, config.stores_directory, self.authority, base=config.base, log=self._log)
+        self.web = WebService(config.web, config.stores_directory, self.authority, base=config.base, log=self._log,
+                              local_port=config.web_local_port)
         self.web.on_passkey_added = self._passkey_added
         # A GamerTag removed from endbot.toml is revoked by this load, with no live command to end its sessions (P6);
         # the trigger engine makes the same check for its owners when it starts.
         self.web.grants_changed()
         self.web_link = None
+        self.web_server = None
+        self.web_server_problem = None
         self.web_api = None
         self._delivery = ThreadPoolExecutor(max_workers=1, thread_name_prefix="endbotd-delivery")
         self._closed = threading.Event()
@@ -275,9 +278,53 @@ class EndbotService:
         self.link.start()
         self.runtime_kinds.start()
         self.schedule.start()
-        self._start_web_link()
+        self._start_web()
         threading.Thread(target=self._poll_loop, name="endbotd-mining", daemon=True).start()
         return self
+
+    def _start_web(self) -> None:
+        """Start the configured web transport, or leave the rest of endbotd running if it cannot start."""
+        self.web_server_problem = None
+        self.web.on_sessions_removed = lambda hashes: None
+        if self.config.web_local:
+            self._start_local_web()
+        else:
+            self._start_web_link()
+
+    def _start_web_api(self) -> None:
+        from endbotd.web_api import WebApi
+
+        self.web_api = WebApi(self.web.auth, runner=self.runner, commands=self.commands, scripts=self.scripts,
+                              control=self._runtime_control, triggers=self.triggers, log=self._log,
+                              bds_up=lambda: self.link.connected, display_name=lambda: self.web.display_name)
+        self.web_api.start()
+
+    def _start_local_web(self) -> None:
+        if self.web.auth is None:
+            return
+        try:
+            from endbotd.web_assets import WebBundleError, resolve_bundle
+            from endbotd.web_local import LocalWebServer
+        except ImportError as error:
+            self.web_server_problem = f"a library is missing ({error}); reinstall Endbot"
+            self._log("error", f"Local web is off: {self.web_server_problem}")
+            return
+        try:
+            bundle = resolve_bundle(self.config.base, self.config.web_bundle_directory)
+        except WebBundleError as error:
+            self.web_server_problem = str(error)
+            self._log("warning", f"Local web is off: {error}")
+            return
+
+        self._start_web_api()
+        self.web_server = LocalWebServer(
+            self.web, self.config.web_local_port, bundle, ws_handler=self.web_api.handle,
+            on_connection_closed=self.web_api.connection_closed, cache=self._web_cache, log=self._log)
+        self.web.on_sessions_removed = self.web_server.sessions_removed
+        self.web_server.start()
+        if self.web_server.problem is not None:
+            self.web_server_problem = self.web_server.problem
+            self._log("warning", f"Local web is off: {self.web_server.problem}")
 
     def _start_web_link(self) -> None:
         """The outbound link to the Worker (docs/WEB.md P1). Only endbotd opens it; nothing listens here."""
@@ -294,12 +341,7 @@ class EndbotService:
         except LinkKeyError as error:
             self._log("warning", f"Web link is off: {error}")
             return
-        from endbotd.web_api import WebApi
-
-        self.web_api = WebApi(self.web.auth, runner=self.runner, commands=self.commands, scripts=self.scripts,
-                              control=self._runtime_control, triggers=self.triggers, log=self._log,
-                              bds_up=lambda: self.link.connected, display_name=lambda: self.web.display_name)
-        self.web_api.start()
+        self._start_web_api()
         self.web_link = WebLink(self.web, self.web.origin, key, __version__, ws_handler=self.web_api.handle,
                                 on_connection_closed=self.web_api.connection_closed, cache=self._web_cache,
                                 log=self._log)
@@ -322,6 +364,16 @@ class EndbotService:
             self.web_api.record_result(source, arguments, root, result)
 
     def _web_status(self) -> dict:
+        if self.config.web_local:
+            server = self.web_server
+            if server is not None and server.listening.is_set():
+                return {"ok": True, "linked": True, "messages": [f"Local web is listening at {server.origin}"]}
+            from endbotd.web import local_web_origin
+
+            origin = server.origin if server is not None else local_web_origin(self.config.web_local_port)
+            detail = ((server.problem if server is not None else None) or self.web_server_problem
+                      or "see the endbotd log")
+            return {"ok": True, "linked": False, "messages": [f"Local web is not listening at {origin}: {detail}"]}
         link = self.web_link
         if link is not None and link.connected.is_set():
             return {"ok": True, "linked": True, "messages": [f"Web link is up to {link.origin}"]}
@@ -341,10 +393,13 @@ class EndbotService:
         if self.web_link is not None:
             self.web_link.stop()
             self.web_link = None
+        if self.web_server is not None:
+            self.web_server.stop()
+            self.web_server = None
         # The log keeps its lines only for the WebApi it belongs to; a new key or origin starts it again.
         self.config = config
-        self.web.configure(config.web, config.base)
-        self._start_web_link()
+        self.web.configure(config.web, config.base, local_port=config.web_local_port)
+        self._start_web()
         return self._web_status()
 
     def _web_cache(self) -> dict:
@@ -360,6 +415,8 @@ class EndbotService:
         self.runtime_kinds.close()
         if self.web_link is not None:
             self.web_link.stop()
+        if self.web_server is not None:
+            self.web_server.stop()
         # Cleanup (stopping scripts, Group work and mining) still reaches the runtime.
         self.runner.close(timeout=CLOSE_SECONDS)
         # A clean stop leaves only runs whose input cleanup did not finish for the next start.

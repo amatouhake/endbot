@@ -18,6 +18,7 @@ lists everything a script author needs to look up.
   - [Books](#books)
   - [Optional UI pack field](#optional-ui-pack-field)
   - [Script files](#script-files)
+  - [Built-in scripts](#built-in-scripts)
 - [Declaring a script](#declaring-a-script)
   - [Parameters](#parameters)
   - [Capabilities](#capabilities)
@@ -243,6 +244,44 @@ What `reload` checks:
 - When the check cannot run (your run slots are busy, the runner is missing), the file stays loaded and the reply
   says it was not checked.
 - A file that hangs before `params` takes about 5 seconds to check, and `/bot` commands wait while it is checked.
+
+### Built-in scripts
+
+Endbot ships a few scripts of its own. They are listed with the owner `Endbot`, are **shared** with every controller
+and are **read-only** in game like [script files](#script-files): run, show, Copy and edit and export work; editing,
+rename, delete, sharing and `owner` refuse with "built into Endbot; use Copy and edit". They are never written to
+`scripts.json` and change only when the operator updates Endbot.
+
+- Their names are reserved: a new stored script, a rename or a script file cannot take one. A file is skipped as
+  "Not loaded: Endbot has a built-in script named …".
+- A stored script saved under that name before an update that added the built-in keeps winning. Delete it (or rename
+  it) to use the built-in.
+
+#### `chain`: run skills one after another
+
+`chain` runs short steps in order for one bot and stops at the first step that does not finish:
+
+```text
+/botscript run chain Alice "come; hit zombie 3; mine oak_log 10; give oak_log 10"
+```
+
+Separate steps with `;` or new lines (at most 16). Each step is a skill and its arguments:
+
+| Skill | Also | What it does | Ends when |
+| --- | --- | --- | --- |
+| `stop` | `止まって` `止まれ` `止めて` | Stops the bot's continuing inputs | at once |
+| `come` | `来て` `こっち来て` | Teleports to whoever started the run (`tp me`) | it arrived |
+| `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
+| `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1) | `count` blocks |
+| `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops the item (default 1) | dropped |
+
+- The whole text is checked before the bot moves: an unknown skill or a bad count names the step and runs nothing.
+- `hit` without a count never ends on its own, so it may only be the last step; `stop` or a new input ends it.
+- A step that is refused, stopped, replaced by another input or not done in time ends the chain with
+  "Alice stopped at step 2/4 (hit zombie 3): …". A timed-out `hit` or `mine` stops that input first.
+- Each step is logged as it starts. Running `stop` (or a new chain) for the same bot ends a chain that is waiting on
+  an input it replaces; two chains moving the same bot at once are not prevented.
+- Not checked in game yet; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Declaring a script
 

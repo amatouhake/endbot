@@ -551,6 +551,8 @@ Not run:
   platforms, beyond the unit and OS probes;
 - for the UI pack: the field on a mobile client, a fresh achievement unlock with the pack active, and serving the pack
   as a server resource pack instead of a global one ([#277](https://github.com/amatouhake/endbot/issues/277)).
+- the built-in `chain` script and its skills (`stop`, `come`, `hit`, `mine`, `give`) in game; so far only unit tests
+  against a fake host.
 
 ### Permissions and endbotd
 

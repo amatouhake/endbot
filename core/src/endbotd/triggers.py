@@ -36,7 +36,7 @@ from endbot_core.i18n import LocalizedError
 from endbot_core.ownership import owner_key
 from endbot_core.principal import Principal
 from endbot_core.script_params import declarations, event_parameter, inputs
-from endbot_core.script_store import FILE_OWNER, ScriptChanged
+from endbot_core.script_store import BUILTIN_OWNER, FILE_OWNER, ScriptChanged
 from endbot_core.trigger_policy import TriggerPolicy
 from endbot_core.trigger_store import Trigger, policy_from
 from endbot_core.watches import check_kind, validate_filter
@@ -444,12 +444,12 @@ class TriggerEngine:
             self.pause_for(key, "script unavailable")
             return
         found_revision = script.revision
-        if (script.owner not in (trigger.owner, FILE_OWNER)
+        if (script.owner not in (trigger.owner, FILE_OWNER, BUILTIN_OWNER)
                 and found_revision != trigger.approved.get("revision")):
             # Someone else's script runs only at the revision its trigger's owner approved (S16): a new revision
             # would run future code with the owner's authority, so it waits for the owner to enable it again. The
             # operator's script files follow their current revision like one's own (S17): the operator already
-            # controls the server.
+            # controls the server. A built-in script changes only when the operator updates Endbot.
             self.pause_for(key, "script changed")
             return
         try:

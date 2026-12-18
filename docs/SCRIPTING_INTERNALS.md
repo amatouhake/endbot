@@ -46,6 +46,17 @@ is gated by the controller role instead (`Principal` in `core/src/endbot_core/pr
   reload, up to about 5 seconds for each file that hangs before `params`.
 - The pre-endbotd location (`server/plugins/endbot/scripts/`) is in the ENDBOTD.md store table.
 
+### Built-in scripts
+
+- Built-ins live in `core/src/endbot_core/builtin_scripts/` and ship in the core wheel. endbotd loads them at start-up;
+  their revision is `builtin:` and a content hash, so a trigger on one follows a new Endbot version like a file
+  script's does.
+- The lookup order is stored > built-in > file. A stored script wins only if it already existed (saves, renames and
+  files cannot take a built-in name), so an update that adds a built-in never hides anyone's script.
+- `chain` is plain Luau on the public script API. It checks the whole text before its first operation, waits on each
+  continuing job in 200-tick slices with a budget per step, and stops a timed-out attack or mining input before
+  failing. Skills are table entries, so a later decision model can produce the same step text.
+
 ### Names and storage
 
 - Scripts are stored atomically in versioned `state/scripts.json` (the plugin data folder before endbotd).

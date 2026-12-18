@@ -270,9 +270,9 @@ class ScriptService:
     def can_edit(self, script, source):
         """The owner or the console; an unowned (pre-ownership) script is claimed by its next editor.
 
-        Nobody edits a file script in game: its file is the source.
+        Nobody edits a file script in game: its file is the source. Nobody edits a built-in script at all.
         """
-        if script.file:
+        if script.file or script.builtin:
             return False
         return source.player_id is None or script.owner is None or script.owner == self.owner_key(source)
 
@@ -318,7 +318,8 @@ class ScriptService:
         self._enabled()
         self._check(source)
         return [{"name": script.name, "revision": script.revision, "ownerName": script.owner_name,
-                 "visibility": script.visibility, "file": script.file, "own": script.owner == self.owner_key(source),
+                 "visibility": script.visibility, "file": script.file, "builtin": script.builtin,
+                 "own": script.owner == self.owner_key(source),
                  "canEdit": self.can_edit(script, source) and self._author(source)}
                 for script in self._visible(source)]
 
@@ -330,7 +331,7 @@ class ScriptService:
         editable = self.can_edit(script, source) and self._author(source)
         return {"name": script.name, "source": script.source, "revision": script.revision,
                 "ownerName": script.owner_name, "visibility": script.visibility, "file": script.file,
-                "savedAt": script.saved_at, "canEdit": editable,
+                "builtin": script.builtin, "savedAt": script.saved_at, "canEdit": editable,
                 # Earlier sources are the owner's, as in the menu: a shared script shares only what it is now.
                 "history": [{"revision": row.revision, "source": row.source, "savedAt": row.saved_at}
                             for row in script.history] if editable else []}
@@ -368,6 +369,8 @@ class ScriptService:
         if edit and script.file:
             raise LocalizedError("Script {name} comes from a file; edit the file, then /botscript reload",
                                  name=script.name)
+        if edit and script.builtin:
+            raise LocalizedError("Script {name} is built into Endbot; use Copy and edit", name=script.name)
         if edit and not self.can_edit(script, source):
             raise LocalizedError("Only the owner {owner} may change script {name}; use Copy and edit",
                                  owner=script.owner_name or "?", name=script.name)
@@ -400,6 +403,10 @@ class ScriptService:
         for name in shadowed:
             # The console (and the start-up log) is the operator, who may need the owner to sort it out.
             stored = self.store.get(name)
+            if stored.builtin:
+                problems.append((name + FILE_SUFFIX, LocalizedError(
+                    "Not loaded: Endbot has a built-in script named {name}", name=stored.name)))
+                continue
             problems.append((name + FILE_SUFFIX, LocalizedError(
                 "Not loaded: a stored script named {name} already exists (owner {owner})", name=stored.name,
                 owner=stored.owner_name or "?") if source is None or source.player_id is None else LocalizedError(
@@ -1391,6 +1398,8 @@ class ScriptService:
                 script = self.store.get(tail[0])
                 if script.file:
                     raise LocalizedError("File scripts have no owner; the file is the source")
+                if script.builtin:
+                    raise LocalizedError("Script {name} is built into Endbot; use Copy and edit", name=script.name)
                 if isinstance(guard, script_forms.ScriptGuard) and guard.revision != script.revision:
                     raise ScriptChanged()
                 owner, owner_name = owner_for_gamertag(self.resolve_owner, tail[1])

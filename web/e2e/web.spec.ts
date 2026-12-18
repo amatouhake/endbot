@@ -324,6 +324,33 @@ test("every operation in the registry is reachable from its category", async ({ 
   expect(left.sort()).toEqual(["help", "list", "menu", "owner", "ping"]);
 });
 
+test("an operation shows its command and Luau equivalent and offers a script copy", async ({ page, context }) => {
+  await start(page, context);
+  await page.getByRole("link", { name: /Miner_01/ }).click();
+  const category = (name: string) => page.getByRole("group", { name: "Categories" }).getByRole("button", { name, exact: true });
+  const operations = page.locator(".choices.operations");
+  const panel = page.locator(".op-panel");
+  const equivalent = page.locator(".equivalent");
+
+  await category("Act").click();
+  await operations.getByRole("button", { name: "attack" }).click();
+  await panel.getByRole("button", { name: "At intervals" }).click();
+  await panel.getByLabel(/^interval/).fill("40");
+  await panel.getByLabel(/^ticks/).fill("80");
+  await panel.getByRole("button", { name: "Run attack" }).click();
+  await expect(equivalent.getByRole("heading", { name: "Equivalent" })).toBeVisible();
+  await expect(equivalent.locator("code").nth(0)).toHaveText(/^\/bot Miner_01 attack .*interval 40/);
+  await expect(equivalent.locator("code").nth(1)).toHaveText(/^bot\("Miner_01"\):attack\(.*interval = 40/);
+  // endbotd allows a session 20 requests a second (docs/WEB.md P7).
+  await page.waitForTimeout(1100);
+
+  await category("Move").click();
+  await page.getByRole("button", { name: "forward" }).click();
+  await expect(equivalent.locator("code").nth(0)).toHaveText("/bot Miner_01 move forward for 20");
+  await expect(equivalent.locator("code").nth(1)).toHaveText('bot("Miner_01"):move("forward", {ticks = 20})');
+  await expect(equivalent.getByRole("button", { name: "Copy as script" })).toBeVisible();
+});
+
 test("a Bot's state is laid out, and operations ask only what the command needs", async ({ page, context }) => {
   await start(page, context);
   await page.getByRole("link", { name: /Miner_01/ }).click();

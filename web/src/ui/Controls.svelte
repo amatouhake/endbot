@@ -4,6 +4,7 @@
   import registry from "../../../core/src/endbot_core/operations.json";
   import type { Connection } from "./api";
   import { confirmDialog } from "./dialogs.svelte";
+  import { equivalentOf, scriptText, type Equivalent } from "./equivalent";
   import {
     formShapes, modesOf, operationFields, operationParams, placeFields, runsAtOnce, shownOptions, type Field, type Mode,
     type Variant,
@@ -86,6 +87,9 @@
   let fields = $state<Record<string, any>>({});
   let busy = $state(false);
   let results = $state<{ text: string; failed: boolean }[]>([]);
+  let equivalent = $state<Equivalent | null>(null);
+  let copied = $state(false);
+  let copyTicket = 0;
 
   const sections = $derived(SECTIONS
     .map((section) => ({ key: section.key, operations: section.operations.filter(available) }))
@@ -160,6 +164,9 @@
     const aimed = target;  // the answer belongs to this target, even if the page has moved to another meanwhile
     const answer = await connection.request("op", { operation: { op, target: aimed, params } });
     busy = false;
+    equivalent = equivalentOf(answer);
+    copied = false;
+    copyTicket += 1;
     const failed = answer.code !== "ok";
     // Replies already say which Bot they are about; only a reply with no words needs the label.
     const lines: string[] = answer.messages?.length ? answer.messages
@@ -167,6 +174,22 @@
     results = [...lines.map((text) => ({ text, failed })), ...results].slice(0, 40);
     if (!failed) onchanged(op, params, aimed);
     return answer;
+  }
+
+  async function copyEquivalent(): Promise<void> {
+    const luau = equivalent?.luau;
+    if (luau == null) return;
+    const ticket = ++copyTicket;
+    try {
+      await navigator.clipboard.writeText(scriptText(luau));
+    } catch {
+      return;
+    }
+    if (ticket !== copyTicket) return;
+    copied = true;
+    setTimeout(() => {
+      if (ticket === copyTicket) copied = false;
+    }, 1500);
   }
 
   /** Asks first where it must, then sends; null when the person said no. The page's own buttons use this too. */
@@ -317,6 +340,21 @@
           </form>
         {/if}
       {/if}
+    </div>
+  {/if}
+
+  {#if equivalent}
+    <div class="equivalent">
+      <div class="spread">
+        <h3>{t("equivalentTitle")}</h3>
+        {#if equivalent.luau !== null}
+          <button onclick={copyEquivalent}>{copied ? t("copied") : t("copyAsScript")}</button>
+        {/if}
+      </div>
+      <div class="equivalent-lines">
+        <code>{equivalent.command}</code>
+        <code>{equivalent.luau ?? ""}</code>
+      </div>
     </div>
   {/if}
 </section>

@@ -180,6 +180,14 @@ button.primary.danger-fill { background: var(--bad); border-color: var(--bad); }
 .op-panel form .field { flex: 1 1 8rem; margin: 0; min-width: 0; }
 .op-panel form .field input:not([type="checkbox"]), .op-panel form .field select { width: 100%; }
 .op-panel form p { flex-basis: 100%; margin: 0; font-size: .85rem; }
+.equivalent { display: grid; gap: .35rem; margin-top: .7rem; padding-top: .55rem; border-top: 1px solid var(--line); }
+.equivalent h3 { margin: 0; }
+.equivalent button { min-height: 1.8rem; padding: .15rem .55rem; font-size: .82rem; }
+.equivalent-lines { display: grid; gap: .15rem; }
+.equivalent-lines code {
+  display: block; min-height: 1.25em; color: var(--text); font: .82rem/1.45 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .results { max-height: 11rem; overflow: auto; }
 .results li { padding: .2rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; font-size: .9rem; }
 .results li:first-child { border-top: 0; }

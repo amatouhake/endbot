@@ -75,9 +75,56 @@ class ExtractionTests(unittest.TestCase):
         extracted = ask.extract("2B come in 1.5 seconds", ["2B"])
         self.assertEqual(extracted.bot, "2B")
         self.assertEqual(extracted.numbers, ())
+        self.assertEqual(extracted.refusal, "decimal_number")
         numeric = ask.extract("123 come", ["123"])
         self.assertEqual(numeric.bot, "123")
         self.assertEqual(numeric.numbers, ())
+
+    def test_decimal_numbers_are_extraction_refusals(self):
+        for decimal in ("0.5", "０．５", "0,5", "０,５"):
+            sentence = f"Alice hit zombie every {decimal} seconds"
+            with self.subTest(decimal=decimal):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual(extracted.refusal, "decimal_number")
+                self.assertEqual(extracted.numbers, ())
+                self.assertEqual(ask.first_questions(extracted, ["Alice"]).questions, {})
+                result = ask.interpret(extracted, {}, {}, threshold=0.5)
+                self.assertEqual(result, ask.Refusal("decimal_number"))
+
+    def test_casefolded_unicode_does_not_shift_ascii_bot_positions(self):
+        sentence = "Grüße, es ist groß, heiß und süß, Bob"
+        extracted = ask.extract(sentence, ["Bob"])
+        self.assertEqual(extracted.bot, "Bob")
+        self.assertEqual(extracted.mentioned_bots, ("Bob",))
+
+    def test_extract_never_raises_for_unicode_casefold_expansions(self):
+        sentences = (
+            "ß ß ß Bob",
+            "İ İ İ Alice",
+            "ﬁ ﬁ ﬁ Bob",
+            "ß İ ﬁ, süß groß heiß, Alice",
+            "ﬁne İnput groß １２３ Bob",
+        )
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Bob", "Alice"])
+                self.assertIsInstance(extracted, ask.Extracted)
+
+    def test_english_second_and_minute_units_are_extracted_as_intervals(self):
+        cases = (
+            ("seconds", 40),
+            ("second", 40),
+            ("minutes", 2400),
+            ("minute", 2400),
+            ("min", 2400),
+            ("分", 2400),
+        )
+        for unit, ticks in cases:
+            sentence = f"Alice hit zombie 3 times every 2 {unit}"
+            with self.subTest(unit=unit):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.role, number.scaled_value) for number in extracted.numbers],
+                                 [("count", 3), ("every", ticks)])
 
 
 class QuestionShapeTests(unittest.TestCase):
@@ -199,6 +246,18 @@ class SuccessfulInterpretationTests(unittest.TestCase):
         self.assertIsInstance(plan, ask.Plan)
         self.assertEqual((plan.target, plan.step), ("minecraft:bread", "give minecraft:bread 3"))
 
+    def test_english_seconds_need_no_number_questions(self):
+        sentence = "Alice hit zombie 3 times every 2 seconds"
+        candidates = (("zombie", "Zombie"),)
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        self.assertEqual(set(questions.questions), {"scope", "skill"})
+        self.assertIsNone(ask.target_questions("hit", candidates, extracted))
+        first = first_response(questions, "hit")
+        plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=candidates)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual(plan.step, "hit zombie 3 40")
+
     def test_simple_successes_are_table_driven(self):
         cases = (
             ("Alice 止まって", "stop", {}, "stop"),
@@ -271,6 +330,11 @@ class RangeTests(unittest.TestCase):
                 result = self.interpret_unit_sentence(sentence, skill)
                 self.assertIsInstance(result, ask.Refusal)
                 self.assertEqual(result.reason, "invalid_number")
+
+    def test_minutes_are_scaled_to_ticks_then_range_checked(self):
+        result = self.interpret_unit_sentence("Alice hit zombie 3 times every 2 minutes", "hit")
+        self.assertIsInstance(result, ask.Refusal)
+        self.assertEqual(result.reason, "invalid_number")
 
 
 class RefusalTests(unittest.TestCase):
@@ -418,6 +482,48 @@ class CandidateAndSafetyTests(unittest.TestCase):
                 qualified = type_id if ":" in type_id else f"minecraft:{type_id}"
                 self.assertIn(qualified, BLOCKS)
                 self.assertIn(" / ", description)
+
+    def test_several_distinct_literal_blocks_need_the_target_question(self):
+        sentence = "Alice, instead of stone, mine dirt"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        target_questions = ask.target_questions("mine", ask.MINE_CANDIDATES, extracted)
+        self.assertIsNotNone(target_questions)
+        self.assertIn("stone", target_questions.target_keys.values())
+        self.assertIn("dirt", target_questions.target_keys.values())
+        selected = next(key for key, type_id in target_questions.target_keys.items() if type_id == "dirt")
+        first = first_response(questions, "mine")
+        second = target_response(target_questions, selected)
+        plan = ask.interpret(extracted, first, second, threshold=0.5, candidates=ask.MINE_CANDIDATES)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual((plan.target, plan.step), ("dirt", "mine dirt"))
+
+    def test_literal_blocks_missing_from_mine_candidates_are_prepended(self):
+        extracted = ask.extract("Alice mine oak_leaves dirt", ["Alice"])
+        target_questions = ask.target_questions("mine", ask.MINE_CANDIDATES, extracted)
+        self.assertIsNotNone(target_questions)
+        self.assertEqual(target_questions.target_keys["t001"], "oak_leaves")
+        self.assertIn("dirt", target_questions.target_keys.values())
+
+    def test_one_distinct_literal_target_still_resolves_directly_when_repeated(self):
+        for sentence in ("Alice mine stone stone", "Alice mine stone minecraft:stone"):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertIsNone(ask.target_questions("mine", ask.MINE_CANDIDATES, extracted))
+
+    def test_several_hit_or_give_literal_candidates_need_the_target_question(self):
+        cases = (
+            ("hit", "Alice hit zombie skeleton",
+             (("zombie", "Zombie"), ("skeleton", "Skeleton"))),
+            ("give", "Alice give bread apple",
+             (("minecraft:bread", "Bread"), ("minecraft:apple", "Apple"))),
+        )
+        for skill, sentence, candidates in cases:
+            with self.subTest(skill=skill):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertIsNotNone(ask.target_questions(skill, candidates, extracted))
+        repeated = ask.extract("Alice hit zombie zombie", ["Alice"])
+        self.assertIsNone(ask.target_questions("hit", (("zombie", "Zombie"),), repeated))
 
     def test_literal_candidate_matches_ignore_only_the_minecraft_namespace(self):
         for word, candidate in (("zombie", "minecraft:zombie"), ("minecraft:zombie", "zombie")):

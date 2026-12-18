@@ -20,6 +20,8 @@ NUMERIC_TYPE = re.compile(r"(?:\d+(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)")
 LITERAL_WORD = re.compile(r"(?<![A-Za-z0-9_:])[A-Za-z][A-Za-z0-9_]*(?::[A-Za-z0-9_]+)?(?![A-Za-z0-9_:])")
 LITERAL_TYPE = re.compile(r"[a-z][a-z0-9_]*(:[a-z0-9_]+)?")
 NUMBER = re.compile(r"[0-9０-９]+")
+DECIMAL_NUMBER = re.compile(r"[0-9０-９]+[.．,][0-9０-９]+")
+DECIMAL_MARKERS = ".．,"
 FULL_WIDTH = str.maketrans("０１２３４５６７８９", "0123456789")
 NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet"})
 SKILL_WORDS = frozenset(SKILLS)
@@ -30,6 +32,12 @@ UNITS: tuple[tuple[str, Role, int], ...] = (
     ("tick", "every", 1),
     ("ティック", "every", 1),
     ("times", "count", 1),
+    ("seconds", "every", 20),
+    ("second", "every", 20),
+    ("minutes", "every", 1200),
+    ("minute", "every", 1200),
+    ("min", "every", 1200),
+    ("分", "every", 1200),
     ("sec", "every", 20),
     ("回", "count", 1),
     ("個", "count", 1),
@@ -230,8 +238,8 @@ def _numbers(text: str) -> tuple[NumberMention, ...]:
     numbers = []
     for match in NUMBER.finditer(text):
         start, digits_end = match.span()
-        decimal = ((start and text[start - 1] == ".")
-                   or (digits_end + 1 < len(text) and text[digits_end] == "."
+        decimal = ((start and text[start - 1] in DECIMAL_MARKERS)
+                   or (digits_end + 1 < len(text) and text[digits_end] in DECIMAL_MARKERS
                        and text[digits_end + 1] in "0123456789０１２３４５６７８９"))
         if decimal or (start and _ascii_word_character(text[start - 1])):
             continue
@@ -269,15 +277,12 @@ def _mention_spans(sentence: str, bots: Sequence[str]) -> tuple[tuple[int, int, 
         if not name:
             continue
         if name.isascii():
-            haystack, needle = sentence.casefold(), name.casefold()
-            start = haystack.find(needle)
-            while start >= 0:
-                end = start + len(needle)
+            for match in re.finditer(re.escape(name), sentence, re.IGNORECASE | re.ASCII):
+                start, end = match.span()
                 before = start > 0 and (sentence[start - 1].isalnum() or sentence[start - 1] == "_")
                 after = end < len(sentence) and (sentence[end].isalnum() or sentence[end] == "_")
                 if not before and not after:
                     spans.append((start, end, name))
-                start = haystack.find(needle, end)
         else:
             start = sentence.find(name)
             while start >= 0:
@@ -317,6 +322,8 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
         refusal = "no_bots"
     elif len(bot_tuple) > MAX_BOTS:
         refusal = "too_many_bots"
+    elif DECIMAL_NUMBER.search(capped):
+        refusal = "decimal_number"
     mentions = _mention_spans(capped, bot_tuple)
     mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
     fixed = mentioned[0] if len(mentioned) == 1 else None
@@ -405,23 +412,46 @@ def _usable_candidates(skill: str, candidates: Sequence[tuple[str, str]]) -> tup
                  if _valid_type(type_id) and not (skill == "give" and type_id.lower() in NOT_ITEMS))
 
 
-def _target_literal(skill: str, candidates: Sequence[tuple[str, str]],
-                    extracted: Extracted) -> str | None:
-    """Resolve the first sentence word that is a usable literal target for this skill."""
+@dataclass(frozen=True)
+class _LiteralTarget:
+    target: str
+    identity: str
+
+
+def _literal_targets(skill: str, candidates: Sequence[tuple[str, str]],
+                     extracted: Extracted) -> tuple[_LiteralTarget, ...]:
+    """Resolve distinct literal targets in sentence order for this skill."""
+    resolved = []
+    seen = set()
+
+    def add(target: str, identity: str) -> None:
+        key = identity.casefold()
+        if key not in seen:
+            seen.add(key)
+            resolved.append(_LiteralTarget(target, identity))
+
     if skill == "mine":
         for word in extracted.literal_words:
             block = word if ":" in word else f"minecraft:{word}"
             if block in BLOCKS:
-                return word
-        return None
+                add(word, block)
+        return tuple(resolved)
     if skill not in {"hit", "give"}:
-        return None
+        return ()
     usable = _usable_candidates(skill, candidates)
     for word in extracted.literal_words:
         for type_id, _ in usable:
             if _same_type(word, type_id):
-                return type_id
-    return None
+                add(type_id, type_id)
+                break
+    return tuple(resolved)
+
+
+def _target_literal(skill: str, candidates: Sequence[tuple[str, str]],
+                    extracted: Extracted) -> str | None:
+    """The single distinct literal target, or None when none or several need the model."""
+    resolved = _literal_targets(skill, candidates, extracted)
+    return resolved[0].target if len(resolved) == 1 else None
 
 
 def target_questions(skill: str, candidates: Sequence[tuple[str, str]],
@@ -429,9 +459,16 @@ def target_questions(skill: str, candidates: Sequence[tuple[str, str]],
     """Build the target-resolution request, or None when a literal type already resolves it."""
     if skill not in {"hit", "mine", "give"}:
         return None
-    if _target_literal(skill, candidates, extracted) is not None:
+    literals = _literal_targets(skill, candidates, extracted)
+    if len(literals) == 1:
         return None
     valid = list(_usable_candidates(skill, candidates))
+    if skill == "mine" and len(literals) > 1:
+        extra = []
+        for literal in literals:
+            if not any(_same_type(literal.target, type_id) for type_id, _ in valid):
+                extra.append((literal.target, f"Block literally named in the input: {literal.target}"))
+        valid = (extra + valid)[:MAX_TARGET_CANDIDATES]
     if not valid and skill != "hit":
         return None
     keys = {f"t{index:03d}": type_id for index, (type_id, _) in enumerate(valid, 1)}

@@ -300,7 +300,7 @@ class AskService:
             # Read the visible Bots again right before reading one's surroundings or inventory: its owner may
             # have made it private during the first decision, and then nothing of it may reach the API or form.
             bots = list(self._bots(principal))
-        except Exception as error:  # noqa: BLE001 - same refusal as any other read failure
+        except Exception as error:  # same refusal as any other read failure
             raise WorldReadError() from error
         profile = next((bot for bot in bots if str(bot.get("name", "")).casefold() == folded), None)
         if profile is None:

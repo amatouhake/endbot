@@ -490,7 +490,7 @@ class EndbotAskLinkTests(ServiceHarness):
         self.assertEqual(self.service._chain_problem(), "scripts_unavailable")
 
     def test_a_missing_script_store_is_a_refusal_not_a_link_error(self):
-        link, player, sender = self.prepare()
+        link, _player, sender = self.prepare()
         self.add_bot("Alice", IDENTITY)
         decisions = self.install_decisions(FakeDecisions())
         store = self.service.scripts.store

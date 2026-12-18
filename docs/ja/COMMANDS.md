@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 0b35ac8c71fe4cc21b10157e03921c76c69978d0 -->
+<!-- source: docs/COMMANDS.md 14702855ef508e2e2c5f84dfc4a726b1393efff5 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -608,7 +608,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 ```text
 /bot <name> swap <a> <b>
 /bot <name> hold <item>
-/bot <name> hold best [for <block type>] [spare <uses>]
+/bot <name> hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]
 ```
 
 `swap <a> <b>` は、スロット 1–36 の 2 つのスタック全体を交換します。
@@ -635,11 +635,12 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - ホットバーの空きスロットは素手として扱います。同じなら選択中のスロットを残し、次にホットバーを優先します。
 - 決まったアイテムでしかドロップしないブロックでは、そのアイテムを優先します。シルクタッチ付きのアイテムだけのもの (ガラス、氷、スカルク、サンゴ、アメジストの芽、虫食い石、ハチの巣、カメの卵)、ハサミだけのもの (ツタ、ヒカリゴケ、海草、ネザースプラウト、小さなドリップリーフ)、そのどちらかのもの (茂み、枯れた草、垂れ根、垂れ下がったペールモス) があります。
 - `spare <uses>` は、壊した後に残りの使用回数がその数を下回る道具を使わないので、道具が壊れません。1 回壊すと 1 回、剣なら 2 回使い、すぐに壊れるブロックではハサミ以外は使いません。すべてのアイテムが外れて、ホットバーに空きもなければエラーです。
+- `with silk_touch` はシルクタッチ付きのアイテムだけを対象にし、その中ではこれまでどおりの基準で選びます。`with fortune` は幸運付きのアイテムだけを対象にし、いちばん高い幸運のレベルを先に選び、同じレベルではこれまでどおりの基準で選びます。どちらか一方だけを、`spare` とどちらの順番でも付けられます。普通の `hold <item>` には付けられません。`spare` は傷んだエンチャント付きの道具も選択肢から外します。そのエンチャントの付いた持てる道具がないときは、エラーにそのエンチャント名が出ます。
 - 持ち方は `hold <item>` と同じです。ホットバーのスロットなら選択し、メインのスロットなら選択中のホットバーのスロットと入れ替えます。
 - Endbot が壊すデータを持っていないブロック ([道具の表](../COMPATIBILITY.md#tool-table)を参照) では、今持っているアイテムのままです。
 - 採掘速度上昇、採掘速度低下、水中、空中にいることは、どのアイテムも同じだけ遅くするので、選び方は変わりません。
 
-返事は選んだものと予測した時間を伝えます。例: `hold best for stone: スロット 14 の stone_pickaxe をホットバー 1 に移しました (約 12 ティック)`。実際に壊れる時間とドロップは、これまでどおり BDS が決めます。
+返事は選んだものと予測した時間を伝えます。例: `hold best for stone: スロット 14 の stone_pickaxe をホットバー 1 に移しました (約 12 ティック)`、`hold best for stone with fortune: スロット 14 の diamond_pickaxe (fortune レベル 3) をホットバー 1 に移しました (約 3 ティック)`。実際に壊れる時間とドロップは、これまでどおり BDS が決めます。
 
 フォームでは、**インベントリ... / アイテムを手に持つ (hold)...** がアイテム ID を受け付け、**スロットを交換する (swap)...** には 1-36 のドロップダウンが 2 つあります。どちらも、アイテムの接頭辞も含めて、入力したときの形のコマンドを表示します。グループを対象にしても swap と hold を使えます。
 
@@ -899,7 +900,7 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 /bot <name> destroy count <blocks>
 /bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
-/bot <name> destroy ... tool best [spare <uses>]
+/bot <name> destroy ... tool best [spare <uses>] [with silk_touch|fortune]
 /bot <name> destroy ... tool <item> [spare <uses>]
 ```
 
@@ -937,10 +938,11 @@ Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak
 <a id="choosing-the-tool"></a>
 #### 道具を選ぶ
 
-`tool best` は、ブロックを壊す前に、[`hold best`](#holding-the-best-tool) と同じようにいちばん合うアイテムを持ちます。`tool <item>` は、`destroy stone tool iron_pickaxe` のように、指定したアイテムを持ちます。どちらも、何かを壊す書き方ならどれにも付けられます: `destroy tool best`、`destroy <x> <y> <z> tool best`、`destroy oak_log tool stone_axe`、`destroy continuous count 64 tool best spare 10`。
+`tool best` は、ブロックを壊す前に、[`hold best`](#holding-the-best-tool) と同じようにいちばん合うアイテムを持ちます。`tool <item>` は、`destroy stone tool iron_pickaxe` のように、指定したアイテムを持ちます。どちらも、何かを壊す書き方ならどれにも付けられます: `destroy tool best`、`destroy <x> <y> <z> tool best`、`destroy oak_log tool stone_axe`、`destroy continuous count 64 tool best spare 10`、`destroy continuous count 64 tool best with fortune spare 10`。
 
 - 連続採掘は新しいブロックごとに選び直すので、石、土、原木と続けば道具を持ち替えながら掘ります。壊している途中のブロックは道具を変えません。
 - `spare <uses>` は、`hold best` と同じく、傷んだ道具を残します。持つものがなくなると、1 ブロックの採掘は断られ、連続採掘はメッセージを出して終わります。
+- `with silk_touch` または `with fortune` は、`hold best` と同じように `tool best` の選択をそのエンチャント付きの道具に絞ります。`spare` とどちらの順番でも付けられますが、どちらか一方だけです。`tool <item>` には付けられません。そのエンチャントの付いた持てる道具がなくなると、`spare` で残すものしかないときと同じく、1 ブロックの採掘は断られ、連続採掘はメッセージを出して終わります。
 - `tool <item>` で同じアイテムが複数あるときは、その中から `hold best` と同じ基準で選びます。1 つもないとき、または `spare` で残す傷んだものしかないときは、1 ブロックの採掘は断られ、連続採掘は終わります。ほかの道具で代用はしません。
 - `tool best` のとき、Endbot が壊すデータを持っていないブロックでは、今持っているアイテムのままです。
 - アイテムを変えると、持っているアイテムが変わったときと同じくブロックを壊し直すので、持ち替えは最初の一撃の前に行われます。
@@ -1291,14 +1293,15 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice hotbar <1-9>
 /bot Alice swap <a> <b>
 /bot Alice hold <item>
-/bot Alice hold best [for <block type>] [spare <uses>]
+/bot Alice hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]
 /bot Alice interact [<x> <y> <z> [face] | <block type> [within <area>] [except <area>] | @<type|id|nearest>]
 /bot Alice interact [<target>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice attack @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
-/bot Alice destroy ... tool best|<item> [spare <uses>]
+/bot Alice destroy ... tool best [spare <uses>] [with silk_touch|fortune]
+/bot Alice destroy ... tool <item> [spare <uses>]
 /bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target
@@ -1324,4 +1327,4 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 <a id="autocomplete"></a>
 ### 入力補完
 
-文書にある書き方はすべて入力すれば動きますが、ゲーム内の入力補完は一部しか役に立ちません。Bot の名前は候補に出ないので、`/bot list` で調べてください。理由: [コマンドの宣言](../BOT_CONTROL.md#command-declaration)。
+文書にある書き方はすべて入力すれば動きますが、ゲーム内の入力補完は一部しか役に立ちません。Bot の名前は候補に出ないので、`/bot list` で調べてください。道具選択の `spare` や `with` の句のような自由形式の末尾も候補に出ません。理由: [コマンドの宣言](../BOT_CONTROL.md#command-declaration)。

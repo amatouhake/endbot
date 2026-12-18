@@ -139,6 +139,8 @@ class OperationRoundTripTests(unittest.TestCase):
         for operation in (
             Operation("destroy", "Alice", {"type": "oak_log", "count": 5}),
             Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True}),
+            Operation("destroy", "Alice", {"tool": "best", "enchantment": "silk_touch"}),
+            Operation("hold", "Alice", {"block": "stone", "spare": 5, "enchantment": "fortune"}),
             Operation("tp", "#miners[2]", {"dimension": "nether", "x": 1, "y": "~", "z": -2.5}),
             Operation("spawn", "Alice", {"x": 1, "y": 64, "z": 2, "yaw": 90, "pitch": 0}),
             Operation("use", "Alice", {"mode": "continuous", "hold": 10, "ticks": 200}),

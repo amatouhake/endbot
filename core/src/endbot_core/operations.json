@@ -451,6 +451,14 @@
           "spare": {
             "type": "integer",
             "clause": "spare"
+          },
+          "enchantment": {
+            "type": "string",
+            "choices": [
+              "silk_touch",
+              "fortune"
+            ],
+            "clause": "with"
           }
         },
         "prefix": [
@@ -715,6 +723,14 @@
             "type": "integer",
             "clause": "spare"
           },
+          "enchantment": {
+            "type": "string",
+            "choices": [
+              "silk_touch",
+              "fortune"
+            ],
+            "clause": "with"
+          },
           "area": {
             "type": "area"
           }
@@ -761,6 +777,14 @@
           "spare": {
             "type": "integer",
             "clause": "spare"
+          },
+          "enchantment": {
+            "type": "string",
+            "choices": [
+              "silk_touch",
+              "fortune"
+            ],
+            "clause": "with"
           }
         },
         "prefix": []
@@ -808,6 +832,14 @@
           "spare": {
             "type": "integer",
             "clause": "spare"
+          },
+          "enchantment": {
+            "type": "string",
+            "choices": [
+              "silk_touch",
+              "fortune"
+            ],
+            "clause": "with"
           }
         },
         "prefix": []
@@ -845,6 +877,14 @@
           "spare": {
             "type": "integer",
             "clause": "spare"
+          },
+          "enchantment": {
+            "type": "string",
+            "choices": [
+              "silk_touch",
+              "fortune"
+            ],
+            "clause": "with"
           },
           "area": {
             "type": "area"

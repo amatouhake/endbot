@@ -81,7 +81,7 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^[a-z]+$"}
+          "items": {"type": "string", "pattern": "^[a-z]+(?:_[a-z]+)*$"}
         },
         "clause": {"$ref": "#/$defs/word", "description": "The command word written before the value; for a boolean it is a presence-only flag written after the whole target."}
       }

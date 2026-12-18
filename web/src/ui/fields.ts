@@ -70,7 +70,8 @@ const COMMAND_ONLY = new Set(["facing", "facingX", "facingY", "facingZ"]);
 // Each mode takes only its own clauses: `interval` replaces once and continuous, and `once` has no duration.
 // A shape is asked only for those it has: `destroy` has no interval, and only `use` a hold.
 const MODE_FIELDS: Record<Mode, string[]> = {
-  once: ["hold", "tool", "spare"], continuous: ["hold", "ticks", "count", "tool", "spare"],
+  once: ["hold", "tool", "spare", "enchantment"],
+  continuous: ["hold", "ticks", "count", "tool", "spare", "enchantment"],
   interval: ["interval", "hold", "ticks", "count"], stop: [],
 };
 

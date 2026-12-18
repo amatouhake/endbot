@@ -265,6 +265,18 @@ def exercise_tools(output: Path, console, wait, report, logtext):
     holds("spare keeps a worn tool", "hold best for stone spare 5", "stone_pickaxe", "stone_pickaxe",
           {"1": {"name": "iron_pickaxe", "damage": 247}, "2": {"name": "stone_pickaxe"}})
     holds("an unknown block keeps the held item", "hold best for bedrock", "no break data", "wooden_pickaxe", pick)
+    holds("with silk_touch takes only that enchantment", "hold best for stone with silk_touch", "stone_pickaxe",
+          "stone_pickaxe", {"1": {"name": "diamond_pickaxe"},
+                            "2": {"name": "stone_pickaxe", "enchants": {"silk_touch": 1}}})
+    holds("with fortune takes the highest level", "hold best for diamond_ore with fortune", "fortune",
+          "diamond_pickaxe", {"1": {"name": "iron_pickaxe", "enchants": {"fortune": 1}},
+                              "2": {"name": "diamond_pickaxe", "enchants": {"fortune": 3}},
+                              "3": {"name": "netherite_pickaxe"}})
+    fixture(items={"1": {"name": "diamond_pickaxe"}})
+    text = "hold best for stone with silk_touch"
+    got = answer(send(text), text)
+    record("with silk_touch and none carried is refused", re.search("silk_touch", got) and "requested" not in got,
+           command=text, reply=got)
 
     def breaks(label, text, blocks, items, want, seconds=15):
         """Run a destroy; ``want`` is [block, item in hand] for each break event, in order."""
@@ -290,6 +302,11 @@ def exercise_tools(output: Path, console, wait, report, logtext):
            [["stone", "iron_pickaxe"], ["oak_log", "iron_axe"], ["dirt", "iron_shovel"]])
     breaks("a loop over one kind keeps its tool", "destroy continuous tool best", ["stone", "stone", "stone"],
            {"1": {"name": "dirt"}, "20": {"name": "iron_pickaxe"}}, [["stone", "iron_pickaxe"]] * 3)
+
+    breaks("with silk_touch, a loop keeps to the enchanted tool", "destroy continuous tool best with silk_touch",
+           ["stone", "glass"], {"1": {"name": "diamond_pickaxe"},
+                                "2": {"name": "iron_pickaxe", "enchants": {"silk_touch": 1}}},
+           [["stone", "iron_pickaxe"], ["glass", "iron_pickaxe"]])
 
     breaks("a named tool", "destroy tool iron_axe", ["stone"],
            {"1": {"name": "iron_pickaxe"}, "20": {"name": "iron_axe"}}, [["stone", "iron_axe"]])

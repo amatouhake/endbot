@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 79f3bc0fa23c8b60db7e4adf9079d850e483961c -->
+<!-- source: docs/SCRIPTING.md 68ebe1d183668f94c7cd9a60c39ac1a9f0f3e915 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -536,7 +536,8 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 - エンティティの `selector` (`"@9"`) を `:interact(e.selector)` や `:attack(e.selector)` に渡してください。エンティティには常に `@` を付けます。
 - 繰り返しは、最後のオプションテーブルで指定します: `bot:interact("@cow", {count=5})`、`bot:attack("@zombie", {interval=20, ticks=200})`、`bot:destroy("oak_log", {count=10})`。
 - `interact` は、どの対象でも同じように繰り返せます。照準なら `bot:interact({mode="continuous", count=16})`、座標なら `bot:interact(1, 64, 2, {interval=20})`、ブロックの種類なら `bot:interact("chest", {interval=20, ticks=200})` です。どれも `interact` のジョブを返します。ブロックと照準へのクリックは 4 tick に 1 回までです ([理由](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities))。
-- アイテムを指定しない `bot:hold()` は、見ているブロックにいちばん合う道具を持ちます。`bot:hold{block="stone", spare=5}` はブロックを指定し、壊した後に残りの使用回数が 5 回を下回る道具は使いません。`bot:destroy("stone", {tool="best"})` と `bot:destroy({mode="continuous", tool="best"})` は、ブロックごとに先に道具を選びます。`best` の代わりに `tool="iron_pickaxe"` のようにアイテムを渡すと、それを持ちます ([しくみ](COMMANDS.md#holding-the-best-tool))。
+- アイテムを指定しない `bot:hold()` は、見ているブロックにいちばん合う道具を持ちます。`bot:hold{block="stone", spare=5}` はブロックを指定し、壊した後に残りの使用回数が 5 回を下回る道具は使いません。`enchantment="silk_touch"` または `"fortune"` で選ぶ道具を絞れます。例: `bot:hold{block="stone", enchantment="fortune"}`。
+- `bot:destroy("stone", {tool="best"})` と `bot:destroy({mode="continuous", tool="best", enchantment="silk_touch"})` は、ブロックごとに先に道具を選びます。`best` の代わりに `tool="iron_pickaxe"` のようにアイテムを渡すと、それを持ちます。このときエンチャントは指定できません ([しくみ](COMMANDS.md#holding-the-best-tool))。
 - `count` は、繰り返しの `jump` (跳んだ回数)、照準への `attack` (当たった回数)、`hold` か `interval` を付けた `use` (押した回数) も終わらせます: `bot:jump({interval=10, count=3})`、`bot:use({mode="continuous", hold=30, count=3})`。
 
 <a id="world-queries"></a>
@@ -944,7 +945,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | なし |
 | `:look()` | target: player | なし |
 | `:swap()` | a: integer, b: integer | なし |
-| `:hold()` | なし | block: string, spare: integer |
+| `:hold()` | なし | block: string, spare: integer, enchantment: silk_touch / fortune |
 | `:hold()` | item: string | なし |
 | `:hotbar()` | なし | なし |
 | `:hotbar()` | slot: integer | なし |
@@ -954,10 +955,10 @@ runtime に届かないと、後片付けができないことがあります。
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
-| `:destroy()` | なし | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, area: area |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, tool: string, spare: integer |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | tool: string, spare: integer |
-| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, area: area |
+| `:destroy()` | なし | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, enchantment: silk_touch / fortune, area: area |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, tool: string, spare: integer, enchantment: silk_touch / fortune |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | tool: string, spare: integer, enchantment: silk_touch / fortune |
+| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, enchantment: silk_touch / fortune, area: area |
 | `:drop()` | なし | なし |
 | `:drop()` | selector: stringOrInteger | count: integer |
 | `:container()` | なし | なし |

@@ -167,14 +167,16 @@ describe("the operation forms", () => {
     // `destroy` has no interval, and its block type takes once and stop as the bare command does.
     for (const item of [shapeOf("destroy"), shapeOf("destroy", "type")]) {
       expect(modesOf(item)).toEqual(["once", "continuous", "stop"]);
-      // tool best picks the item for each block; spare keeps worn tools (hold best's choice).
-      expect(namesOf(item, "once").filter((name) => !["type", "area"].includes(name))).toEqual(["tool", "spare"]);
+      // tool best picks the item for each block; spare keeps worn tools and enchantment narrows the choice.
+      expect(namesOf(item, "once").filter((name) => !["type", "area"].includes(name)))
+        .toEqual(["tool", "spare", "enchantment"]);
       expect(namesOf(item, "continuous").filter((name) => name !== "type"))
-        .toEqual(["ticks", "count", "tool", "spare", "area"]);
+        .toEqual(["ticks", "count", "tool", "spare", "enchantment", "area"]);
       expect(namesOf(item, "stop").filter((name) => name !== "type")).toEqual([]);
     }
     expect(modesOf(shapeOf("destroy", "x", "y", "z"))).toEqual([]);
-    expect(namesOf(shapeOf("destroy", "x", "y", "z"), null)).toEqual(["x", "y", "z", "face", "tool", "spare"]);
+    expect(namesOf(shapeOf("destroy", "x", "y", "z"), null))
+      .toEqual(["x", "y", "z", "face", "tool", "spare", "enchantment"]);
     expect(namesOf(shapeOf("take", "selector"), null)).toEqual(["selector", "count", "from", "fromX", "fromY", "fromZ", "area"]);
     expect(namesOf(shapeOf("craft", "item"), null)).toEqual(["item", "count", "with", "at", "atX", "atY", "atZ", "area"]);
   });
@@ -242,11 +244,11 @@ describe("the operation forms", () => {
     expect(namesOf(interact, "stop")).toEqual(["target"]);
     const typed = shapeOf("destroy", "type");
     expect(namesOf(typed, null)).toEqual(["type", "area"]);
-    expect(namesOf(typed, "once")).toEqual(["type", "tool", "spare", "area"]);
+    expect(namesOf(typed, "once")).toEqual(["type", "tool", "spare", "enchantment", "area"]);
     expect(namesOf(typed, "stop")).toEqual(["type"]);
     const bare = shapeOf("destroy");
     expect(namesOf(bare, null)).toEqual([]);
-    expect(namesOf(bare, "once")).toEqual(["tool", "spare"]);
+    expect(namesOf(bare, "once")).toEqual(["tool", "spare", "enchantment"]);
     expect(namesOf(bare, "stop")).toEqual([]);
     expect(namesOf(shapeOf("blocks", "type"), null)).toEqual(["type", "limit", "area"]);
   });

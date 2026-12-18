@@ -10,10 +10,12 @@ from plain_service import PlainCommandService
 from test_command_service import FakeControl, FakeWorld
 
 
-def tool(slot, name, remaining=None, maximum=None, efficiency=0, silk_touch=0):
+def tool(slot, name, remaining=None, maximum=None, efficiency=0, silk_touch=0, fortune=0):
     entry = {"slot": str(slot), "name": f"minecraft:{name}", "count": 1}
     if silk_touch:
         entry["silkTouch"] = silk_touch
+    if fortune:
+        entry["fortune"] = fortune
     if maximum is not None:
         entry["durability"] = {"remaining": maximum if remaining is None else remaining, "max": maximum}
     if efficiency:
@@ -97,6 +99,35 @@ class ChoiceTests(unittest.TestCase):
             tools.choose("stone", worn, held=1, spare=1)
         self.assertEqual(tools.choose("stone", worn[:8], held=1, spare=1).slot, 9)
 
+    def test_silk_touch_narrows_the_choice_and_never_falls_back_to_a_hand(self):
+        slots = [tool(1, "diamond_pickaxe", maximum=DIAMOND),
+                 tool(2, "stone_pickaxe", maximum=STONE, silk_touch=1)]
+        choice = tools.choose("stone", slots, held=1, enchantment="silk_touch")
+        self.assertEqual((choice.slot, choice.silk_touch), (2, 1))
+        with self.assertRaises(LookupError):
+            tools.choose("stone", [tool(1, "dirt")], held=1, enchantment="silk_touch")
+
+    def test_fortune_takes_the_highest_level_then_the_usual_ranking(self):
+        slots = [tool(1, "diamond_pickaxe", maximum=DIAMOND, fortune=1),
+                 tool(2, "iron_pickaxe", maximum=IRON, fortune=3),
+                 tool(3, "iron_pickaxe", remaining=10, maximum=IRON, fortune=3)]
+        choice = tools.choose("stone", slots, held=1, enchantment="fortune")
+        self.assertEqual((choice.slot, choice.fortune), (3, 3))
+
+    def test_fortune_ranks_only_items_that_make_the_block_drop(self):
+        slots = [tool(1, "diamond_shovel", maximum=DIAMOND, fortune=3),
+                 tool(2, "iron_pickaxe", maximum=IRON, fortune=1)]
+        choice = tools.choose("diamond_ore", slots, held=1, enchantment="fortune")
+        self.assertEqual((choice.slot, choice.drops), (2, True))
+
+    def test_spare_applies_before_an_enchanted_choice(self):
+        slots = [tool(1, "diamond_pickaxe", maximum=DIAMOND),
+                 tool(2, "iron_pickaxe", remaining=1, maximum=IRON, fortune=3),
+                 tool(3, "iron_pickaxe", remaining=2, maximum=IRON, fortune=2)]
+        self.assertEqual(tools.choose("stone", slots, held=1, spare=1, enchantment="fortune").slot, 3)
+        with self.assertRaises(LookupError):
+            tools.choose("stone", slots[:2], held=1, spare=1, enchantment="fortune")
+
     def test_silk_touch_and_shears_blocks_drop_only_to_those_items(self):
         silk = tool(1, "iron_pickaxe", maximum=IRON, silk_touch=1)
         plain = tool(3, "stone_pickaxe", maximum=STONE)
@@ -164,9 +195,17 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(parse_command(["A", "hold", "best"]).parameters, {"best": True})
         self.assertEqual(parse_command(["A", "hold", "BEST", "spare", "5", "for", "Stone"]).parameters,
                          {"best": True, "spare": 5, "blockType": "minecraft:stone"})
-        for bad in (["for"], ["spare", "0"], ["spare", "x"], ["for", "stone", "for", "dirt"], ["stone"]):
+        self.assertEqual(parse_command(["A", "hold", "best", "with", "SILK_TOUCH"]).parameters,
+                         {"best": True, "enchantment": "silk_touch"})
+        self.assertEqual(parse_command(["A", "hold", "best", "with", "fortune", "spare", "5", "for", "stone"])
+                         .parameters,
+                         {"best": True, "enchantment": "fortune", "spare": 5, "blockType": "minecraft:stone"})
+        for bad in (["for"], ["spare", "0"], ["spare", "x"], ["for", "stone", "for", "dirt"], ["stone"],
+                    ["with"], ["with", "unbreaking"], ["with", "silk_touch", "with", "fortune"]):
             with self.subTest(bad=bad), self.assertRaises(CommandSyntaxError):
                 parse_command(["A", "hold", "best", *bad])
+        with self.assertRaisesRegex(CommandSyntaxError, "hold best or destroy"):
+            parse_command(["A", "hold", "stone", "with", "fortune"])
 
     def test_tool_rides_on_every_destroy_that_breaks(self):
         cases = {
@@ -181,10 +220,16 @@ class ParseTests(unittest.TestCase):
                 self.assertEqual(command.parameters, {**expected, "toolChoice": "best", "spare": 3})
         within = parse_command(["A", "destroy", "stone", "tool", "best", "within", "6"]).parameters
         self.assertEqual((within["blockType"], within["toolChoice"]), ("minecraft:stone", "best"))
+        enchanted = parse_command(
+            ["A", "destroy", "continuous", "with", "FORTUNE", "tool", "best", "spare", "3"]).parameters
+        self.assertEqual(enchanted, {"mode": "continuous", "toolChoice": "best", "spare": 3,
+                                     "enchantment": "fortune"})
         for typed in ("Diamond_Pickaxe", "minecraft:diamond_pickaxe"):
             command = parse_command(["A", "destroy", "stone", "tool", typed])
             self.assertEqual(command.parameters["toolChoice"], "minecraft:diamond_pickaxe")
-        for bad in ("stop tool best", "spare 3", "tool", "tool b@d", "tool best tool best"):
+        for bad in ("stop tool best", "spare 3", "tool", "tool b@d", "tool best tool best",
+                    "tool iron_pickaxe with fortune", "with fortune", "tool best with unbreaking",
+                    "tool best with silk_touch with fortune"):
             with self.subTest(bad=bad), self.assertRaises(CommandSyntaxError):
                 parse_command(["A", "destroy", *bad.split()])
 
@@ -239,6 +284,21 @@ class ServiceTests(unittest.TestCase):
         self.assertFalse(result.accepted)
         self.assertIn("would drop below 2 uses left", result.message)
 
+    def test_hold_best_with_fortune_names_the_enchanted_choice(self):
+        self.slots.append(tool(21, "iron_pickaxe", maximum=IRON, fortune=3))
+        result = self.service.execute(["Alice", "hold", "best", "for", "stone", "with", "fortune"])
+        self.assertTrue(result.accepted, result.message)
+        self.assertEqual(self.requests("swap"), [("swap", {"name": "Alice", "a": 21, "b": 1})])
+        self.assertIn("hold best for stone with fortune: moved iron_pickaxe (fortune 3) from slot 21 to hotbar 1",
+                      result.message)
+        self.assertEqual(result.data["enchantment"], "fortune")
+
+    def test_hold_best_with_an_enchantment_and_no_candidate_is_an_error(self):
+        result = self.service.execute(["Alice", "hold", "best", "with", "silk_touch"])
+        self.assertFalse(result.accepted)
+        self.assertIn("nothing with silk_touch to hold", result.message)
+        self.assertEqual(self.requests("swap", "hotbar"), [])
+
     def test_destroy_tool_best_holds_the_tool_before_it_starts_breaking(self):
         self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "best"])
         methods = [call[0] for call in self.requests("swap", "hotbar", "mine")]
@@ -267,6 +327,35 @@ class ServiceTests(unittest.TestCase):
         self.service.poll_mining(lambda _: True)
         self.assertEqual(self.requests("swap", "hotbar"), [])
 
+    def test_destroy_single_with_an_enchantment_and_no_candidate_is_refused(self):
+        result = self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "best", "with", "fortune"])
+        self.assertFalse(result.accepted)
+        self.assertIn("nothing with fortune to hold", result.message)
+        self.assertEqual(self.requests("swap", "hotbar", "mine"), [])
+
+    def test_the_typed_entry_keeps_the_enchantment_with_tool_best_only(self):
+        from endbot_core.operations import Operation
+
+        with self.assertRaisesRegex(CommandSyntaxError, "hold best or destroy"):
+            self.service.execute_operation(
+                Operation("destroy", "Alice", {"tool": "iron_pickaxe", "enchantment": "fortune"}))
+
+    def test_a_continuous_loop_passes_the_enchantment_to_every_choice(self):
+        self.slots.append(tool(21, "iron_pickaxe", maximum=IRON, fortune=3))
+        self.service.execute(["Alice", "destroy", "continuous", "tool", "best", "with", "fortune"])
+        self.control.calls.clear()
+        self.service.poll_mining(lambda _: True)
+        self.assertEqual(self.requests("swap"), [("swap", {"name": "Alice", "a": 21, "b": 1})])
+        self.assertEqual(self.requests("mine")[0][1]["mode"], "continue")
+
+    def test_a_continuous_loop_with_no_enchanted_candidate_ends_with_a_message(self):
+        self.service.execute(["Alice", "destroy", "continuous", "tool", "best", "with", "fortune"])
+        notices = self.service.poll_mining(lambda _: True)
+        self.assertEqual(len(notices), 1)
+        _, level, text = notices[0]
+        self.assertEqual(level, "warning")
+        self.assertEqual(text, "Endbot: Alice: destroy continuous stopped: nothing with fortune to hold")
+        self.assertEqual(self.service._mining_tools, {})
 
     def test_destroy_with_one_item_holds_it_or_is_refused(self):
         self.service.execute(["Alice", "destroy", "1", "64", "2", "tool", "dirt"])

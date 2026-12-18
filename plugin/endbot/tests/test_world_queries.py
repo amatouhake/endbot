@@ -408,7 +408,7 @@ class FeedbackTests(unittest.TestCase):
         self.assertNotIn("durability", item_summary(stone))
         self.assertNotIn("efficiency", item_summary(pickaxe))  # a meta without enchantment reads stays plain
 
-    def test_item_summary_reports_efficiency_for_tool_choice(self):
+    def test_item_summary_reports_tool_choice_enchantments(self):
         from endstone_endbot.inventory_sync import item_summary
 
         def meta(levels):
@@ -420,8 +420,11 @@ class FeedbackTests(unittest.TestCase):
         plain = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:unbreaking": 2}))
         self.assertNotIn("efficiency", item_summary(plain))
         self.assertNotIn("silkTouch", item_summary(plain))
+        self.assertNotIn("fortune", item_summary(plain))
         silky = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:silk_touch": 1}))
         self.assertEqual(item_summary(silky)["silkTouch"], 1)
+        lucky = SimpleNamespace(type=tool, amount=1, item_meta=meta({"minecraft:fortune": 3}))
+        self.assertEqual(item_summary(lucky)["fortune"], 3)
 
         def broken(key):
             raise RuntimeError("unreadable enchantment")

@@ -605,9 +605,10 @@ Queries about Bots and the world, and how blocks and areas are chosen.
   `interact` job. A block or the crosshair is clicked at most once every 4 ticks
   ([why](COMMANDS.md#targets-crosshair-coordinates-block-types-and--entities)).
 - `bot:hold()` with no item holds the best tool for the block in sight, and `bot:hold{block="stone", spare=5}`
-  names the block and never wears a tool below 5 uses. `bot:destroy("stone", {tool="best"})` and
-  `bot:destroy({mode="continuous", tool="best"})` pick the tool for each block first; an item in place of `best`, such
-  as `tool="iron_pickaxe"`, holds that one
+  names the block and never wears a tool below 5 uses. `enchantment="silk_touch"` or `"fortune"` narrows the choice,
+  as in `bot:hold{block="stone", enchantment="fortune"}`. `bot:destroy("stone", {tool="best"})` and
+  `bot:destroy({mode="continuous", tool="best", enchantment="silk_touch"})` pick the tool for each block first; an
+  item in place of `best`, such as `tool="iron_pickaxe"`, holds that one and takes no enchantment
   ([how](COMMANDS.md#holding-the-best-tool)).
 - `count` also ends a repeating `jump` (jumps), a crosshair `attack` (hits) and a `use` with `hold` or `interval`
   (presses): `bot:jump({interval=10, count=3})`, `bot:use({mode="continuous", hold=30, count=3})`.
@@ -1074,7 +1075,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:look()` | target: player | none |
 | `:swap()` | a: integer, b: integer | none |
-| `:hold()` | none | block: string, spare: integer |
+| `:hold()` | none | block: string, spare: integer, enchantment: silk_touch / fortune |
 | `:hold()` | item: string | none |
 | `:hotbar()` | none | none |
 | `:hotbar()` | slot: integer | none |
@@ -1084,10 +1085,10 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:interact()` | target: string | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer, area: area |
-| `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, area: area |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, tool: string, spare: integer |
-| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | tool: string, spare: integer |
-| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, area: area |
+| `:destroy()` | none | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, enchantment: silk_touch / fortune, area: area |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate | face: down / up / north / south / west / east, tool: string, spare: integer, enchantment: silk_touch / fortune |
+| `:destroy()` | x: coordinate, y: coordinate, z: coordinate, face: down / up / north / south / west / east | tool: string, spare: integer, enchantment: silk_touch / fortune |
+| `:destroy()` | type: string | mode: once / continuous / stop, ticks: integer, count: integer, tool: string, spare: integer, enchantment: silk_touch / fortune, area: area |
 | `:drop()` | none | none |
 | `:drop()` | selector: stringOrInteger | count: integer |
 | `:container()` | none | none |

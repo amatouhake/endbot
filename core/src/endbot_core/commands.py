@@ -418,11 +418,13 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("Slots are 1-36. An empty side is a move; equipment is excluded. BDS validates the request.",),
     ),
     "hold": HelpTopic(
-        "hold", "select an item by exact identifier", ("hold <item>", "hold best [for <block type>] [spare <uses>]"),
+        "hold", "select an item by exact identifier",
+        ("hold <item>", "hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]"),
         ("Selects the lowest matching hotbar slot, or swaps the lowest main stack into the selected hotbar slot.",
          "Item IDs accept minecraft: or no prefix. Replies describe the request; BDS validates it.",
          "best holds the cheapest item that breaks the block in sight (or the block type) about as fast as any.",
-         "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.",),
+         "spare never wears a tool below that many uses left. Blocks Endbot does not know keep the held item.",
+         "with silk_touch or with fortune narrows best to that enchantment; fortune takes the highest level first.",),
     ),
     "inventory": HelpTopic(
         "inventory",
@@ -561,7 +563,8 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "destroy <x> <y> <z> [down|up|north|south|west|east]",
             "destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>]",
             "destroy ... [within <area>] [except <area>]",
-            "destroy ... tool best|<item> [spare <uses>]",
+            "destroy ... tool best [spare <uses>] [with silk_touch|fortune]",
+            "destroy ... tool <item> [spare <uses>]",
         ),
         (
             "once (default) breaks one block in sight; x y z breaks that block. ~ is relative to the Bot.",
@@ -570,7 +573,7 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "continuous holds left-click along the Bot's sight, also after you log off; waits when empty.",
             "Other commands do not cancel it; only destroy stop, stop, death or disconnect end it.",
             "tool best holds the best item for each block first, as hold best does; tool <item> holds that item.",
-            "spare keeps worn tools, with either.",
+            "spare keeps worn tools, with either. Only tool best takes with silk_touch or with fortune.",
             "for ends continuous mining after that many ticks, aborting a block in progress.",
             "count ends it after that many broken blocks; waiting costs nothing, and both limits combine.",
             "No interval mode. No automatic walking; BDS controls speed, drops and durability.",
@@ -1213,7 +1216,9 @@ DESTROY_CLAUSES = {
 
 DESTROY_USAGE = "destroy accepts once, continuous, stop, [continuous] for <ticks> [count <blocks>], or x y z [face]"
 TOOL_USAGE = "Use destroy ... tool best|<item> [spare <uses>]"
-HOLD_BEST_USAGE = "Use hold best [for <block type>] [spare <uses>]"
+HOLD_BEST_USAGE = "Use hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]"
+ENCHANTMENT_USAGE = "with silk_touch|fortune is allowed only with hold best or destroy ... tool best"
+ENCHANTMENTS = frozenset({"silk_touch", "fortune"})
 # The most durability any tool has (netherite, 2031) stays well inside; past it, spare would keep every tool.
 SPARE_MAX = 10_000
 
@@ -1225,25 +1230,36 @@ def _spare(raw: str) -> int:
     return int(raw)
 
 
+def _enchantment(raw: str) -> str:
+    enchantment = raw.lower()
+    if enchantment not in ENCHANTMENTS:
+        raise CommandSyntaxError(ENCHANTMENT_USAGE)
+    return enchantment
+
+
 def _take_tool(tokens: list[str]) -> tuple[dict, list[str]]:
-    """Pull destroy's ``tool best|<item>`` and ``spare <uses>`` out of any place in the command."""
+    """Pull destroy's ``tool best|<item>``, ``spare <uses>`` and ``with <enchantment>`` out of the command."""
     found, rest = {}, []
     index = 0
     while index < len(tokens):
         word = tokens[index].lower()
-        if word not in {"tool", "spare"}:
+        if word not in {"tool", "spare", "with"}:
             rest.append(tokens[index])
             index += 1
             continue
-        key = "toolChoice" if word == "tool" else "spare"
+        key = {"tool": "toolChoice", "spare": "spare", "with": "enchantment"}[word]
         if key in found or index + 1 >= len(tokens):
-            raise CommandSyntaxError(TOOL_USAGE)
+            raise CommandSyntaxError(ENCHANTMENT_USAGE if word == "with" else TOOL_USAGE)
         value = tokens[index + 1]
         if word == "tool":
             found[key] = "best" if value.lower() == "best" else _item(value)
-        else:
+        elif word == "spare":
             found[key] = _spare(value)
+        else:
+            found[key] = _enchantment(value)
         index += 2
+    if "enchantment" in found and found.get("toolChoice") != "best":
+        raise CommandSyntaxError(ENCHANTMENT_USAGE)
     if "spare" in found and "toolChoice" not in found:
         raise CommandSyntaxError("spare keeps worn tools only with tool; use destroy ... tool best spare <uses>")
     return found, rest
@@ -1430,13 +1446,20 @@ def parse_command(arguments: list[str]) -> BotCommand:
         tokens = remaining[1:]
         while tokens:
             clause = tokens.pop(0).lower()
-            key = {"for": "blockType", "spare": "spare"}.get(clause)
+            key = {"for": "blockType", "spare": "spare", "with": "enchantment"}.get(clause)
             if key is None or key in parameters or not tokens:
                 raise CommandSyntaxError(HOLD_BEST_USAGE)
             value = tokens.pop(0)
-            parameters[key] = _block_type(value) if key == "blockType" else _spare(value)
+            if key == "blockType":
+                parameters[key] = _block_type(value)
+            elif key == "spare":
+                parameters[key] = _spare(value)
+            else:
+                parameters[key] = _enchantment(value)
         return BotCommand(operation, name, parameters)
     if operation == "hold":
+        if any(token.lower() == "with" for token in remaining):
+            raise CommandSyntaxError(ENCHANTMENT_USAGE)
         if len(remaining) != 1:
             raise CommandSyntaxError("Use hold <item>")
         item = remaining[0].lower()  # identifiers fold case, as block and entity types do
@@ -1638,8 +1661,8 @@ class BotCommandService:
         self._mining_unreachable = {}
         # Consecutive polls a loop found nothing to break, per loop entry.
         self._mining_waiting = {}
-        # `destroy continuous ... tool`: (loop entry, spare, item or None for the best) by loop key; each new block gets
-        # its tool.
+        # `destroy continuous ... tool`: (loop entry, spare, item or None for the best, enchantment) by loop key;
+        # each new block gets its tool.
         self._mining_tools = {}
         # Repeating targeted inputs the poll worker follows, by (Bot name, channel). Entries are
         # (name, identity, channel, job, source, target, area, label). A `target` is what an interact job
@@ -1858,7 +1881,8 @@ class BotCommandService:
                     tool = self._mining_tools.get(key)
                 if target and tool is not None and tool[0] is entry:
                     # tool: the item for this block is held before the runtime starts breaking it.
-                    self._hold_best(self.control, name, identity, held, target["blockName"], tool[1], tool[2])
+                    self._hold_best(self.control, name, identity, held, target["blockName"], tool[1], tool[2],
+                                    enchantment=tool[3])
                 waiting = self._continue_mining_loop(name, identity, loop_id, source, mining, target)
                 if self._waited(key, entry, waiting) == WAITING_NOTICE_POLLS:
                     notices.append(self._waiting_notice(entry))
@@ -2208,15 +2232,23 @@ class BotCommandService:
             if seen.get("kind") != "block":
                 raise LocalizedError("No block in sight; use hold best for <block type>")
             block = seen["block"]["type"]
-        choice = self._hold_best(control, name, identity, held, block, command.parameters.get("spare"))
-        shown = block.removeprefix("minecraft:")
+        enchantment = command.parameters.get("enchantment")
+        choice = self._hold_best(control, name, identity, held, block, command.parameters.get("spare"),
+                                 enchantment=enchantment)
+        shown = block.removeprefix("minecraft:") + (
+            tr(lang, " with {enchantment}", enchantment=enchantment) if enchantment else "")
         data = {"name": name, "blockType": block, "known": choice is not None}
+        if enchantment is not None:
+            data["enchantment"] = enchantment
         if choice is None:
             text = tr(lang, "hold best: no break data for {block}; kept the held item", block=shown)
             return CommandResult(True, (reply(text, name),), data=data)
         data.update(slot=choice.slot, item=choice.item, ticks=choice.ticks, drops=choice.drops,
                     changed=not choice.held, selectedHotbarSlot=choice.slot if choice.slot <= 9 else held)
         item = choice.item.removeprefix("minecraft:") if choice.item else Text("empty hand")
+        if enchantment is not None and choice.item:
+            level = choice.fortune if enchantment == "fortune" else choice.silk_touch
+            item = tr(lang, "{item} ({enchantment} {level})", item=item, enchantment=enchantment, level=level)
         text = tr(
             lang,
             "hold best for {block}: {item} in hotbar {slot} is already held (about {ticks} ticks)" if choice.held
@@ -2229,7 +2261,8 @@ class BotCommandService:
         return CommandResult(True, (reply(text, name),), data=data)
 
     def _hold_best(self, control, name: str, identity: str, held, block_type: str,
-                   spare: int | None = None, only: str | None = None) -> tools.Choice | None:
+                   spare: int | None = None, only: str | None = None,
+                   enchantment: str | None = None) -> tools.Choice | None:
         """Hold what ``tools.choose`` picks for ``block_type`` through the ordinary hotbar select or swap.
 
         ``only`` narrows the choice to one item. None means Endbot has no break data for the block, and the
@@ -2241,8 +2274,10 @@ class BotCommandService:
             raise LocalizedError("Bot is not online")
         slots = self.world.inventory(name, identity)["slots"]
         try:
-            choice = tools.choose(block_type, slots, held, spare, only)
+            choice = tools.choose(block_type, slots, held, spare, only, enchantment)
         except LookupError:
+            if enchantment is not None:
+                raise LocalizedError("nothing with {enchantment} to hold", enchantment=enchantment) from None
             if only is not None:
                 item = only.removeprefix("minecraft:")
                 if spare is not None and any(entry["name"] == only for entry in slots):
@@ -2776,7 +2811,8 @@ class BotCommandService:
                 if choice and target:
                     self._hold_best(control, command.name, status["identityId"], status.get("selectedHotbarSlot"),
                                     target["blockName"], command.parameters.get("spare"),
-                                    None if choice == "best" else choice)
+                                    None if choice == "best" else choice,
+                                    enchantment=command.parameters.get("enchantment"))
             result = control.request("mine", name=command.name, **target)
             key = command.name.casefold()
             with self._mining_lock:
@@ -2795,7 +2831,8 @@ class BotCommandService:
                     if "toolChoice" in command.parameters:
                         choice = command.parameters["toolChoice"]
                         self._mining_tools[key] = (self._mining_loops[key], command.parameters.get("spare"),
-                                                   None if choice == "best" else choice)
+                                                   None if choice == "best" else choice,
+                                                   command.parameters.get("enchantment"))
                 elif mode != "stop":
                     self._mining_loops[key] = (
                         result["name"],

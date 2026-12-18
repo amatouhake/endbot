@@ -65,7 +65,7 @@ The confirmation threshold is `[ask] confirm-below` (default `0.8`). The confide
 reported confidence and choice probabilities. It is **not yet calibrated**: `0.8` is a conservative starting point,
 not a measured "80% correct" probability.
 
-Refusals and service failures are chat lines in your game language. If a script named `chain` was saved before Endbot shipped its built-in `chain`, that stored script keeps the name and `/botask` refuses every request until the operator renames it. Rate limits apply: one request at a time and, by
+Refusals and service failures are chat lines in your game language. If a script named `chain` was saved before Endbot shipped its built-in `chain`, that stored script keeps the name and `/botask` refuses every request until the operator renames it; players see only that `/botask` is unavailable, and the endbotd log line says `code=chain_shadowed`. Rate limits apply: one request at a time and, by
 default, six requests per player per minute.
 
 ## Enabling it (operator)

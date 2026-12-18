@@ -248,7 +248,7 @@ class EndbotService:
             control=self._runtime_control,
             world=world,
             scripting_enabled=lambda: self.scripts.config.enabled,
-            builtin_chain=self._chain_is_builtin,
+            chain_problem=self._chain_problem,
             run=lambda argv, principal: self.runner.submit(argv, principal, command="botscript"),
             deliver=self._ask_deliver,
             log=self._log,
@@ -778,12 +778,15 @@ class EndbotService:
             return
         self.deliver_now(sender.to, [], wire)
 
-    def _chain_is_builtin(self) -> bool:
-        """Whether `/botscript run chain` reaches Endbot's built-in, not an older stored script of that name."""
+    def _chain_problem(self) -> str | None:
+        """Why `/botscript run chain` would not reach Endbot's built-in: no store, or an older stored script."""
+        store = self.scripts.store
+        if store is None:
+            return "scripts_unavailable"
         try:
-            return self.scripts.store.get("chain").builtin
+            return None if store.get("chain").builtin else "chain_shadowed"
         except LocalizedError:
-            return False
+            return "chain_shadowed"
 
     def _ask_bots(self, principal: Principal) -> list[dict]:
         """Online Bot profiles ``principal`` may control, using ownership's visibility rule itself."""

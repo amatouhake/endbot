@@ -34,7 +34,9 @@ PRECHECK_LINES = {
     "in_flight": "wait for your previous /botask request",
     "no_online_bot": "no online Bot is yours to control",
     "bot_list_unavailable": "the Bot list could not be read; try again later",
-    "chain_shadowed": "a saved script named chain hides Endbot's built-in chain; ask the operator to rename it",
+    # Neutral on purpose: the shadowing script may be someone else's private script. The log line says why.
+    "chain_shadowed": "/botask is unavailable on this server; ask the operator",
+    "scripts_unavailable": "Scripts are unavailable; see the server log",
 }
 
 REFUSAL_LINES = {
@@ -109,7 +111,7 @@ class AskService:
         control,
         world,
         scripting_enabled: Callable[[], bool],
-        builtin_chain: Callable[[], bool] = lambda: True,
+        chain_problem: Callable[[], str | None] = lambda: None,
         run: Callable[[list[str], object], bool],
         deliver: Callable[..., None],
         log: Callable[[str, str], None],
@@ -121,7 +123,7 @@ class AskService:
         self._control = control
         self._world = world
         self._scripting_enabled = scripting_enabled
-        self._builtin_chain = builtin_chain
+        self._chain_problem = chain_problem
         self._run = run
         self._deliver = deliver
         self._log = log
@@ -154,8 +156,9 @@ class AskService:
             return False
         # /botask runs `/botscript run chain`, and a stored script that predates the built-in wins that name:
         # running it would hand the validated step to someone else's script (or be refused as theirs).
-        if not self._builtin_chain():
-            self._precheck_refusal(principal, started, "chain_shadowed")
+        problem = self._chain_problem()
+        if problem is not None:
+            self._precheck_refusal(principal, started, problem)
             return False
 
         key = str(principal.player_id)

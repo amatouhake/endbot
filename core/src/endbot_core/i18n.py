@@ -1581,9 +1581,8 @@ JA.update({
     "wait for your previous /botask request": "前の /botask の要求が終わるまで待ってください",
     "no online Bot is yours to control": "操作できるオンラインの Bot はありません",
     "the Bot list could not be read; try again later": "Bot 一覧を読めませんでした。後で試してください",
-    "a saved script named chain hides Endbot's built-in chain; ask the operator to rename it":
-        "chain という名前の保存済みスクリプトが Endbot の組み込み chain を隠しています。"
-        "オペレーターに名前の変更を頼んでください",
+    "/botask is unavailable on this server; ask the operator":
+        "このサーバーでは /botask を使えません。オペレーターに聞いてください",
     "the sentence is too long; use at most 200 characters": "文が長すぎます。200文字以内にしてください",
     "too many Bots are yours to control": "操作できる Bot が多すぎます",
     "I can turn one sentence into one Bot action; use /botscript run chain or plain /bot commands":

@@ -115,7 +115,7 @@ IDENTITY = "00000000-0000-4000-8000-000000000001"
 
 class DirectHarness:
     def __init__(self, *, ask_enabled=True, scripting=True, bots=None, decisions=None, per_minute=6, threshold=0.8,
-                 builtin_chain=True):
+                 chain_problem=None):
         self.clock = ManualClock()
         self.bots = [
             {"name": "Alice", "identityId": IDENTITY, "connectionState": "online"},
@@ -140,7 +140,7 @@ class DirectHarness:
             control=self.control,
             world=self.world,
             scripting_enabled=lambda: scripting,
-            builtin_chain=lambda: builtin_chain,
+            chain_problem=lambda: chain_problem,
             run=self.run,
             deliver=self.deliver,
             log=self.log,
@@ -181,7 +181,8 @@ class AskServicePrecheckTests(unittest.TestCase):
             ("disabled", {"ask_enabled": False}, None),
             ("scripting_disabled", {"scripting": False}, None),
             ("empty", {}, None),
-            ("chain_shadowed", {"builtin_chain": False}, None),
+            ("chain_shadowed", {"chain_problem": "chain_shadowed"}, None),
+            ("scripts_unavailable", {"chain_problem": "scripts_unavailable"}, None),
         ]
         for code, options, principal in cases:
             with self.subTest(code=code):
@@ -480,6 +481,23 @@ class EndbotAskLinkTests(ServiceHarness):
             "desiredState": "online",
             "connectionState": state,
         }
+
+    def test_chain_problem_reports_a_missing_store_and_a_built_in_chain(self):
+        self.assertIsNone(self.service._chain_problem())
+        store = self.service.scripts.store
+        self.service.scripts.store = None
+        self.addCleanup(setattr, self.service.scripts, "store", store)
+        self.assertEqual(self.service._chain_problem(), "scripts_unavailable")
+
+    def test_a_missing_script_store_is_a_refusal_not_a_link_error(self):
+        link, player, sender = self.prepare()
+        self.add_bot("Alice", IDENTITY)
+        decisions = self.install_decisions(FakeDecisions())
+        store = self.service.scripts.store
+        self.service.scripts.store = None
+        self.addCleanup(setattr, self.service.scripts, "store", store)
+        self.assertEqual(self.submit(link, sender, "botask", "Alice come"), {"accepted": False, "code": "refused"})
+        self.assertEqual(decisions.calls, [])
 
     def test_plan_crosses_the_link_echoes_and_reaches_runner_submit_with_the_player_principal(self):
         link, player, sender = self.prepare()

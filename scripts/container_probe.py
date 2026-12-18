@@ -218,6 +218,80 @@ def exercise_containers(output: Path, console, control, wait, report, logtext):
     case("a shulker box does not go into another", "put all into undyed_shulker_box",
          r"put stone x3 .*\(the server refused the rest\)", {"1": ["red_shulker_box", 1]})
 
+    setup("furnace", [(1, "raw_iron", 3), (2, "oak_log", 4)])
+    x, z = state()["origin"]
+    place = f"{x} 200 {z + 2}"
+    both = {"1": ["raw_iron", 3], "2": ["oak_log", 4]}
+    case("furnace: empty slots", "container furnace", f"furnace at {place}: 1: input, 2: fuel, 3: output", both)
+    case("furnace: smeltable input", "put raw_iron 3 into furnace", "put raw_iron x3 into furnace$",
+         {"2": ["oak_log", 4]})
+    case("furnace: input listed", "container furnace", "1: input: raw_iron x3, 2: fuel, 3: output",
+         {"2": ["oak_log", 4]})
+    case("furnace: input is not overwritten", "put oak_log 4 into furnace", "Nothing moved: the container is full",
+         {"2": ["oak_log", 4]})
+    case("furnace: input survives the refusal", "container furnace", "1: input: raw_iron x3, 2: fuel, 3: output",
+         {"2": ["oak_log", 4]})
+
+    setup("furnace", [(1, "coal", 2)])
+    case("furnace: fuel", "put coal 2 into furnace", "put coal x2 into furnace$", {})
+    case("furnace: fuel listed", "container furnace", "1: input, 2: fuel: coal x2, 3: output", {})
+
+    setup("furnace", [(1, "oak_log", 4)])
+    case("furnace: forced fuel", "put oak_log 4 into furnace fuel", "put oak_log x4 into furnace$", {})
+    case("furnace: forced fuel listed", "container furnace", "1: input, 2: fuel: oak_log x4, 3: output", {})
+
+    setup("furnace", [(1, "oak_log", 4)])
+    case("furnace: put all refused", "put all into furnace", "put all is not meaningful in this container",
+         {"1": ["oak_log", 4]})
+
+    setup("smoker", [(1, "beef", 2), (2, "raw_iron", 1)])
+    case("smoker: food input", "put beef 2 into smoker", "put beef x2 into smoker$", {"2": ["raw_iron", 1]})
+    case("smoker: input listed", "container smoker", "1: input: beef x2, 2: fuel, 3: output",
+         {"2": ["raw_iron", 1]})
+    case("smoker: ore refused", "put raw_iron into smoker", "The item neither smelts in this block nor burns as fuel",
+         {"2": ["raw_iron", 1]})
+
+    setup("blast_furnace", [(1, "raw_iron", 2)])
+    case("blast furnace: ore input", "put raw_iron 2 into blast_furnace", "put raw_iron x2 into blast_furnace$", {})
+    case("blast furnace: input listed", "container blast_furnace", "1: input: raw_iron x2, 2: fuel, 3: output", {})
+
+    setup("furnace", [(1, "raw_iron", 1), (2, "oak_planks", 2), (3, "raw_gold", 1)])
+    case("furnace output: input", "put raw_iron into furnace", "put raw_iron x1 into furnace$",
+         {"2": ["oak_planks", 2], "3": ["raw_gold", 1]})
+    case("furnace output: fuel", "put oak_planks 2 into furnace", "put oak_planks x2 into furnace$",
+         {"3": ["raw_gold", 1]})
+    case("furnace: take all ignores input and fuel", "take all from lit_furnace",
+         "Nothing moved: there are no such items", {"3": ["raw_gold", 1]})
+    time.sleep(16)
+    case("furnace output: different input", "put raw_gold into furnace", "put raw_gold x1 into furnace$", {})
+    done = "1: input: raw_gold x1, 2: fuel: oak_planks x1, 3: output"
+    case("furnace output: smelted", "container furnace", f"{done}: iron_ingot x1", {})
+    case("furnace: take all takes output only", "take all from furnace", "took iron_ingot x1 from furnace$",
+         {"1": ["iron_ingot", 1]})
+
+    setup("brewing_stand", [(1, "blaze_powder", 2), (2, "potion", 1), (3, "potion", 1), (4, "nether_wart", 1)])
+    potions = {"2": ["potion", 1], "3": ["potion", 1], "4": ["nether_wart", 1]}
+    case("brewing stand: empty slots", "container brewing_stand",
+         "1: ingredient, 2: bottle 1, 3: bottle 2, 4: bottle 3, 5: fuel",
+         {"1": ["blaze_powder", 2], **potions})
+    case("brewing stand: fuel", "put blaze_powder into brewing_stand", "put blaze_powder x2 into brewing_stand$",
+         potions)
+    case("brewing stand: fuel listed", "container brewing_stand", "5: fuel: blaze_powder x[12]$", potions)
+    case("brewing stand: bottles", "put potion 2 into brewing_stand", "put potion x2 into brewing_stand$",
+         {"4": ["nether_wart", 1]})
+    case("brewing stand: bottles listed", "container brewing_stand",
+         "2: bottle 1: potion x1, 3: bottle 2: potion x1, 4: bottle 3", {"4": ["nether_wart", 1]})
+    case("brewing stand: ingredient", "put nether_wart into brewing_stand", "put nether_wart x1 into brewing_stand$",
+         {})
+    case("brewing stand: take all takes bottles only", "take all from brewing_stand",
+         "took potion x2 from brewing_stand$", {"1": ["potion", 1], "2": ["potion", 1]})
+    case("brewing stand: ingredient and fuel stay", "container brewing_stand",
+         r"1: ingredient: nether_wart x1, 2: bottle 1, 3: bottle 2, 4: bottle 3, 5: fuel: blaze_powder x[12]",
+         {"1": ["potion", 1], "2": ["potion", 1]})
+
+    setup("lit_furnace")
+    case("lit furnace: empty slots", "container lit_furnace", "1: input, 2: fuel, 3: output", {})
+
     setup("chest", [(1, "stone", 5)])
     case("sneak", "sneak on", "sneak on")
     case("sneaking", "container chest", "Bot is sneaking", {"1": ["stone", 5]})
@@ -232,8 +306,8 @@ def exercise_containers(output: Path, console, control, wait, report, logtext):
 
     setup("chest", [(1, "stone", 5)], [[0, 1, 2, "minecraft:stone"]])
     case("a covered chest does not open", "container chest", "The container did not open", {"1": ["stone", 5]})
-    setup("furnace", [(1, "stone", 5)])
-    case("other blocks are not clicked", "container furnace", "Not a container Bots can use", {"1": ["stone", 5]})
+    setup("crafting_table", [(1, "stone", 5)])
+    case("other blocks are not clicked", "container crafting_table", "Not a container Bots can use", {"1": ["stone", 5]})
 
     setup("chest", stones)
     offset = send("put all into chest")

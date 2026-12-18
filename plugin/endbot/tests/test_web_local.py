@@ -11,7 +11,7 @@ from pathlib import Path
 
 HAS_LIBRARIES = all(importlib.util.find_spec(name) for name in ("aiohttp", "webauthn", "cbor2"))
 if HAS_LIBRARIES:
-    from aiohttp import ClientSession, WSMsgType
+    from aiohttp import ClientConnectionError, ClientSession, WSMsgType
     from endbotd.web_connections import (
         MAX_FRAME_BYTES,
         MAX_SESSION_CONNECTIONS,
@@ -123,8 +123,9 @@ class LocalWebCase(unittest.IsolatedAsyncioTestCase):
     async def json(self, response):
         return json.loads(await response.text())
 
-    async def connect(self, token=GOOD):
-        socket = await self.client.ws_connect(self.base + "/ws", headers=self.browser_headers(token))
+    async def connect(self, token=GOOD, compress=0):
+        socket = await self.client.ws_connect(
+            self.base + "/ws", headers=self.browser_headers(token), compress=compress)
         self.sockets.append(socket)
         return socket
 
@@ -324,10 +325,33 @@ class WebSocketTests(LocalWebCase):
         await binary.send_bytes(b"binary")
         message = await binary.receive(timeout=3)
         self.assertEqual((message.type, message.data), (WSMsgType.CLOSE, 1009))
-        large = await self.connect()
-        await large.send_str(" " * (MAX_FRAME_BYTES + 1))
-        message = await large.receive(timeout=5)
+        # Browsers deflate frames, so a compressed frame over the limit reaches the server's own size
+        # check whole; the server then runs a full close handshake and the 1009 always arrives.
+        deflated = await self.connect(compress=15)
+        self.assertTrue(deflated.compress)
+        await deflated.send_str(" " * (MAX_FRAME_BYTES + 1))
+        message = await deflated.receive(timeout=5)
         self.assertEqual((message.type, message.data), (WSMsgType.CLOSE, 1009))
+
+    async def test_an_uncompressed_oversized_frame_is_refused_from_its_header(self):
+        # aiohttp refuses an uncompressed frame from its declared length: it sends the 1009 close frame,
+        # then drops the transport with the rest of the payload unread, so the peer resets the connection.
+        # The client's write races that reset and may fail. Usually the close frame is still read, but
+        # when the reset tears the client transport down first the frame is lost (seen about 1 in 400
+        # runs on Linux), so only "refused and dropped" is deterministic here. The deflated case in
+        # test_binary_and_oversized_frames_close_with_1009 pins the 1009 code itself.
+        large = await self.connect()
+        try:
+            await large.send_str(" " * (MAX_FRAME_BYTES + 1))
+        except (ClientConnectionError, ConnectionError):
+            pass
+        message = await large.receive(timeout=5)
+        if message.type is WSMsgType.CLOSE:
+            self.assertEqual(message.data, 1009)
+        else:
+            self.assertIn(message.type, (WSMsgType.CLOSED, WSMsgType.ERROR))
+        self.assertTrue(large.closed)
+        self.assertTrue(await async_wait(lambda: len(self.closed) == 1))
 
     async def test_malformed_json_closes_with_1007(self):
         socket = await self.connect()

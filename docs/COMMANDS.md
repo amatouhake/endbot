@@ -643,7 +643,7 @@ Rearrange stacks or bring an item into the hand.
 ```text
 /bot <name> swap <a> <b>
 /bot <name> hold <item>
-/bot <name> hold best [for <block type>] [spare <uses>]
+/bot <name> hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]
 ```
 
 `swap <a> <b>` exchanges two whole stacks in slots 1–36.
@@ -680,13 +680,19 @@ instead, such as `hold best for oak_log`.
 - `spare <uses>` never wears a tool below that many uses left, so it is not broken. A break spends one use, two
   with a sword, and none on a block that breaks at once, except with shears. With every item left out and no empty
   hotbar slot, it is an error.
+- `with silk_touch` chooses only items with Silk Touch; the usual ranking still applies among them. `with fortune`
+  chooses only items with Fortune, takes the highest Fortune level first, and applies the usual ranking within that
+  level. Only one of the two may be given, in any order with `spare`; neither goes with plain `hold <item>`. `spare`
+  still keeps a worn enchanted tool out of the choice. When nothing enchanted is left to hold, the error names the
+  enchantment.
 - Holding works as `hold <item>`: a hotbar slot is selected, a main slot swaps into the selected hotbar slot.
 - A block Endbot has no break data for (see [the tool table](COMPATIBILITY.md#tool-table)) keeps the held item.
 - Haste, Mining Fatigue, water and standing in the air slow every item alike, so they do not change the choice.
 
 The reply names the choice and its predicted time, for example
-`hold best for stone: moved stone_pickaxe from slot 14 to hotbar 1 (about 12 ticks)`. BDS still decides the real
-break time and drops.
+`hold best for stone: moved stone_pickaxe from slot 14 to hotbar 1 (about 12 ticks)` or
+`hold best for stone with fortune: moved diamond_pickaxe (fortune 3) from slot 14 to hotbar 1 (about 3 ticks)`.
+BDS still decides the real break time and drops.
 
 In forms, **Inventory... / Hold item...** takes an item ID and **Swap slots...** offers two 1-36 dropdowns. They echo
 the typed command, including any item prefix. Group targets accept swap and hold too.
@@ -1019,7 +1025,7 @@ Break blocks with ordinary Survival mining: hold left-click on a block, or keep 
 /bot <name> destroy count <blocks>
 /bot <name> destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot <name> destroy stop
-/bot <name> destroy ... tool best [spare <uses>]
+/bot <name> destroy ... tool best [spare <uses>] [with silk_touch|fortune]
 /bot <name> destroy ... tool <item> [spare <uses>]
 ```
 
@@ -1059,12 +1065,15 @@ is no `interval` mode, because `continuous` already waits for the next block.
 `tool best` holds the best item for the block before it is broken, as [`hold best`](#holding-the-best-tool) does.
 `tool <item>` holds that item instead, such as `destroy stone tool iron_pickaxe`. Both go with every form that breaks
 something: `destroy tool best`, `destroy <x> <y> <z> tool best`, `destroy oak_log tool stone_axe`,
-`destroy continuous count 64 tool best spare 10`.
+`destroy continuous count 64 tool best spare 10`, `destroy continuous count 64 tool best with fortune spare 10`.
 
 - A continuous loop picks again for every new block, so a loop that meets stone, then dirt, then a log changes tools
   as it goes. A block that is still breaking keeps its tool.
 - `spare <uses>` keeps worn tools, as for `hold best`. When nothing is left to hold, a
   single block is refused and a loop ends with a message.
+- `with silk_touch` or `with fortune` narrows `tool best` as it does `hold best`, in any order with `spare`; only one
+  of the two may be given. It does not go with `tool <item>`. When no item with the enchantment is left to hold, a
+  single block is refused and a loop ends with a message, exactly as when `spare` leaves nothing.
 - With `tool <item>`, several stacks of the item are chosen among as `hold best` would. Without any, or with only worn
   ones that `spare` keeps, a single block is refused and a loop ends; no other tool takes its place.
 - With `tool best`, a block Endbot has no break data for keeps the held item.
@@ -1441,14 +1450,15 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice hotbar <1-9>
 /bot Alice swap <a> <b>
 /bot Alice hold <item>
-/bot Alice hold best [for <block type>] [spare <uses>]
+/bot Alice hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]
 /bot Alice interact [<x> <y> <z> [face] | <block type> [within <area>] [except <area>] | @<type|id|nearest>]
 /bot Alice interact [<target>] [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice attack @<type|id|nearest> [once|continuous|interval <ticks>|stop] [for <ticks>] [count <n>]
 /bot Alice interact stop
 /bot Alice destroy <block type> [once|continuous|stop] [for <ticks>] [count <blocks>] [within <area>] [except <area>]
 /bot Alice destroy continuous [for <ticks>] [count <blocks>] [within <area>] [except <area>]
-/bot Alice destroy ... tool best|<item> [spare <uses>]
+/bot Alice destroy ... tool best [spare <uses>] [with silk_touch|fortune]
+/bot Alice destroy ... tool <item> [spare <uses>]
 /bot Alice entities [@<type>] [limit <1-64>]
 /bot Alice entity [@<type|id|nearest>]
 /bot Alice target
@@ -1474,4 +1484,5 @@ Coordinates anywhere in `/bot` accept vanilla's compact relative form: `~~-1~` i
 ### Autocomplete
 
 Every documented form works when typed, but in-game autocomplete only partly helps. Bot names are not suggested; use
-`/bot list` to find them. Why: [command declaration](BOT_CONTROL.md#command-declaration).
+`/bot list` to find them. Free-form tails such as the tool-choice `spare` and `with` clauses are not suggested either.
+Why: [command declaration](BOT_CONTROL.md#command-declaration).

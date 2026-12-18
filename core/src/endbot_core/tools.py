@@ -1,8 +1,9 @@
 """Which item in a Bot's inventory breaks a block best (`hold best`, `destroy ... tool best`).
 
 A pure choice over the generated table (``tool_table``) and an inventory as the plugin reads it
-(``{"slot": "3", "name": ..., "count": ..., "durability": {"remaining", "max"}, "efficiency": n}``).
-Holding the choice stays an ordinary hotbar select or inventory swap, as `hold <item>` does.
+(``{"slot": "3", "name": ..., "count": ..., "durability": {"remaining", "max"}, "efficiency": n,
+"silkTouch": n, "fortune": n}``). Holding the choice stays an ordinary hotbar select or inventory swap,
+as `hold <item>` does.
 
 The break time follows the vanilla rule a player's client predicts with: a tool's speed for the block's
 material (plus efficiency squared plus one), divided by the hardness, over 30 ticks when the item makes the block
@@ -69,6 +70,8 @@ class Choice:
     ticks: int  # predicted break time; 0 breaks at once
     drops: bool  # the block drops something when broken with it
     held: bool  # the slot is already held: nothing to change
+    silk_touch: int = 0
+    fortune: int = 0
 
 
 def known(block_type: str) -> bool:
@@ -118,7 +121,8 @@ def _slot(entry) -> int | None:
 
 
 def choose(
-    block_type: str, slots: list[dict], held: int, spare: int | None = None, only: str | None = None
+    block_type: str, slots: list[dict], held: int, spare: int | None = None, only: str | None = None,
+    enchantment: str | None = None,
 ) -> Choice | None:
     """The best slot for ``block_type``, or None when the block is not in the table (keep what is held).
 
@@ -127,8 +131,12 @@ def choose(
     in its place, and LookupError says there is none.
 
     ``only`` names the one item to choose among, never a bare hand. LookupError then says that no such item is left,
-    and a block missing from the table takes the first one.
+    and a block missing from the table takes the first one. ``enchantment`` is ``silk_touch`` or ``fortune`` and
+    narrows the choice to items with it; Fortune's highest level comes first, then the usual ranking. An enchanted
+    choice never falls back to a bare hand.
     """
+    if enchantment not in {None, "silk_touch", "fortune"}:
+        raise ValueError("unknown tool enchantment choice")
     block_type = _block_type(block_type)
     if block_type not in BLOCKS and only is None:
         return None
@@ -141,17 +149,22 @@ def choose(
         occupied.add(slot)
         if only is not None and entry["name"] != only:
             continue
+        silk_touch = int(entry.get("silkTouch") or 0)
+        fortune = int(entry.get("fortune") or 0)
+        if ((enchantment == "silk_touch" and silk_touch <= 0)
+                or (enchantment == "fortune" and fortune <= 0)):
+            continue
         durability = entry.get("durability") or {}
         maximum, remaining = int(durability.get("max") or 0), int(durability.get("remaining") or 0)
         uses = wear(block_type, entry["name"]) if block_type in BLOCKS else 1
         if maximum and spare is not None and remaining - uses < spare:
             continue
         efficiency = int(entry.get("efficiency") or 0)
-        ticks, drops = (break_ticks(block_type, entry["name"], efficiency, bool(entry.get("silkTouch")))
+        ticks, drops = (break_ticks(block_type, entry["name"], efficiency, silk_touch > 0)
                         if block_type in BLOCKS else (0, True))
-        choice = Choice(slot, entry["name"], ticks, drops, slot == held)
+        choice = Choice(slot, entry["name"], ticks, drops, slot == held, silk_touch, fortune)
         candidates.append(((maximum, remaining if maximum else 0), choice))
-    if only is None:
+    if only is None and enchantment is None:
         ticks, drops = break_ticks(block_type, None)
         for slot in HOTBAR:
             if slot not in occupied:
@@ -163,6 +176,10 @@ def choose(
         raise LookupError("no item is left to hold")
     if any(choice.drops for _, choice in candidates):
         candidates = [(key, choice) for key, choice in candidates if choice.drops]
+    # Fortune only matters among items that make the block drop at all.
+    if enchantment == "fortune":
+        highest = max(choice.fortune for _, choice in candidates)
+        candidates = [(key, choice) for key, choice in candidates if choice.fortune == highest]
     fastest = min(choice.ticks for _, choice in candidates)
     eligible = [(key, choice) for key, choice in candidates if choice.ticks <= fastest + SLOWER_TICKS]
     return min(eligible, key=lambda pair: (*pair[0], not pair[1].held, pair[1].slot > 9, pair[1].slot))[1]

@@ -259,7 +259,11 @@ class OperationParityTests(unittest.TestCase):
                 ({"x": "~", "y": 64, "z": 1}, ["look", "at", "~", "64", "1"]),
             ],
             "swap": [({"a": 1, "b": 10}, ["swap", "1", "10"])],
-            "hold": [({"item": "stone"}, ["hold", "stone"])],
+            "hold": [
+                ({"item": "stone"}, ["hold", "stone"]),
+                ({"block": "stone", "spare": 5, "enchantment": "fortune"},
+                 ["hold", "best", "for", "stone", "spare", "5", "with", "fortune"]),
+            ],
             "hotbar": [({}, ["hotbar"]), ({"slot": 2}, ["hotbar", "2"])],
             "radius": [({}, ["radius"]), ({"value": "default"}, ["radius", "default"])],
             "interact": [
@@ -273,6 +277,8 @@ class OperationParityTests(unittest.TestCase):
             "destroy": [
                 ({"mode": "continuous", "count": 64}, ["destroy", "continuous", "count", "64"]),
                 ({"x": 1, "y": 64, "z": 2, "face": "up"}, ["destroy", "1", "64", "2", "up"]),
+                ({"tool": "best", "spare": 3, "enchantment": "silk_touch"},
+                 ["destroy", "tool", "best", "spare", "3", "with", "silk_touch"]),
             ],
             "drop": [({}, ["drop"]), ({"selector": "all"}, ["drop", "all"])],
             "container": [

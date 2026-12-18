@@ -213,10 +213,19 @@ JA: dict[str, str] = {
     "tool best holds the best item for each block first, as hold best does; tool <item> holds that item.":
         "tool best を付けると、ブロックごとに hold best と同じ選び方で持ち替えてから壊します。"
         "tool <item> はそのアイテムを持ちます。",
-    "spare keeps worn tools, with either.": "どちらも spare で傷んだ道具を残せます。",
+    "spare keeps worn tools, with either. Only tool best takes with silk_touch or with fortune.":
+        "どちらも spare で傷んだ道具を残せます。with silk_touch と with fortune は tool best にだけ付けられます。",
+    "with silk_touch or with fortune narrows best to that enchantment; fortune takes the highest level first.":
+        "with silk_touch または with fortune を付けると、best はそのエンチャントの付いた道具だけを選びます。"
+        "fortune ではいちばん高いレベルを先に選びます。",
     "Every {item} would drop below {spare} uses left": "どの {item} も残り耐久が {spare} を下回ります",
-    "Use hold best [for <block type>] [spare <uses>]":
-        "hold best [for <ブロックの種類>] [spare <回数>] を使用してください",
+    "nothing with {enchantment} to hold": "{enchantment} の付いた持てる道具がありません",
+    " with {enchantment}": " with {enchantment}",
+    "{item} ({enchantment} {level})": "{item} ({enchantment} レベル {level})",
+    "Use hold best [for <block type>] [spare <uses>] [with silk_touch|fortune]":
+        "hold best [for <ブロックの種類>] [spare <回数>] [with silk_touch|fortune] を使用してください",
+    "with silk_touch|fortune is allowed only with hold best or destroy ... tool best":
+        "with silk_touch|fortune は hold best または destroy ... tool best にだけ付けられます",
     "Use destroy ... tool best|<item> [spare <uses>]": "destroy ... tool best|<item> [spare <回数>] を使用してください",
     "spare keeps worn tools only with tool; use destroy ... tool best spare <uses>":
         "spare は tool と一緒に使います。destroy ... tool best spare <回数> を使用してください",

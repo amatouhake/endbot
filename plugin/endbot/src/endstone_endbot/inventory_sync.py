@@ -44,8 +44,8 @@ def inventory_snapshot(player) -> list[dict]:
 
 
 def item_summary(item) -> dict:
-    """Name and count, plus remaining/max durability for damageable items and their Efficiency and Silk Touch levels,
-    which the Bot's tool choice (`hold best`, `destroy ... tool best`) weighs."""
+    """Name and count, plus remaining/max durability for damageable items and their Efficiency, Silk Touch and
+    Fortune levels, which the Bot's tool choice (`hold best`, `destroy ... tool best`) weighs."""
     summary = {"name": item.type.id, "count": item.amount}
     maximum = int(getattr(item.type, "max_durability", 0) or 0)
     if maximum > 0:
@@ -57,6 +57,9 @@ def item_summary(item) -> dict:
         silk_touch = _enchant_level(item, "minecraft:silk_touch")
         if silk_touch > 0:
             summary["silkTouch"] = silk_touch
+        fortune = _enchant_level(item, "minecraft:fortune")
+        if fortune > 0:
+            summary["fortune"] = fortune
     return summary
 
 

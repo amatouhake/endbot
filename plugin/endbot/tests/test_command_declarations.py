@@ -143,6 +143,9 @@ DOCUMENTED_NAMED_FORMS = [
     *[[target, "drop", *tail] for target in ("Alice", "#miners", "#miners[1]")
       for tail in (("1",), ("12",), ("36",), ("offhand",), ("head",), ("chest",), ("legs",), ("feet",),
                    ("all",), ("stone",), ("minecraft:stone", "7"), ("stone", "0"), ("head", "2"))],
+    ["Alice", "hold", "best", "with", "silk_touch"],
+    ["Alice", "hold", "best", "spare", "2", "with", "fortune"],
+    ["Alice", "destroy", "continuous", "tool", "best", "with", "fortune", "spare", "3"],
     ["Alice", "destroy"],
     ["Alice", "destroy", "continuous"],
     ["Alice", "destroy", "stop"],

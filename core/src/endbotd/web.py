@@ -14,9 +14,15 @@ from urllib.parse import urlsplit
 from endbot_core.enrollment import _is_xuid
 from endbot_core.i18n import tr
 from endbotd.authority import Authority
+from endbotd.config import DEFAULT_WEB_LOCAL_PORT
 from endbotd.web_store import LinkCodes, LinkIdentity, WebStore, WebStoreError
 
 STORE_DIRECTORY = "web"
+
+
+def local_web_origin(port: int) -> str:
+    """The canonical localhost origin; a browser omits the default port."""
+    return "http://localhost" if port == 80 else f"http://localhost:{port}"
 
 
 def web_origin(value: object) -> str | None:
@@ -43,7 +49,7 @@ def web_origin(value: object) -> str | None:
 
 class WebService:
     def __init__(self, section: dict, stores_directory: Path, authority: Authority, *, base: Path | None = None,
-                 log: Callable[[str, str], None] | None = None) -> None:
+                 log: Callable[[str, str], None] | None = None, local_port: int | None = None) -> None:
         self._log = log or (lambda level, message: None)
         self._authority = authority
         self.store: WebStore | None = None
@@ -58,15 +64,23 @@ class WebService:
         self.on_sessions_removed: Callable[[list[str]], None] = lambda hashes: None
         # Told when a passkey is added, so the player hears about it in chat (P4).
         self.on_passkey_added: Callable[[dict], None] = lambda account: None
-        self.configure(section, base)
+        self.configure(section, base, local_port=local_port)
 
-    def configure(self, section: dict, base: Path | None) -> None:
+    def configure(self, section: dict, base: Path | None, *, local_port: int | None = None) -> None:
         """Apply the settings: at start and after a deploy. The one store stays, so it keeps a single writer."""
         self.enabled = section.get("enabled", False) is True
+        self.local = section.get("local", False) is True
         name = section.get("display-name", "")
         self.display_name = name[:64] if isinstance(name, str) and name.isprintable() else ""
         try:
-            self.origin = web_origin(section.get("origin"))
+            if self.local:
+                port = local_port if local_port is not None else section.get("local-port", DEFAULT_WEB_LOCAL_PORT)
+                if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+                    raise ValueError("web.local-port must be an integer from 1 to 65535")
+                self.local_port = port
+                self.origin = local_web_origin(port)
+            else:
+                self.origin = web_origin(section.get("origin"))
         except ValueError as error:
             self.origin = None
             self._log("error", f"Web disabled: {error}")
@@ -82,7 +96,8 @@ class WebService:
                 self.auth = WebAuth(self.store, self.codes, self.origin, self._authority, log=self._log,
                                     on_sessions_removed=lambda hashes: self.on_sessions_removed(hashes),
                                     on_passkey_added=lambda account: self.on_passkey_added(account))
-                self.site = self._load_site(section, base, self._authority)
+                # A trusted-site return is cross-site by design, so localhost mode does not offer it.
+                self.site = None if self.local else self._load_site(section, base, self._authority)
 
     def _load_site(self, section: dict, base: Path | None, authority: Authority):
         from endbotd.web_site import SiteConfig, SiteConfigError, TrustedSite

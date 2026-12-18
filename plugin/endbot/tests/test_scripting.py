@@ -1356,6 +1356,31 @@ class LifecycleTests(unittest.TestCase):
         first = next(params for method, params in self.raw.calls if method == "move")
         self.assertEqual(first["expectedIdentityId"], "11111111-1111-4111-8111-111111111111")
 
+    def test_a_new_chain_for_a_bot_replaces_the_starters_earlier_one(self):
+        chain = Script("chain", "params {}", "builtin:1", "builtin", "Endbot", "shared")
+        schema = [{"name": "bot", "type": "bot"}]
+        runners = iter([FakeRunner([], schema) for _ in range(3)])
+        self.host.process_factory = lambda *args: next(runners)
+
+        def prepared(identity):
+            deadline = time.monotonic() + 3
+            run = next(run for run in self.host.active() if run.identity == identity)
+            while not run.bot_pins and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return run
+
+        first = prepared(self.host.start(chain, {"bot": "Alice"}, self.source))
+        # Another controller's chain for the same Bot is theirs: it keeps running.
+        other = prepared(self.host.start(chain, {"bot": "Alice"}, replace(self.source, player_id="someone")))
+        second = prepared(self.host.start(chain, {"bot": "Alice"}, self.source))
+        self.assertTrue(first.canceled.wait(3))
+        time.sleep(0.1)
+        self.assertFalse(other.canceled.is_set())
+        self.assertFalse(second.canceled.is_set())
+        # An ordinary script never replaces anything.
+        self.assertFalse(Script("chain", "params {}", "r1").one_run_per_bot)
+        self.host.cancel()
+
     def test_stale_mining_poll_cannot_disown_a_newer_runs_loop(self):
         status = self.raw.request("status", name="Alice")
         first = {**status, "mining": {"loopId": "first"}}

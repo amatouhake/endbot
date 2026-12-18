@@ -283,8 +283,9 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
   "Alice stopped at step 2/4 (hit zombie 3): …". The run's cleanup then stops the inputs the chain still owns.
 - A `mine` step cannot yet tell its own mining from a newer `destroy` someone started on the same Bot: it waits for
   that one instead.
-- Each step is logged as it starts. Running `stop` (or a new chain) for the same bot ends a chain that is waiting on
-  an input it replaces; two chains moving the same bot at once are not prevented.
+- Each step is logged as it starts. A new `chain` you start for a Bot stops your earlier `chain` for that Bot, so the
+  latest instruction wins; to queue work, put the steps in one chain. A chain someone else started is not stopped.
+  The new run still needs a free run slot (`controller-runs`).
 - Not checked in game yet; see [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Declaring a script

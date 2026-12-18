@@ -58,6 +58,9 @@ is gated by the controller role instead (`Principal` in `core/src/endbot_core/pr
   only inputs the run still owns, so a newer command on the same Bot survives. Types are sent with `minecraft:` so
   `once`/`continuous`/`stop` never parse as destroy modes, and `give` reads the inventory first so a short drop
   never counts as done.
+- `ONE_RUN_PER_BOT` built-ins (`chain`): when a run's Bot parameter is resolved, `_prepare` cancels the same
+  controller's earlier runs of that built-in pinned to the same Bot identity. The old run's cleanup is
+  ownership-aware, so it never undoes inputs the new run already started.
 - Known gap: mining waits have no job id (`_wait_mining` watches the Bot's current mining), so a `mine` step waits for
   a newer `destroy` started by someone else. Fixing it means carrying the mining loop id into the script job. Skills are table entries, so a later decision model can produce the same step text.
 

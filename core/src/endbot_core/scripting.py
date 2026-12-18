@@ -117,6 +117,8 @@ class ScriptRun:
     trigger: str | None = None
     event: dict | None = None
     on_end: object = None
+    # A one-run-per-Bot built-in (``chain``): its run for a Bot replaces the starter's earlier one.
+    one_per_bot: bool = False
 
 
 class ScriptService:
@@ -439,6 +441,7 @@ class ScriptService:
                 trigger=trigger,
                 event=event,
                 on_end=on_end,
+                one_per_bot=script.one_run_per_bot,
             )
             self._runs[identity] = run
             run.thread = threading.Thread(
@@ -476,7 +479,25 @@ class ScriptService:
             elif spec["type"] == "bot":
                 bot = next(bot for bot in bots if bot["name"] == result[name])
                 run.bot_pins[bot["name"].casefold()] = bot["identityId"]
+        if run.one_per_bot:
+            self._replace_earlier(run)
         return result
+
+    def _replace_earlier(self, run):
+        """Stop the starter's earlier runs of the same built-in for any of this run's Bots.
+
+        Only the same controller's runs: another controller's run is theirs to stop. The old run's cleanup
+        stops only the inputs it still owns, so whatever this run starts is never undone by it.
+        """
+        bots = set(run.bot_pins.values())
+        with self._lock:
+            earlier = [other for other in self._runs.values()
+                       if other is not run and other.one_per_bot and not other.canceled.is_set()
+                       and other.name.casefold() == run.name.casefold()
+                       and self._controller(other.source) == self._controller(run.source)
+                       and bots & set(other.bot_pins.values())]
+        for other in earlier:
+            other.canceled.set()
 
     def _guard(self, run, target):
         if not isinstance(target, str) or not target.startswith("#"):

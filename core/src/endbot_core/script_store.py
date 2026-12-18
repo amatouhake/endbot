@@ -35,6 +35,9 @@ FILE_OWNER = "file"
 BUILTIN_OWNER = "builtin"
 BUILTIN_OWNER_NAME = "Endbot"
 BUILTIN_DIRECTORY = Path(__file__).with_name("builtin_scripts")
+# Built-ins whose new run for a Bot replaces the same controller's earlier run of it for that Bot:
+# a new instruction to a Bot takes over instead of waiting behind the old one.
+ONE_RUN_PER_BOT = frozenset({"chain"})
 FILE_SUFFIX = ".luau"
 VISIBILITIES = ("private", "shared")
 # New scripts and copies start private; the owner shares them explicitly.
@@ -68,6 +71,11 @@ class Script:
     def builtin(self):
         """Shipped with Endbot: read-only in game, shared, never stored."""
         return self.owner == BUILTIN_OWNER
+
+    @property
+    def one_run_per_bot(self):
+        """A new run of this built-in for a Bot stops its starter's earlier run for that Bot."""
+        return self.builtin and self.name.casefold() in ONE_RUN_PER_BOT
 
 
 class ScriptChanged(LocalizedError):

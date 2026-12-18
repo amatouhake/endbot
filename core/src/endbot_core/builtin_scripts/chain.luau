@@ -3,7 +3,8 @@
 --   /botscript run chain Alice "come; hit zombie 3; mine oak_log 10; give oak_log 10"
 -- Steps are separated by `;` or new lines. Every step is checked before the first one runs.
 -- A step ends when its work is done; a failure, or another command that stops or replaces the
--- step's work, ends the whole chain and says which step it was.
+-- step's work, ends the whole chain and says which step it was. A new chain you start for the
+-- same Bot stops this one (endbotd does that for this built-in), so the latest instruction wins.
 --
 -- Skills (Japanese names in brackets are accepted too):
 --   stop                         [止まって]  stop what the Bot is doing

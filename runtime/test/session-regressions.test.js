@@ -841,8 +841,12 @@ test('crafting reads the recipes BDS sends and refuses what no recipe or grid ca
     recipe('minecraft:stick', 7, 1, 2, [cell('minecraft:oak_planks'),
       { type: 'valid', descriptor_type: 'item_tag', tag: 'minecraft:planks', count: 1 }], 1),
     recipe('minecraft:iron_pickaxe', 8, 3, 3, Array(9).fill(cell('minecraft:stick')), 2)
-  ], shapeless_recipes: [] })
+  ], shapeless_recipes: [{ recipe_id: 'minecraft:charcoal', input: [cell('minecraft:oak_log')],
+    output: [{ network_id: 3, count: 1, metadata: 0, block_runtime_id: 0, extra: { has_nbt: 0 } }],
+    block: 'furnace', priority: 0, network_id: 9 }] })
   assert.deepEqual([...session.recipes.keys()], ['minecraft:stick', 'minecraft:iron_pickaxe'])
+  assert.deepEqual(session.smeltingRecipes.get('furnace'), [{ name: 'minecraft:oak_log', metadata: 0, count: 1 }])
+  assert.deepEqual(session.smeltingRecipes.get('blast_furnace'), [])
   queued.length = 0
   assert.equal((await session.craft({ item: 'minecraft:oak_planks' })).reason, 'no_recipe')
   assert.deepEqual(await session.craft({ item: 'minecraft:iron_pickaxe', count: 2 }),

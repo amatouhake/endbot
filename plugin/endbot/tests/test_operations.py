@@ -138,6 +138,7 @@ class OperationRoundTripTests(unittest.TestCase):
     def test_well_formed_examples_parse_as_commands_from_their_text(self):
         for operation in (
             Operation("destroy", "Alice", {"type": "oak_log", "count": 5}),
+            Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True}),
             Operation("tp", "#miners[2]", {"dimension": "nether", "x": 1, "y": "~", "z": -2.5}),
             Operation("spawn", "Alice", {"x": 1, "y": 64, "z": 2, "yaw": 90, "pitch": 0}),
             Operation("use", "Alice", {"mode": "continuous", "hold": 10, "ticks": 200}),
@@ -147,6 +148,16 @@ class OperationRoundTripTests(unittest.TestCase):
                 text = operation.text().removeprefix("/bot ").split(" ")
                 self.assertEqual(parse_command(text), parse_command(operation.argv()))
                 self.assertEqual(parse_operation(text), operation)
+
+    def test_a_clause_boolean_is_only_true_or_absent(self):
+        operation = Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True})
+        self.assertEqual(operation.argv(), ["Alice", "put", "coal", "into", "furnace", "fuel"])
+        with_area = Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True,
+                                               "area": "within 4"})
+        self.assertEqual(with_area.argv(), ["Alice", "put", "coal", "into", "furnace", "within", "4", "fuel"])
+        self.assertEqual(parse_operation(with_area.argv()), with_area)
+        with self.assertRaises(ValueError):
+            Operation("put", "Alice", {"selector": "coal", "fuel": False}).argv()
 
     def test_only_canonical_text_reads_back(self):
         for argv in (

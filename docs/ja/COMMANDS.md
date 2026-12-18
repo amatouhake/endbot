@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 6878bb99f1696530f2edf92a4da7fe42731a6ca3 -->
+<!-- source: docs/COMMANDS.md 0b35ac8c71fe4cc21b10157e03921c76c69978d0 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -682,7 +682,8 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 ```text
 /bot <name> container [<container>]
 /bot <name> take <item|slot|all> [count] [from <container>]
-/bot <name> put <item|slot|all> [count] [into <container>]
+/bot <name> put <item|slot> [count] [into <container>] [fuel]
+/bot <name> put all [into <container>]
 ```
 
 `<container>` の書き方:
@@ -699,7 +700,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 | --- | --- |
 | `<item> [count]` | そのアイテム。必要なだけ複数のスロットから動かします。個数を省略するとすべてです |
 | `<slot> [count]` | そのスロット。`take` ではコンテナのスロット (`container` の表示の番号)、`put` では `inventory` と同じ 1–36 です |
-| `all` | すべて。`put all` はホットバーと道具も含みます。防具とオフハンドは残ります |
+| `all` | すべて。`put all` はホットバーと道具も含みます。防具とオフハンドは残ります。かまど、溶鉱炉、燻製器、醸造台では使えません |
 
 例:
 
@@ -707,10 +708,16 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 /bot Alice container chest
 /bot Alice take iron_ingot 32 from chest
 /bot Alice put all into barrel within 4
+/bot Alice put oak_log 16 into furnace fuel
 ```
 
 - 1 つのコマンドで、コンテナを開き、アイテムを動かし、閉じます。Bot は歩きません。コンテナは 6 ブロック以内にあり、ほかのブロックに隠れていない必要があります。
-- 使えるのは、チェスト (ラージチェスト、トラップチェスト、銅のチェストも)、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパーです。かまどなど、ほかのブロックはクリックしません。
+- 使えるのは、チェスト (ラージチェスト、トラップチェスト、銅のチェストも)、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパー、かまど、溶鉱炉、燻製器、醸造台です。かまど、溶鉱炉、燻製器は、燃えている状態 (`lit_furnace`、`lit_blast_furnace`、`lit_smoker`) でも同じように使えます。
+- かまど、溶鉱炉、燻製器のスロットは、表示の順に `1=input`、`2=fuel`、`3=output` です。醸造台は `1=ingredient`、`2..4=bottle 1..3`、`5=fuel` です。空のスロットも名前付きで表示されます。
+- そのブロックで精錬できるアイテムは `input` へ、燃料にしかならないアイテムは `fuel` へ入ります。原木のように両方に使えるものは `input` が優先です。最後に `fuel` を付けると燃料スロットに入れます。どちらにも使えないアイテムは拒否されます。精錬できるかどうかは BDS が送るレシピで決まります。
+- 醸造台では、ブレイズパウダーは `fuel` へ、ポーションとガラス瓶は空いている `bottle` へ 1 つずつ、それ以外は `ingredient` へ入ります。`fuel` を付けたときはブレイズパウダーだけです。
+- アイテムを入れるとき、違うアイテムが入っているスロットは上書きしません。入りきらなかったときも、一部だけ動いたときと同じように理由を付けて成功になります。
+- `take all` は、かまど、溶鉱炉、燻製器では `output` だけ、醸造台では 3 つの `bottle` だけを取り出します。`take <item>` はそのアイテムが入っているスロットから取り出し、`take <slot>` には `container` が表示した番号を使います。
 - 返事は、BDS が受け付けて実際に動いた個数です。例: `chest から iron_ingot x20 を取り出しました (指定は 32 個、残りがありません)`。一部だけ動いたときは、理由を付けて成功になります。1 つも動かなければエラーです。
 - 1 回の操作は最長 6 秒です。チェストが壊れた、Bot が倒れたなどで途中で終わっても、それまでに動いたアイテムは戻らず、その個数を返事します。
 - コンテナを開こうとすると、移動、採掘、繰り返しのアクションは止まります。開かなかったときも同じです。対象外のブロックや届かないものを指定したときは止まりません。
@@ -1306,7 +1313,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice container [<x> <y> <z> | <block type> [within <area>] [except <area>]]
 /bot Alice take <item|slot> [count] [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
-/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
+/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]] [fuel]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice craft <item> [count] [with <item>] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop

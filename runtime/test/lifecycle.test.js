@@ -360,8 +360,12 @@ test('a container visit stops the running inputs and refuses other actions until
   lifecycle.move('Alice', 'forward')
   lifecycle.action('Alice', 'attack', 'continuous')
   session.mining = { state: 'active' }
-  await assert.rejects(lifecycle.container('Alice', { ...visit, blockName: 'minecraft:furnace' }), /Not a container/)
+  await assert.rejects(lifecycle.container('Alice', { ...visit, blockName: 'minecraft:stone' }), /Not a container/)
   await assert.rejects(lifecycle.container('Alice', { ...visit, move: { direction: 'take', selector: 'all', count: 1 } }))
+  await assert.rejects(lifecycle.container('Alice',
+    { ...visit, blockName: 'minecraft:furnace', move: { direction: 'put', selector: 'all' } }), /put all/)
+  await assert.rejects(lifecycle.container('Alice',
+    { ...visit, move: { direction: 'put', selector: 'minecraft:coal', fuel: true } }), /no fuel slot/)
   assert.equal(session.mining.state, 'active')
   assert.equal(lifecycle.status('Alice').inputs.movement, 'forward')
   const opened = lifecycle.container('Alice', visit)

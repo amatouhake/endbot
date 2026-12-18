@@ -56,6 +56,19 @@ for (const stack of [false, true]) {
     assert.equal(decoded.transaction.actions[1].new_item.count, stack ? 5 : 1)
   })
 }
+test('furnace and brewing slot container names round-trip with window indexes', () => {
+  for (const [container, slot] of [['furnace_ingredient', 0], ['furnace_fuel', 1], ['furnace_output', 2],
+    ['blast_furnace_ingredient', 0], ['smoker_ingredient', 0], ['brewing_input', 0], ['brewing_result', 3],
+    ['brewing_fuel', 4]]) {
+    const action = stackAction('place', stackSlot('inventory', 9, 42), stackSlot(container, slot, 0), 1)
+    const result = roundTrip('item_stack_request', createStackRequest(-7, [action]))
+    assert.deepEqual(result.requests[0].actions[0], action)
+  }
+  for (const args of [['furnace_fuel', 2, 1], ['brewing_result', 4, 1], ['smoker_fuel', 0, 1]]) {
+    assert.throws(() => stackSlot(...args))
+  }
+})
+
 test('builders reject invalid slot, count, ID and action', () => {
   for (const args of [['armor', 4, 1], ['offhand', 1, 1], ['inventory', 36, 1], ['inventory', 9, undefined]]) {
     assert.throws(() => stackSlot(...args))

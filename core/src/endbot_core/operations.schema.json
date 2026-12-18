@@ -83,7 +83,7 @@
           "uniqueItems": true,
           "items": {"type": "string", "pattern": "^[a-z]+$"}
         },
-        "clause": {"$ref": "#/$defs/word", "description": "The command word written before the value."}
+        "clause": {"$ref": "#/$defs/word", "description": "The command word written before the value; for a boolean it is a presence-only flag written after the whole target."}
       }
     },
     "shape": {
@@ -102,7 +102,7 @@
           }
         },
         "options": {
-          "description": "Optional fields, in command order after the positional ones.",
+          "description": "Optional fields, in command order after the positional ones; a presence-only boolean flag trails area clauses.",
           "type": "object",
           "propertyNames": {"$ref": "#/$defs/name"},
           "additionalProperties": {"$ref": "#/$defs/field"}

@@ -114,6 +114,30 @@ export function readRecipes (packet, itemName) {
   return book
 }
 
+const SMELTING_BLOCKS = ['furnace', 'blast_furnace', 'smoker']
+
+/** The one-ingredient furnace, blast-furnace and smoker recipes `crafting_data` carries, by block tag. */
+export function readSmeltingRecipes (packet) {
+  const book = new Map(SMELTING_BLOCKS.map(block => [block, []]))
+  const add = recipe => {
+    if (!book.has(recipe?.block)) return
+    const cells = (recipe.input ?? []).map(ingredient)
+    const used = cells.filter(Boolean)
+    if (cells.includes(undefined) || used.length !== 1) return
+    book.get(recipe.block).push(used[0])
+  }
+  for (const recipe of packet?.shaped_recipes ?? []) add(recipe)
+  for (const recipe of packet?.shapeless_recipes ?? []) add(recipe)
+  return book
+}
+
+/** Whether `name` is an input of a smelting recipe for that block. Without metadata, only the name is asked. */
+export function smeltsIn (book, block, itemName, metadata = undefined) {
+  const name = String(itemName ?? '')
+  return (book?.get(block) ?? []).some(cell => (cell.tag !== undefined ? tagHas(cell.tag, name)
+    : cell.name === name && (cell.metadata === ANY_METADATA || metadata === undefined || cell.metadata === Number(metadata))))
+}
+
 /**
  * The recipes that can use `ingredient`, with every cell whose tag takes it narrowed to that item. Cells that cannot
  * take it keep what they accept, so a campfire made with oak logs still takes either coal.

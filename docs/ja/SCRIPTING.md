@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 117ad03d0ab422b6092b8bbc122047eeb42fa5bd -->
+<!-- source: docs/SCRIPTING.md 0eca0d7ff292ae76f9a0ee8ebbd7bcb574d0855a -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -492,7 +492,7 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 | --- | --- |
 | `bot:inventory()` | `slots`: 空でないスロットを `{slot, name, count}` で並べます。スロットは `"1"`-`"36"`、`offhand`、`head`、`chest`、`legs`、`feet` |
 | `bot:hotbar()` | `selectedSlot` とホットバーの `slots` |
-| `bot:container("chest")` | `container`: `{type, x, y, z, size}`。`slots`: 中の空でないスロットを `{slot, name, count}` で並べます。`(x, y, z)` も使え、引数なしは Bot が見ているものです |
+| `bot:container("chest")` | `container`: `{type, x, y, z, size}`。`slots`: 中の空でないスロットを `{slot, name, count}` で並べます。かまど、溶鉱炉、燻製器、醸造台では空のスロットも表示され、`input`/`fuel`/`output` や `ingredient`/`bottle 1`/`fuel` の名前が付きます。`(x, y, z)` も使え、引数なしは Bot が見ているものです |
 | `bot:entities()` | `entities`: 近くのプレイヤー以外のエンティティを近い順に最大 10 件 (`{type = "@zombie"}` で 1 つの種類だけ、`{limit = 64}` で件数を増やせます)、`{runtimeId, type, distance, position, health, maxHealth, nameTag}` で並べます。Mob でなければ `health` は nil |
 | `bot:entity("@cow")` | `entity`: 16 ブロック以内のそうした要素 1 つ。`"@9"`、`"@nearest"`、引数なしも使えます |
 
@@ -928,7 +928,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:container()` | x: coordinate, y: coordinate, z: coordinate | なし |
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
-| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area, fuel: boolean |
 | `:craft()` | item: string | count: integer, with: string, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -950,9 +950,12 @@ runtime に届かないと、後片付けができないことがあります。
 local r = b:take("iron_ingot", {count = 32, from = "chest"})
 if r.ok then log(r.data.count .. " moved") end          -- 32 より少ないことがあります
 b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
+b:put("coal", {into = "furnace", fuel = true})
 ```
 
 - `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`refused`、`time`、`interrupted` (途中で終わった) のどれかになります。
+- 名前付きスロットの操作でも、`count` は動いたアイテムの個数です。かまど、溶鉱炉、燻製器、醸造台では `data.container` に `input` や `bottle 1` のようなスロット名が入り、`slots` には空のスロットも残ります。
+- かまど、溶鉱炉、燻製器では、精錬できるものは `input`、燃料だけのものは `fuel` へ入ります。強制するときは `fuel=true` です。`put` したアイテムがどちらにも使えなければ `code` は `refused`、理由はゲームのメッセージのまま返ります。醸造台では、ブレイズパウダーは `fuel`、ポーションやガラス瓶は空いている `bottle`、それ以外は `ingredient` です。
 - 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否)、または `blocked` や `out_of_reach` のようにコンテナを使えなかった理由です。
 - Bot が続けていた入力は、`container opened` という理由で終わります。
 

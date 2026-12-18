@@ -6,8 +6,8 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 
 import {
-  batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, possibleCrafts, readRecipes, recipesWith,
-  tagHas
+  batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, possibleCrafts, readRecipes,
+  readSmeltingRecipes, recipesWith, smeltsIn, tagHas
 } from '../src/crafting.js'
 import { ContainerVisit, itemFacts } from '../src/containers.js'
 import { createStackRequest } from '../src/stack-requests.js'
@@ -104,6 +104,32 @@ test('crafting_data is read into crafting-table recipes by the item they make', 
   const [pickaxe] = BOOK.get('minecraft:iron_pickaxe')
   assert.equal(pickaxe.cells.filter(Boolean).length, 5)
   assert.equal(BOOK.get('minecraft:oak_planks')[0].shaped, false)
+})
+
+test('furnace recipes are read by their furnace block tag', () => {
+  const book = readSmeltingRecipes({
+    shaped_recipes: [
+      { ...shaped('minecraft:iron_ore_smelting', 41, 1, 1, [byName('minecraft:iron_ore')],
+        output('minecraft:iron_ingot', 1)), block: 'blast_furnace' },
+      { ...shaped('minecraft:too_much', 42, 1, 2, [byName('minecraft:iron_ore'), byName('minecraft:coal')],
+        output('minecraft:iron_ingot', 1)), block: 'blast_furnace' }
+    ],
+    shapeless_recipes: [
+      { ...shapeless('minecraft:charcoal', 43, [byTag('minecraft:logs_that_burn')], output('minecraft:coal', 1)),
+        block: 'furnace' },
+      { ...shapeless('minecraft:stone_smelting', 44, [byName('minecraft:cobblestone', 1, 3)],
+        output('minecraft:stone_pickaxe', 1)), block: 'furnace' },
+      { ...shapeless('minecraft:not_furnace', 45, [byName('minecraft:oak_log')], output('minecraft:oak_planks', 1)),
+        block: 'crafting_table' }
+    ]
+  })
+  assert.ok(smeltsIn(book, 'furnace', 'minecraft:oak_log'))
+  assert.ok(smeltsIn(book, 'furnace', 'minecraft:cobblestone', 3))
+  assert.ok(!smeltsIn(book, 'furnace', 'minecraft:cobblestone', 0))
+  assert.ok(smeltsIn(book, 'blast_furnace', 'minecraft:iron_ore'))
+  assert.ok(!smeltsIn(book, 'blast_furnace', 'minecraft:oak_log'))
+  assert.ok(!smeltsIn(book, 'smoker', 'minecraft:oak_log'))
+  assert.ok(!smeltsIn(undefined, 'furnace', 'minecraft:oak_log'))
 })
 
 test('recipes with MoLang ingredients, odd sizes or no network ID are left out', () => {

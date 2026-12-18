@@ -74,8 +74,13 @@ JA: dict[str, str] = {
     "show what is in a container": "コンテナの中身を表示する",
     "Opens the container as a player does, lists it and closes it. No argument is what the Bot looks at.":
         "プレイヤーと同じようにコンテナを開き、中身を表示して閉じます。省略すると Bot が見ているコンテナです。",
-    "Chests, ender chests, barrels, shulker boxes, hoppers, dispensers and droppers within 6 blocks.":
-        "6ブロック以内のチェスト、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパーが対象です。",
+    (
+        "Chests, ender chests, barrels, shulker boxes, hoppers, dispensers, droppers, furnaces, blast furnaces, "
+        "smokers and brewing stands within 6 blocks."
+    ): (
+        "6ブロック以内のチェスト、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパー、"
+        "かまど、溶鉱炉、燻製器、醸造台が対象です。"
+    ),
     "Opening one stops movement, mining and repeated actions. A sneaking Bot cannot open one.":
         "開くと移動、採掘、繰り返しの操作は止まります。スニーク中の Bot は開けません。",
     "take items out of a container": "コンテナからアイテムを取り出す",
@@ -94,8 +99,8 @@ JA: dict[str, str] = {
         "container [<x> <y> <z>|<block type> [within <area>] [except <area>]] を使用してください",
     "Use take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]]":
         "take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]] を使用してください",
-    "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]]":
-        "put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] を使用してください",
+    "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel]":
+        "put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel] を使用してください",
     "An area needs a container's block type": "範囲はコンテナの種類と一緒に指定してください",
     "{operation} slots are 1 to {last}": "{operation} のスロットは1から{last}です",
     "Invalid item identifier": "アイテムIDが正しくありません",
@@ -105,6 +110,19 @@ JA: dict[str, str] = {
     "Bot is using a container": "Bot はコンテナを使用中です",
     "Bot is sneaking; sneak off opens containers": "Bot はスニーク中です。sneak off にするとコンテナを開けます",
     "The container did not open": "コンテナが開きませんでした",
+    "put all is not meaningful in this container": "このコンテナに put all は使えません",
+    "This container has no fuel slot": "このコンテナに燃料スロットはありません",
+    "The item is not a fuel": "そのアイテムは燃料ではありません",
+    "The item neither smelts in this block nor burns as fuel": (
+        "そのアイテムはこのブロックで精錬できず、燃料にもなりません"
+    ),
+    "Only blaze_powder can go into brewing stand fuel": "醸造台の燃料に入れられるのは blaze_powder だけです",
+    "In a furnace, blast furnace or smoker, all is only output; in a brewing stand, only the bottles.":
+        "かまど、溶鉱炉、燻製器では all は出力だけ、醸造台ではボトルだけです。",
+    (
+        "Furnaces, blast furnaces, smokers and brewing stands route items by slot; fuel is the last word "
+        "and forces the fuel slot."
+    ): "かまど、溶鉱炉、燻製器、醸造台ではアイテムに合うスロットに入ります。末尾の fuel で燃料スロットに固定します。",
     "{block} at {position}: {items}": "{position} の {block}: {items}",
     "{block} at {position} is empty": "{position} の {block} は空です",
     "Nothing moved: {reason}": "何も動きませんでした: {reason}",
@@ -163,6 +181,7 @@ JA: dict[str, str] = {
         "コンテナ (ブロックの種類か x y z、空欄は Bot が見ているもの)",
     "Item identifier, slot or all": "アイテムID、スロット番号、または all",
     "Count (optional)": "個数 (省略可)",
+    "Put into the fuel slot": "燃料スロットに入れる",
     "exchange two inventory stacks": "持ち物の二つのスタックを交換する",
     "Slots are 1-36. An empty side is a move; equipment is excluded. BDS validates the request.":
         "スロットは1-36です。片方が空なら移動します。装備は対象外です。BDS が要求を検証します。",

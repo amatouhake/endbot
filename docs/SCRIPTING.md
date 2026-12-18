@@ -544,12 +544,14 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 | --- | --- |
 | `bot:inventory()` | `slots`: non-empty slots as `{slot, name, count}`; slots `"1"`-`"36"`, `offhand`, `head`, `chest`, `legs`, `feet` |
 | `bot:hotbar()` | `selectedSlot` and the hotbar `slots` |
-| `bot:container("chest")` | `container`: `{type, x, y, z, size}`; `slots`: its non-empty slots as `{slot, name, count}`; also `(x, y, z)`, or no argument for what the Bot looks at |
+| `bot:container("chest")` | `container`: `{type, x, y, z, size}`; `slots`: its slots as `{slot, name, count}`; also `(x, y, z)`, or no argument for what the Bot looks at |
 | `bot:entities()` | `entities`: up to 10 nearby non-player entities, nearest first (`{type = "@zombie"}` for one type, `{limit = 64}` for more), as `{runtimeId, type, distance, position, health, maxHealth, nameTag}`; `health` is nil for non-mobs |
 | `bot:entity("@cow")` | `entity`: one such entry within 16 blocks; also `"@9"`, `"@nearest"` or no argument |
 
 - Inventory, hotbar and `held` items carry `durability = {remaining, max}` for damageable items such as tools and
-  armor.
+  armor. An ordinary container lists its non-empty slots. Furnaces, blast furnaces, smokers and brewing stands also
+  list empty named slots; a slot's `label` is `input`, `fuel`, `output`, `ingredient` or `bottle 1` to `bottle 3` as
+  [container commands](COMMANDS.md#containers) show them.
 - Pass an entity's `selector` (`"@9"`) to `:interact(e.selector)` or `:attack(e.selector)`. Entities always take `@`.
 - Repetition uses the final options table: `bot:interact("@cow", {count=5})`,
   `bot:attack("@zombie", {interval=20, ticks=200})`, `bot:destroy("oak_log", {count=10})`.
@@ -1047,7 +1049,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:container()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
-| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, fuel: boolean, area: area |
 | `:craft()` | item: string | count: integer, with: string, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -1070,6 +1072,7 @@ Named options are a final table: `:move("forward", {ticks=20})`, `:destroy{mode=
 local r = b:take("iron_ingot", {count = 32, from = "chest"})
 if r.ok then log(r.data.count .. " moved") end          -- may be fewer than 32
 b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
+b:put("oak_log", {count = 8, into = "furnace", fuel = true})
 ```
 
 - `data` has `count` (how many moved), `asked`, `moved` (a list of `{item, count}`), `container`, `slots` (what the
@@ -1077,6 +1080,9 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
   `interrupted` (the visit ended early).
 - Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
   the container could not be used, such as `blocked` or `out_of_reach`.
+- Furnaces, blast furnaces, smokers and brewing stands route what is put into them as [container commands](COMMANDS.md#containers)
+  describe. `fuel = true` forces the fuel slot; it is a presence-only flag and cannot be `false`. `put("all")` is
+  refused in those containers.
 - The Bot's running inputs end with the reason `container opened`.
 
 `craft` also answers when it is done:

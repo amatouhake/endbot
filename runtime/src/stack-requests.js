@@ -5,15 +5,19 @@
 // ordinary transactions, which renumber stacks, so the two are never mixed while a window is open.
 
 // The crafting grids are slots of one container: the inventory's 2x2 is 28-31 and a crafting table's 3x3 is 32-40.
-// What a recipe makes appears in slot 50 of the container the schema calls `creative_output` (the protocol's
-// created output, the one after `cursor`), with the request's own ID as its stack ID.
+// Furnace and brewing families are one-slot or bottle runs of the open window, so their request slots keep the
+// window's indexes (fuel 1, furnace output 2, bottles 1-3, brewing fuel 4). What a recipe makes appears in slot 50
+// of the container the schema calls `creative_output` (the protocol's created output, the one after `cursor`), with
+// the request's own ID as its stack ID.
 export const CRAFTING_SLOTS = { first: 28, last: 40 }
 export const CREATED_OUTPUT_SLOT = 50
 const FIRST_SLOT = { crafting_input: CRAFTING_SLOTS.first, creative_output: CREATED_OUTPUT_SLOT }
 
 export function stackSlot (container, slot, stackId) {
   const limits = { hotbar_and_inventory: 35, hotbar: 8, inventory: 35, offhand: 0, armor: 3, cursor: 0,
-    container: 53, barrel: 26, shulker: 26, crafting_input: CRAFTING_SLOTS.last, creative_output: CREATED_OUTPUT_SLOT }
+    container: 53, barrel: 26, shulker: 26, crafting_input: CRAFTING_SLOTS.last, creative_output: CREATED_OUTPUT_SLOT,
+    furnace_ingredient: 0, furnace_fuel: 1, furnace_output: 2, blast_furnace_ingredient: 0, smoker_ingredient: 0,
+    brewing_input: 0, brewing_result: 3, brewing_fuel: 4 }
   if (!Object.hasOwn(limits, container) || !Number.isInteger(slot) || slot < (FIRST_SLOT[container] ?? 0) ||
       slot > limits[container]) {
     throw new Error('Invalid stack request slot')

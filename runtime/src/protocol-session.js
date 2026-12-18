@@ -10,7 +10,7 @@ import { discoverServer } from './discovery.js'
 import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-sync.js'
 import { dropPlan } from './inventory-drops.js'
 import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
-import { checkCraft, fits, GRIDS, readRecipes, recipesWith } from './crafting.js'
+import { checkCraft, fits, GRIDS, readRecipes, readSmeltingRecipes, recipesWith } from './crafting.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
   addJumpInputFlags,
@@ -107,8 +107,9 @@ export class BedrockSession extends EventEmitter {
     this.attributes = {}
     this.openWindow = undefined
     this.containerVisit = undefined
-    // Crafting recipes by the item they make, from `crafting_data`.
+    // Crafting recipes by the item they make, and smelting inputs by furnace block, from `crafting_data`.
     this.recipes = undefined
+    this.smeltingRecipes = undefined
     this.stackRequestId = -1
   }
 
@@ -744,6 +745,7 @@ export class BedrockSession extends EventEmitter {
     const center = { x: blockPosition[0] + 0.5, y: blockPosition[1] + 0.5, z: blockPosition[2] + 0.5 }
     return this.#visit({
       slots,
+      smelting: this.smeltingRecipes,
       click: () => this.interactBlock({ blockPosition, blockRuntimeId, face }),
       // BDS keeps a window open however far its player is moved, so the reach is kept here.
       near: () => Math.hypot(center.x - this.position.x, center.y - this.position.y, center.z - this.position.z) <=
@@ -893,6 +895,7 @@ export class BedrockSession extends EventEmitter {
     this.#onPacket('crafting_data', packet => {
       const names = new Map([...this.itemPalette].map(([name, id]) => [id, name]))
       this.recipes = readRecipes(packet, id => names.get(id))
+      this.smeltingRecipes = readSmeltingRecipes(packet)
     })
     this.#onPacket('script_custom_event', packet => {
       if (packet.event_name === GROUND_EVENT) return this.#acceptUnsupported(packet.event_data)

@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -94,6 +95,34 @@ def _next_steps(windows: bool) -> str:
 
 def _python_name(windows: bool) -> str:
     return "python/python.exe" if windows else "python/bin/python3"
+
+
+def _rename_once(source: Path, target: Path) -> None:
+    source.rename(target)
+
+
+def _rename_with_retry(
+    source: Path,
+    target: Path,
+    *,
+    rename: Callable[[Path, Path], None] | None = None,
+    sleep: Callable[[float], None] | None = None,
+    attempts: int = 10,
+    delay: float = 0.5,
+) -> None:
+    """Rename ``source`` while short-lived sharing locks on its tree are still draining."""
+
+    rename = _rename_once if rename is None else rename
+    sleep = time.sleep if sleep is None else sleep
+    for attempt in range(1, attempts + 1):
+        try:
+            rename(source, target)
+            return
+        except PermissionError as error:
+            if attempt == attempts:
+                raise
+            _print(f"update: retrying the move of {source} to {target}: {error}")
+            sleep(delay)
 
 
 # ---------------------------------------------------------------------------
@@ -626,7 +655,7 @@ def _run_update(
             # The staged doctor and the store migration resolve the instance and server, never their own
             # directory name, so accepting the doctor is the first safe point to publish app/<version>/.
             try:
-                staging.rename(target)
+                _rename_with_retry(staging, target)
             except OSError as error:
                 raise UpdateError(
                     f"cannot move the accepted staging directory {staging} into place: {error}"
@@ -648,6 +677,10 @@ def _run_update(
                     os.chmod(destination, 0o755)
             if snapshot is not None:
                 _delete_snapshot(snapshot)
+            if backup_worlds and snapshot is None:
+                _print(
+                    "update: --backup-worlds had no effect: the BDS version did not change, so no backup was made"
+                )
             _print(f"update: app/current now names {info.version} (previous {previous} is kept in app/)")
             _print(f"update: launcher {', '.join(info.launchers)} replaced from the archive")
             _redeploy_web(paths, info.version, new_python, web_token, web_deploy)
@@ -659,7 +692,7 @@ def _run_update(
         except BaseException:
             if renamed and not current_written and target.exists():
                 try:
-                    target.rename(staging)
+                    _rename_with_retry(target, staging)
                     renamed = False
                 except OSError as error:
                     _print(f"update: WARN: {target} could not be moved back to staging after the failure: {error}")

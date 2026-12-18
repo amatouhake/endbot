@@ -34,6 +34,7 @@ PRECHECK_LINES = {
     "in_flight": "wait for your previous /botask request",
     "no_online_bot": "no online Bot is yours to control",
     "bot_list_unavailable": "the Bot list could not be read; try again later",
+    "chain_shadowed": "a saved script named chain hides Endbot's built-in chain; ask the operator to rename it",
 }
 
 REFUSAL_LINES = {
@@ -108,6 +109,7 @@ class AskService:
         control,
         world,
         scripting_enabled: Callable[[], bool],
+        builtin_chain: Callable[[], bool] = lambda: True,
         run: Callable[[list[str], object], bool],
         deliver: Callable[..., None],
         log: Callable[[str, str], None],
@@ -119,6 +121,7 @@ class AskService:
         self._control = control
         self._world = world
         self._scripting_enabled = scripting_enabled
+        self._builtin_chain = builtin_chain
         self._run = run
         self._deliver = deliver
         self._log = log
@@ -148,6 +151,11 @@ class AskService:
             return False
         if not sentence.strip():
             self._precheck_refusal(principal, started, "empty")
+            return False
+        # /botask runs `/botscript run chain`, and a stored script that predates the built-in wins that name:
+        # running it would hand the validated step to someone else's script (or be refused as theirs).
+        if not self._builtin_chain():
+            self._precheck_refusal(principal, started, "chain_shadowed")
             return False
 
         key = str(principal.player_id)
@@ -211,7 +219,7 @@ class AskService:
 
     def _complete(self, sentence: str, principal, bots: list[dict], started: float) -> None:
         try:
-            outcome = self._interpret(sentence, bots)
+            outcome = self._interpret(sentence, bots, principal)
         except DecisionsError as error:
             self._chat(principal, DECISION_LINES.get(error.code, DECISION_LINES["unavailable"]))
             self._record(principal, started, "error", code=error.code)
@@ -257,7 +265,7 @@ class AskService:
         self._chat(principal, template)
         self._record(principal, started, "refusal", code=outcome.reason)
 
-    def _interpret(self, sentence: str, bots: list[dict]):
+    def _interpret(self, sentence: str, bots: list[dict], principal):
         """The extract/questions/decide/interpret pipeline; DecisionsError and WorldReadError escape."""
         names = [str(bot["name"]) for bot in bots]
         extracted = ask.extract(sentence, names)
@@ -275,7 +283,7 @@ class AskService:
             if bot_name is None:
                 bot_name = first_questions.bot_keys.get(_choice(first, "bot"))
             if bot_name is not None:
-                candidates = self._candidates(skill, bot_name, bots)
+                candidates = self._candidates(skill, bot_name, principal)
                 target_questions = ask.target_questions(skill, candidates, extracted)
                 if target_questions is not None:
                     response = {"answers": self._decisions.decide(extracted.sentence, target_questions.questions)}
@@ -284,10 +292,16 @@ class AskService:
             extracted, first, second, threshold=self.config.ask_confirm_below, candidates=candidates
         )
 
-    def _candidates(self, skill: str, bot_name: str, bots: list[dict]) -> tuple[tuple[str, str], ...]:
+    def _candidates(self, skill: str, bot_name: str, principal) -> tuple[tuple[str, str], ...]:
         if skill == "mine":
             return ask.MINE_CANDIDATES
         folded = bot_name.casefold()
+        try:
+            # Read the visible Bots again right before reading one's surroundings or inventory: its owner may
+            # have made it private during the first decision, and then nothing of it may reach the API or form.
+            bots = list(self._bots(principal))
+        except Exception as error:  # noqa: BLE001 - same refusal as any other read failure
+            raise WorldReadError() from error
         profile = next((bot for bot in bots if str(bot.get("name", "")).casefold() == folded), None)
         if profile is None:
             raise WorldReadError()

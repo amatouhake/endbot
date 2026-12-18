@@ -114,7 +114,8 @@ IDENTITY = "00000000-0000-4000-8000-000000000001"
 
 
 class DirectHarness:
-    def __init__(self, *, ask_enabled=True, scripting=True, bots=None, decisions=None, per_minute=6, threshold=0.8):
+    def __init__(self, *, ask_enabled=True, scripting=True, bots=None, decisions=None, per_minute=6, threshold=0.8,
+                 builtin_chain=True):
         self.clock = ManualClock()
         self.bots = [
             {"name": "Alice", "identityId": IDENTITY, "connectionState": "online"},
@@ -139,6 +140,7 @@ class DirectHarness:
             control=self.control,
             world=self.world,
             scripting_enabled=lambda: scripting,
+            builtin_chain=lambda: builtin_chain,
             run=self.run,
             deliver=self.deliver,
             log=self.log,
@@ -179,6 +181,7 @@ class AskServicePrecheckTests(unittest.TestCase):
             ("disabled", {"ask_enabled": False}, None),
             ("scripting_disabled", {"scripting": False}, None),
             ("empty", {}, None),
+            ("chain_shadowed", {"builtin_chain": False}, None),
         ]
         for code, options, principal in cases:
             with self.subTest(code=code):
@@ -410,6 +413,23 @@ class AskServiceCandidateTests(unittest.TestCase):
         target = harness.decisions.calls[1][1]["target"]
         self.assertEqual(list(target["criteria"].values())[:2], ["minecraft:apple", "minecraft:stone"])
         self.assertEqual(harness.runs[0][0], ["run", "chain", 'Alice "give minecraft:apple"'])
+
+    def test_a_bot_made_private_during_the_first_decision_is_not_read(self):
+        harness = self.harness(decisions=FakeDecisions(skill="give"))
+        harness.world.slots = [{"name": "minecraft:apple"}]
+        original = harness.decisions.decide
+
+        def decide(text, questions):
+            answers = original(text, questions)
+            harness.bots = []  # the owner made Alice private while the API answered
+            return answers
+
+        harness.decisions.decide = decide
+        self.assertTrue(harness.service.submit("Alice give", harness.principal))
+        self.assertTrue(harness.finish())
+        self.assertEqual(harness.world.inventory_calls, [])
+        self.assertEqual(harness.runs, [])
+        self.assertEqual(harness.last_chat(), "Endbot: could not read the Bot's surroundings")
 
     def test_mine_uses_the_fixed_block_list_without_world_or_runtime_reads(self):
         harness = self.harness(decisions=FakeDecisions(skill="mine"))

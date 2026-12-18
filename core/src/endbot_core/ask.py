@@ -751,6 +751,10 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
                 continue
             if least == "skill" and option in TARGET_SKILLS and option != best.skill:
                 continue
+            # hit and give candidates were read from the chosen Bot (its surroundings, its inventory); another
+            # Bot may not see that entity or hold that item, so a Bot alternative would offer a command that fails.
+            if least == "bot" and best.skill in {"hit", "give"}:
+                continue
             try:
                 variant = _build_plan(extracted, first, first_read, second, second_read,
                                       {least: option}, target_candidates)

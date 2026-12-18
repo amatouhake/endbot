@@ -248,6 +248,7 @@ class EndbotService:
             control=self._runtime_control,
             world=world,
             scripting_enabled=lambda: self.scripts.config.enabled,
+            builtin_chain=self._chain_is_builtin,
             run=lambda argv, principal: self.runner.submit(argv, principal, command="botscript"),
             deliver=self._ask_deliver,
             log=self._log,
@@ -776,6 +777,13 @@ class EndbotService:
             self._log("warning", f"A form view could not be sent to the plugin: {error}")
             return
         self.deliver_now(sender.to, [], wire)
+
+    def _chain_is_builtin(self) -> bool:
+        """Whether `/botscript run chain` reaches Endbot's built-in, not an older stored script of that name."""
+        try:
+            return self.scripts.store.get("chain").builtin
+        except LocalizedError:
+            return False
 
     def _ask_bots(self, principal: Principal) -> list[dict]:
         """Online Bot profiles ``principal`` may control, using ownership's visibility rule itself."""

@@ -1,0 +1,453 @@
+"""Pure /botask interpretation: extraction, request shapes, answers, and validation."""
+
+import shlex
+import unittest
+
+from endbot_core import ask
+from endbot_core.tool_table import BLOCKS
+
+
+def noul(yes: float) -> dict:
+    return {"type": "noul", "noul": yes, "confidence": yes}
+
+
+def choice(question: dict, selected: str, confidence: float = 0.9) -> dict:
+    probabilities = {option: 0.01 for option in question["criteria"]}
+    probabilities[selected] = confidence
+    return {"type": "choice", "choice": selected, "probabilities": probabilities, "confidence": confidence}
+
+
+def response(answers: dict) -> dict:
+    return {"answers": answers, "usage": {"input_tokens": 1}}
+
+
+def first_response(questions: ask.Questions, skill: str, *, scope: float = 0.95, bot: str | None = None,
+                   numbers: dict[str, str] | None = None) -> dict:
+    answers = {
+        "scope": noul(scope),
+        "skill": choice(questions.questions["skill"], skill, 0.94),
+    }
+    if "bot" in questions.questions:
+        answers["bot"] = choice(questions.questions["bot"], bot or next(iter(questions.bot_keys)), 0.93)
+    for key, meaning in (numbers or {}).items():
+        answers[key] = choice(questions.questions[key], meaning, 0.92)
+    return response(answers)
+
+
+def target_response(questions: ask.Questions, selected: str) -> ask.Answers:
+    return questions.read(response({"target": choice(questions.questions["target"], selected, 0.91)}))
+
+
+class ExtractionTests(unittest.TestCase):
+    def test_units_positions_and_full_width_digits(self):
+        sentence = "Alice ２０秒おきに １００回殴って"
+        extracted = ask.extract(sentence, ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                          for number in extracted.numbers],
+                         [(20, "秒", "every", 20), (100, "回", "count", 1)])
+        self.assertEqual(extracted.numbers[0].scaled_value, 400)
+        self.assertEqual(extracted.bot, "Alice")
+        self.assertEqual(extracted.literal_words, ())
+
+    def test_a_japanese_bot_name_is_an_exact_substring_mention(self):
+        extracted = ask.extract("アリス 来て", ["アリス", "Bob"])
+        self.assertEqual(extracted.bot, "アリス")
+        self.assertNotIn("bot", ask.first_questions(extracted, ["アリス", "Bob"]).questions)
+
+    def test_an_ascii_bot_name_needs_word_boundaries_but_may_contain_spaces(self):
+        self.assertIsNone(ask.extract("Aliceable come", ["Alice"]).bot)
+        extracted = ask.extract("Alice Smith come", ["Alice Smith"])
+        self.assertEqual(extracted.bot, "Alice Smith")
+
+    def test_a_201_character_sentence_is_capped_and_refused_without_raising(self):
+        sentence = "あ" * 201
+        extracted = ask.extract(sentence, ["Alice"])
+        self.assertEqual(extracted.refusal, "too_long")
+        self.assertEqual(len(extracted.sentence), 200)
+        self.assertEqual(ask.first_questions(extracted, ["Alice"]).questions, {})
+        self.assertEqual(ask.interpret(extracted, {}, {}, threshold=0.5).reason, "too_long")
+
+    def test_no_bots_and_too_many_bots_are_extraction_refusals(self):
+        self.assertEqual(ask.extract("come", []).refusal, "no_bots")
+        self.assertEqual(ask.extract("come", [f"Bot{index}" for index in range(255)]).refusal, "too_many_bots")
+
+    def test_digits_in_bot_names_and_decimals_are_not_integer_mentions(self):
+        extracted = ask.extract("2B come in 1.5 seconds", ["2B"])
+        self.assertEqual(extracted.bot, "2B")
+        self.assertEqual(extracted.numbers, ())
+        numeric = ask.extract("123 come", ["123"])
+        self.assertEqual(numeric.bot, "123")
+        self.assertEqual(numeric.numbers, ())
+
+
+class QuestionShapeTests(unittest.TestCase):
+    def test_the_first_request_has_catch_alls_key_maps_and_only_the_sentence_as_input(self):
+        sentence = "come here 3"
+        bots = ["Alice", "Bob"]
+        extracted = ask.extract(sentence, bots)
+        questions = ask.first_questions(extracted, bots)
+        self.assertEqual(questions.input, sentence)
+        self.assertEqual(questions.questions["scope"]["type"], "noul")
+        self.assertEqual(set(questions.questions["skill"]["criteria"]),
+                         {"stop", "come", "hit", "mine", "give", "other"})
+        for skill, japanese in (
+                ("stop", "止まって"), ("come", "来て/こっち来て"), ("hit", "殴って/攻撃して/倒して"),
+                ("mine", "掘って/壊して/集めて"), ("give", "渡して/ちょうだい/くれ")):
+            with self.subTest(skill=skill):
+                self.assertIn(japanese, questions.questions["skill"]["criteria"][skill])
+        self.assertEqual(questions.bot_keys, {"b01": "Alice", "b02": "Bob"})
+        self.assertEqual(questions.questions["bot"]["criteria"]["other"], "None of the above.")
+        self.assertEqual(set(questions.questions["n1"]["criteria"]), {"count", "every", "other"})
+        instructions = questions.questions["n1"]["instructions"]
+        self.assertIn("number 3", instructions)
+        self.assertIn("near \"come here 3\"", instructions)
+
+    def test_numbered_bot_keys_are_zero_padded_past_99(self):
+        bots = [f"Bot{index}" for index in range(1, 101)]
+        questions = ask.first_questions(ask.extract("come", bots), bots)
+        self.assertIn("b001", questions.bot_keys)
+        self.assertIn("b100", questions.bot_keys)
+        self.assertNotIn("b01", questions.bot_keys)
+
+
+class SuccessfulInterpretationTests(unittest.TestCase):
+    def test_japanese_hit_units_need_no_bot_or_number_questions(self):
+        sentence = "Alice 20 tick おきに 100 回殴って"
+        bots = ["Alice", "Bob"]
+        extracted = ask.extract(sentence, bots)
+        questions = ask.first_questions(extracted, bots)
+        self.assertEqual(set(questions.questions), {"scope", "skill"})
+        self.assertEqual(questions.input, sentence)
+        first = first_response(questions, "hit")
+        target_questions = ask.target_questions("hit", [("zombie", "Zombie / ゾンビ")], extracted)
+        self.assertIsNotNone(target_questions)
+        second = target_response(target_questions, "any")
+        plan = ask.interpret(extracted, first, second, threshold=0.5)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual((plan.bot, plan.target, plan.count, plan.every, plan.step),
+                         ("Alice", None, 100, 20, "hit 100 20"))
+        self.assertEqual(plan.confidence, 0.91)
+        self.assertEqual(ask.command(plan), '/botscript run chain Alice "hit 100 20"')
+
+    def test_scope_contributes_yes_probability_not_its_separate_confidence_field(self):
+        extracted = ask.extract("Alice come", ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = response({
+            "scope": {"type": "noul", "noul": 0.99, "confidence": 0.01},
+            "skill": choice(questions.questions["skill"], "come", 0.94),
+        })
+        plan = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual(plan.confidence, 0.94)
+
+    def test_english_mine_with_a_literal_block_needs_no_second_request(self):
+        for sentence in ("Alice mine 10 oak_log", "Alice mine oak_log 10 please"):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                questions = ask.first_questions(extracted, ["Alice"])
+                self.assertEqual(set(questions.questions), {"scope", "skill", "n1"})
+                self.assertIsNone(ask.target_questions("mine", ask.MINE_CANDIDATES, extracted))
+                first = first_response(questions, "mine", numbers={"n1": "count"})
+                plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=ask.MINE_CANDIDATES)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.target, plan.count, plan.step), ("oak_log", 10, "mine oak_log 10"))
+
+    def test_unknown_literal_words_do_not_resolve_a_mining_target(self):
+        sentence = "Alice mine 10 please"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        target_questions = ask.target_questions("mine", ask.MINE_CANDIDATES, extracted)
+        self.assertIsNotNone(target_questions)
+        first = first_response(questions, "mine", numbers={"n1": "count"})
+        second = target_response(target_questions, "t001")
+        plan = ask.interpret(extracted, first, second, threshold=0.5, candidates=ask.MINE_CANDIDATES)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual(plan.step, "mine oak_log 10")
+
+    def test_japanese_mine_uses_the_fake_second_answer_that_picks_oak_log(self):
+        sentence = "原木を10個掘って"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "mine", bot="b01")
+        target_questions = ask.target_questions(
+            "mine", [("oak_log", "Oak Log / オークの原木"), ("stone", "Stone / 石")], extracted)
+        self.assertIsNotNone(target_questions)
+        second = target_response(target_questions, "t001")
+        plan = ask.interpret(extracted, first, second, threshold=0.5)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual((plan.bot, plan.target, plan.count, plan.step), ("Alice", "oak_log", 10, "mine oak_log 10"))
+
+    def test_a_namespaced_literal_item_is_reused_exactly_for_give(self):
+        sentence = "Alice give 3 minecraft:bread"
+        candidates = [("minecraft:bread", "Bread / パン")]
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        self.assertIsNone(ask.target_questions("give", candidates, extracted))
+        first = first_response(questions, "give", numbers={"n1": "count"})
+        plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=candidates)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual(plan.step, "give minecraft:bread 3")
+
+    def test_a_bare_literal_item_resolves_to_the_supplied_candidate_id(self):
+        sentence = "Alice give 3 bread please"
+        candidates = [("minecraft:bread", "Bread / パン")]
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        self.assertIsNone(ask.target_questions("give", candidates, extracted))
+        first = first_response(questions, "give", numbers={"n1": "count"})
+        plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=candidates)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual((plan.target, plan.step), ("minecraft:bread", "give minecraft:bread 3"))
+
+    def test_simple_successes_are_table_driven(self):
+        cases = (
+            ("Alice 止まって", "stop", {}, "stop"),
+            ("アリス 来て", "come", {}, "come"),
+        )
+        for sentence, skill, numbers, step in cases:
+            bots = ["アリス", "Alice"]
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, bots)
+                questions = ask.first_questions(extracted, bots)
+                first = first_response(questions, skill, numbers=numbers)
+                plan = ask.interpret(extracted, first, None, threshold=0.5)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.bot, plan.step), (extracted.bot, step))
+
+    def test_come_ignores_numbers_even_when_the_model_assigns_one(self):
+        sentence = "Alice come 5000"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "come", numbers={"n1": "count"})
+        plan = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual((plan.count, plan.every, plan.step), (None, None, "come"))
+
+    def test_full_width_seconds_become_ticks_in_the_step(self):
+        sentence = "Alice ２０秒おきに １００回殴って"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "hit")
+        target_questions = ask.target_questions("hit", [], extracted)
+        self.assertIsNotNone(target_questions)
+        second = target_response(target_questions, "any")
+        plan = ask.interpret(extracted, first, second, threshold=0.5)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual(plan.step, "hit 100 400")
+
+
+class RangeTests(unittest.TestCase):
+    def interpret_unit_sentence(self, sentence: str, skill: str):
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        candidates = {
+            "hit": (("zombie", "Zombie"),),
+            "mine": ask.MINE_CANDIDATES,
+            "give": (("minecraft:bread", "Bread"),),
+        }.get(skill, ())
+        return ask.interpret(extracted, first_response(questions, skill), None,
+                             threshold=0.5, candidates=candidates)
+
+    def test_chain_count_and_interval_boundaries(self):
+        valid = (
+            ("Alice hit zombie 1000 times", "hit", "hit zombie 1000"),
+            ("Alice hit zombie 1 times 1200 tick", "hit", "hit zombie 1 1200"),
+            ("Alice mine oak_log 1000 times", "mine", "mine oak_log 1000"),
+            ("Alice give minecraft:bread 10455 times", "give", "give minecraft:bread 10455"),
+        )
+        for sentence, skill, step in valid:
+            with self.subTest(sentence=sentence):
+                plan = self.interpret_unit_sentence(sentence, skill)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual(plan.step, step)
+        invalid = (
+            ("Alice hit zombie 1001 times", "hit"),
+            ("Alice hit zombie 1 times 1201 tick", "hit"),
+            ("Alice mine oak_log 1001 times", "mine"),
+            ("Alice give minecraft:bread 10456 times", "give"),
+        )
+        for sentence, skill in invalid:
+            with self.subTest(sentence=sentence):
+                result = self.interpret_unit_sentence(sentence, skill)
+                self.assertIsInstance(result, ask.Refusal)
+                self.assertEqual(result.reason, "invalid_number")
+
+
+class RefusalTests(unittest.TestCase):
+    def interpreted(self, sentence: str, bots: list[str], skill: str, *, scope: float = 0.95,
+                    bot: str | None = None, numbers: dict[str, str] | None = None,
+                    target: tuple[list[tuple[str, str]], str] | None = None):
+        extracted = ask.extract(sentence, bots)
+        questions = ask.first_questions(extracted, bots)
+        first = first_response(questions, skill, scope=scope, bot=bot, numbers=numbers)
+        second = None
+        if target is not None:
+            target_questions = ask.target_questions(skill, target[0], extracted)
+            self.assertIsNotNone(target_questions)
+            second = target_response(target_questions, target[1])
+        return ask.interpret(extracted, first, second, threshold=0.5)
+
+    def test_scope_skill_bot_and_target_refusals_are_stable_keys(self):
+        cases = (
+            ("what time is it", ["Alice"], "stop", {"scope": 0.2}, "out_of_scope"),
+            ("Alice please dance", ["Alice"], "other", {}, "no_skill"),
+            ("come here", ["Alice", "Bob"], "come", {"bot": "other"}, "no_bot"),
+        )
+        for sentence, bots, skill, kwargs, reason in cases:
+            with self.subTest(reason=reason):
+                result = self.interpreted(sentence, bots, skill, **kwargs)
+                self.assertIsInstance(result, ask.Refusal)
+                self.assertEqual(result.reason, reason)
+
+    def test_hit_every_without_a_count_is_refused(self):
+        for target in (([], "any"), None):
+            with self.subTest(target=target):
+                result = self.interpreted("Alice 20 tick おきに殴って", ["Alice"], "hit", target=target)
+                self.assertIsInstance(result, ask.Refusal)
+                self.assertEqual(result.reason, "every_without_count")
+
+    def test_two_numbers_assigned_to_count_are_refused(self):
+        sentence = "Alice hit zombie 2 3"
+        result = self.interpreted(sentence, ["Alice"], "hit", numbers={"n1": "count", "n2": "count"})
+        self.assertIsInstance(result, ask.Refusal)
+        self.assertEqual(result.reason, "ambiguous_count")
+
+    def test_target_other_is_no_target(self):
+        result = self.interpreted("Alice 何かを殴って", ["Alice"], "hit", target=([], "other"))
+        self.assertIsInstance(result, ask.Refusal)
+        self.assertEqual(result.reason, "no_target")
+
+    def test_a_negative_count_is_not_reinterpreted_as_positive(self):
+        result = self.interpreted("Alice hit zombie -5 times", ["Alice"], "hit")
+        self.assertIsInstance(result, ask.Refusal)
+        self.assertEqual(result.reason, "invalid_number")
+
+    def test_malformed_answers_become_bad_answer_never_an_exception(self):
+        sentence = "Alice come"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        valid_skill = choice(questions.questions["skill"], "come")
+        unknown_probability = choice(questions.questions["skill"], "come")
+        unknown_probability["probabilities"] = {"bogus": 1.0}
+        cases = (
+            {},
+            {"answers": {"skill": valid_skill}},
+            response({"scope": noul(0.9), "skill": {}}),
+            response({"scope": noul(0.9), "skill": {**valid_skill, "choice": "bogus"}}),
+            response({"scope": noul(0.9), "skill": unknown_probability}),
+            response({"scope": {"type": "noul", "noul": "0.9", "confidence": 0.9}, "skill": valid_skill}),
+        )
+        for first in cases:
+            with self.subTest(first=first):
+                self.assertEqual(ask.interpret(extracted, first, None, threshold=0.5).reason, "bad_answer")
+
+    def test_a_malformed_second_answer_is_also_bad_answer(self):
+        sentence = "Alice 何かを殴って"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "hit")
+        target_questions = ask.target_questions("hit", [], extracted)
+        bad = target_questions.read(response({"target": {"type": "choice", "choice": "t999",
+                                                         "probabilities": {"any": 0.5, "other": 0.5},
+                                                         "confidence": 0.5}}))
+        self.assertEqual(ask.interpret(extracted, first, bad, threshold=0.5).reason, "bad_answer")
+
+
+class CandidateAndSafetyTests(unittest.TestCase):
+    def test_low_confidence_returns_the_best_and_two_bot_alternatives(self):
+        extracted = ask.extract("come here", ["A", "B", "C"])
+        questions = ask.first_questions(extracted, ["A", "B", "C"])
+        first = response({
+            "scope": noul(0.99),
+            "skill": choice(questions.questions["skill"], "come", 0.98),
+            "bot": {
+                "type": "choice",
+                "choice": "b01",
+                "probabilities": {"b01": 0.4, "b02": 0.35, "b03": 0.2, "other": 0.05},
+                "confidence": 0.4,
+            },
+        })
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual(len(result.plans), 3)
+        self.assertEqual([plan.bot for plan in result.plans], ["A", "B", "C"])
+        self.assertEqual([plan.step for plan in result.plans], ["come", "come", "come"])
+        self.assertEqual(result.confidence, 0.4)
+
+    def test_target_skill_alternatives_do_not_reuse_another_skills_target_answer(self):
+        extracted = ask.extract("Alice mine 10", ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        target_questions = ask.target_questions("mine", ask.MINE_CANDIDATES, extracted)
+        self.assertIsNotNone(target_questions)
+        skill_answer = choice(questions.questions["skill"], "mine", 0.5)
+        skill_answer["probabilities"] = {
+            "stop": 0.0,
+            "come": 0.2,
+            "hit": 0.0,
+            "mine": 0.5,
+            "give": 0.3,
+            "other": 0.0,
+        }
+        first = response({
+            "scope": noul(0.99),
+            "skill": skill_answer,
+            "n1": choice(questions.questions["n1"], "count", 0.92),
+        })
+        second = target_response(target_questions, "t001")
+        result = ask.interpret(extracted, first, second, threshold=0.75, candidates=ask.MINE_CANDIDATES)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([plan.skill for plan in result.plans], ["mine", "come"])
+        self.assertEqual([plan.step for plan in result.plans], ["mine oak_log 10", "come"])
+
+    def test_semicolons_and_newlines_never_reach_the_step(self):
+        sentence = "Alice come; stop\nAlice hit"
+        extracted = ask.extract(sentence, ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "come")
+        plan = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual(plan.step, "come")
+        self.assertNotIn(";", plan.step)
+        self.assertNotIn("\n", plan.step)
+
+    def test_mine_candidates_exist_in_the_tool_table_after_minecraft_qualification(self):
+        self.assertGreaterEqual(len(ask.MINE_CANDIDATES), 35)
+        self.assertLessEqual(len(ask.MINE_CANDIDATES), 45)
+        for type_id, description in ask.MINE_CANDIDATES:
+            with self.subTest(type_id=type_id):
+                qualified = type_id if ":" in type_id else f"minecraft:{type_id}"
+                self.assertIn(qualified, BLOCKS)
+                self.assertIn(" / ", description)
+
+    def test_literal_candidate_matches_ignore_only_the_minecraft_namespace(self):
+        for word, candidate in (("zombie", "minecraft:zombie"), ("minecraft:zombie", "zombie")):
+            with self.subTest(word=word, candidate=candidate):
+                extracted = ask.extract(f"Alice hit {word}", ["Alice"])
+                self.assertIsNone(ask.target_questions("hit", [(candidate, "Zombie")], extracted))
+        extracted = ask.extract("Alice hit zombie", ["Alice"])
+        other = ask.target_questions("hit", [("example:zombie", "Zombie")], extracted)
+        self.assertIsNotNone(other)
+
+    def test_hit_candidates_are_truncated_to_253_in_order(self):
+        sentence = "Alice hit something"
+        extracted = ask.extract(sentence, ["Alice"])
+        candidates = [(f"type{index:03d}", f"Type {index}") for index in range(300)]
+        questions = ask.target_questions("hit", candidates, extracted)
+        self.assertIsNotNone(questions)
+        self.assertEqual(len(questions.target_keys), 253)
+        self.assertEqual(questions.target_keys["t001"], "type000")
+        self.assertEqual(questions.target_keys["t253"], "type252")
+        self.assertNotIn("t254", questions.target_keys)
+        self.assertIn("any", questions.questions["target"]["criteria"])
+
+    def test_a_bot_name_with_spaces_or_quotes_is_quoted_in_command(self):
+        plan = ask.Plan("Alice Smith", "come", None, None, None, "come", 0.9)
+        self.assertEqual(ask.command(plan), '/botscript run chain "Alice Smith" "come"')
+        quoted = ask.Plan('A "B"', "stop", None, None, None, "stop", 0.9)
+        self.assertEqual(ask.command(quoted), '/botscript run chain "A \\"B\\"" "stop"')
+        self.assertEqual(shlex.split(ask.command(plan))[3], "Alice Smith")
+        self.assertEqual(shlex.split(ask.command(quoted))[3], 'A "B"')
+
+
+if __name__ == "__main__":
+    unittest.main()

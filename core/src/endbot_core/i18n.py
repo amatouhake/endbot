@@ -1571,4 +1571,46 @@ JA.update({
         "facing には角度、プレイヤー、座標のどれかを指定します。in でディメンションを指定します。",
 })
 
+
+JA.update({
+    "/botask is available only to players": "/botask はプレイヤーだけが使えます",
+    "natural-language commands are not enabled on this server": "このサーバーでは自然言語コマンドは有効ではありません",
+    "scripting is not enabled on this server": "このサーバーではスクリプトは有効ではありません",
+    "give /botask a sentence": "/botask に文を指定してください",
+    "too many /botask requests; try again in a minute": "/botask の要求が多すぎます。1分後に試してください",
+    "wait for your previous /botask request": "前の /botask の要求が終わるまで待ってください",
+    "no online Bot is yours to control": "操作できるオンラインの Bot はありません",
+    "the Bot list could not be read; try again later": "Bot 一覧を読めませんでした。後で試してください",
+    "/botask is unavailable on this server; ask the operator":
+        "このサーバーでは /botask を使えません。オペレーターに聞いてください",
+    "the sentence is too long; use at most 200 characters": "文が長すぎます。200文字以内にしてください",
+    "too many Bots are yours to control": "操作できる Bot が多すぎます",
+    "I can turn one sentence into one Bot action; use /botscript run chain or plain /bot commands":
+        "一文から Bot の動作を1つだけコマンドにできます。/botscript run chain か、通常の /bot コマンドを使ってください",
+    "I could not find a stop, come, hit, mine or give action; use /botscript run chain or plain /bot commands":
+        "stop、come、hit、mine、give の動作を見つけられませんでした。"
+        "/botscript run chain か、通常の /bot コマンドを使ってください",
+    "I could not tell which Bot you mean": "どの Bot かわかりませんでした",
+    "I could not tell what the target is": "対象がわかりませんでした",
+    "the sentence has more than one count": "文に個数が2つ以上あります",
+    "the sentence has more than one interval": "文に間隔が2つ以上あります",
+    "an interval needs a hit count": "間隔には hit の回数が必要です",
+    "that number is outside the supported range": "その数は対応する範囲外です",
+    "only hit can use an interval": "間隔を使えるのは hit だけです",
+    "the answer could not be read": "回答を読み取れませんでした",
+    "decimals are not supported; use whole numbers": "小数は使えません。整数を使ってください",
+    "natural-language commands are not set up; ask the operator to save an API key":
+        "自然言語コマンドは設定されていません。運営者に API キーの保存を依頼してください",
+    "the API key was rejected; ask the operator to replace it":
+        "API キーが拒否されました。運営者に交換を依頼してください",
+    "the language service is busy; try again later": "言語サービスが混み合っています。後で試してください",
+    "the language service refused the request": "言語サービスに要求を拒否されました",
+    "the language service is unavailable; try again later": "言語サービスを利用できません。後で試してください",
+    "the language service answer could not be read": "言語サービスの回答を読み取れませんでした",
+    "Thinking...": "考えています...",
+    "the request could not be completed; try again later": "要求を完了できませんでした。後で試してください",
+    "could not read the Bot's surroundings": "Bot の周囲を読み取れませんでした",
+    "Which did you mean?": "どれのことですか?",
+    "Running {command}": "{command} を実行します",
+})
 CATALOGS: dict[str, dict[str, str]] = {"ja": JA}

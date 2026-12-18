@@ -455,6 +455,25 @@ class CandidateAndSafetyTests(unittest.TestCase):
         self.assertEqual([plan.step for plan in result.plans], ["come", "come", "come"])
         self.assertEqual(result.confidence, 0.4)
 
+    def test_give_and_hit_never_offer_another_bot_with_the_first_bots_target(self):
+        # Candidates came from the chosen Bot's inventory or surroundings; Bob may hold no apple.
+        candidates = (("minecraft:apple", "minecraft:apple"),)
+        for skill in ("give", "hit"):
+            with self.subTest(skill=skill):
+                extracted = ask.extract(f"{skill} food", ["Alice", "Bob"])
+                questions = ask.first_questions(extracted, ["Alice", "Bob"])
+                first = response({
+                    "scope": noul(0.99),
+                    "skill": choice(questions.questions["skill"], skill, 0.98),
+                    "bot": {"type": "choice", "choice": "b01",
+                            "probabilities": {"b01": 0.5, "b02": 0.45, "other": 0.05}, "confidence": 0.5},
+                })
+                target = ask.target_questions(skill, candidates, extracted)
+                second = target_response(target, "t001")
+                result = ask.interpret(extracted, first, second, threshold=0.8, candidates=candidates)
+                self.assertIsInstance(result, ask.Candidates)
+                self.assertEqual([plan.bot for plan in result.plans], ["Alice"])
+
     def test_target_skill_alternatives_do_not_reuse_another_skills_target_answer(self):
         extracted = ask.extract("Alice mine 10", ["Alice"])
         questions = ask.first_questions(extracted, ["Alice"])

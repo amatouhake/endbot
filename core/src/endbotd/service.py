@@ -38,6 +38,7 @@ from endbot_core.trigger_store import FILE_NAME as TRIGGERS_FILE
 from endbot_core.trigger_store import TriggerStore
 from endbot_core.wire_views import decode_view, encode_view
 from endbotd import __version__
+from endbotd.ask_service import AskService
 from endbotd.authority import Authority
 from endbotd.config import EndbotdConfig
 from endbotd.journal import RunJournal
@@ -241,6 +242,17 @@ class EndbotService:
             authorize=self.authority.authorize, log_sink=LoggerSink(LOGGER), show_view=self._show_view,
             scripts=self.scripts, on_event=self._record_event, on_result=self._web_result,
         )
+        self.ask_service = AskService(
+            config,
+            bots=self._ask_bots,
+            control=self._runtime_control,
+            world=world,
+            scripting_enabled=lambda: self.scripts.config.enabled,
+            chain_problem=self._chain_problem,
+            run=lambda argv, principal: self.runner.submit(argv, principal, command="botscript"),
+            deliver=self._ask_deliver,
+            log=self._log,
+        )
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -410,6 +422,7 @@ class EndbotService:
         if self._closed.is_set():
             return
         self._closed.set()
+        self.ask_service.close()
         self.schedule.close()
         self.triggers.close()
         self.runtime_kinds.close()
@@ -661,6 +674,11 @@ class EndbotService:
             return {"accepted": True, "code": "ok"}
         if submission.root == "botweb":
             return self._botweb(submission, principal, to)
+        if submission.root == "botask":
+            if submission.argv is None:
+                raise LinkError("unsupported", "operation submissions are not supported yet")
+            accepted = self.ask_service.submit(" ".join(submission.argv), principal)
+            return {"accepted": accepted, "code": "ok" if accepted else "refused"}
         if submission.argv is None:
             raise LinkError("unsupported", "operation submissions are not supported yet")
         if not self.runner.submit(list(submission.argv), principal, command=submission.root):
@@ -759,6 +777,51 @@ class EndbotService:
             self._log("warning", f"A form view could not be sent to the plugin: {error}")
             return
         self.deliver_now(sender.to, [], wire)
+
+    def _chain_problem(self) -> str | None:
+        """Why `/botscript run chain` would not reach Endbot's built-in: no store, or an older stored script."""
+        store = self.scripts.store
+        if store is None:
+            return "scripts_unavailable"
+        try:
+            return None if store.get("chain").builtin else "chain_shadowed"
+        except LocalizedError:
+            return "chain_shadowed"
+
+    def _ask_bots(self, principal: Principal) -> list[dict]:
+        """Online Bot profiles ``principal`` may control, using ownership's visibility rule itself."""
+        ownership = self.commands.ownership
+        bots = []
+        for profile in bot_profiles(self._runtime_control):
+            if not isinstance(profile, dict) or profile.get("connectionState") != "online":
+                continue
+            identity = profile.get("identityId")
+            try:
+                visible = ownership is None or ownership.visible_to("bots", str(identity), principal)
+            except (TypeError, ValueError):
+                visible = False
+            if visible:
+                bots.append(profile)
+        return bots
+
+    def _ask_deliver(self, to: str, lines: list[str], view=None) -> None:
+        """Queue /botask output; encode a form inside the delivery task so ordering is unchanged."""
+        if view is None:
+            self.deliver(to, lines)
+            return
+
+        def deliver_view() -> None:
+            try:
+                wire = encode_view(view)
+            except TypeError as error:
+                self._log("warning", f"A /botask form view could not be sent to the plugin: {error}")
+                return
+            self.deliver_now(to, lines, wire)
+
+        try:
+            self._delivery.submit(deliver_view)
+        except RuntimeError:
+            pass
 
     def deliver(self, to: str, lines: list[str]) -> None:
         """Queue chat lines behind every earlier delivery."""

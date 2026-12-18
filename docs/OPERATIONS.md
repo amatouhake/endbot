@@ -27,6 +27,7 @@ How the processes work inside is in [ARCHITECTURE.md](ARCHITECTURE.md#operator-c
   - [Policy files](#policy-files)
   - [Web accounts](#web-accounts)
 - [The web](#the-web)
+- [Natural-language commands](#natural-language-commands)
 - [Configuration](#configuration)
   - [Example endbot.toml](#example-endbottoml)
   - [Settings](#settings)
@@ -392,6 +393,27 @@ endbot doctor --live
 - `endbot doctor --live` reports the link. A web problem is a FAIL in `endbot doctor` but only a warning for
   `endbot start`: the broken part stays off and the server runs.
 
+## Natural-language commands
+
+`/botask` is off by default. [ASK.md](ASK.md) explains what players can ask, exactly what is sent to Google, and the
+operator's terms and privacy decision. To enable it, set `[scripting] enabled = true` and `[ask] enabled = true`,
+then save a Gemini API key:
+
+```text
+endbot ask set-key
+endbot ask set-key --stdin
+endbot ask status
+endbot ask clear-key
+```
+
+- `set-key` prompts without echoing or reads one key line from standard input. The key is never an argument, printed
+  or logged; it is stored only in `state/secrets/ask-api-key`.
+- `status` shows whether `/botask` is enabled, whether a key is saved, the model and `confirm-below`.
+- `clear-key` deletes the saved key. Replacing or deleting the file needs no restart; configuration changes apply on
+  the next start.
+- The `ask` doctor check reports a missing key, unsafe key-file permissions, or scripting being off. It never reads
+  the key or calls the network.
+
 <a id="2-configuration"></a>
 
 ## Configuration
@@ -438,6 +460,9 @@ reserved-player-slots = 1
 language = "auto"
 
 [scripting]
+enabled = false
+
+[ask]
 enabled = false
 
 [permissions]
@@ -510,6 +535,19 @@ chat = false
 | `chat-logs` | `true` | See SCRIPTING_SETUP.md | Next start |
 | `ui-pack-editor` | `false` | See [UI_PACK.md](UI_PACK.md) | Next start |
 | `replies` | `failures` | `all`, `failures` or `none`. See SCRIPTING_SETUP.md. | Next start |
+
+**`[ask]`** ([ASK.md](ASK.md))
+
+| Setting | Default | Effect | Applies |
+| --- | --- | --- | --- |
+| `enabled` | `false` | Lets controllers use `/botask`. `[scripting] enabled = true` and a saved Gemini API key are also required. | Next start |
+| `model` | `gemini-decision-2` | The Gemini Decisions model name | Next start |
+| `confirm-below` | `0.8` | Below this confidence, `/botask` opens the confirmation form instead of running at once; not yet calibrated | Next start |
+| `timeout-seconds` | `10` | Timeout of one Decisions API call, 1 to 30 seconds; one interpretation can make two calls | Next start |
+| `per-player-per-minute` | `6` | `/botask` requests accepted for one player in 60 seconds, 1 to 60; one in flight per player is a separate fixed limit | Next start |
+
+The generated endbotd configuration adds `[ask] key-path` for `state/secrets/ask-api-key`; do not write that key in
+`endbot.toml` ([generated files](#generated-files)).
 
 **`[permissions]`** ([PERMISSIONS.md](PERMISSIONS.md))
 
@@ -616,7 +654,7 @@ and BDS's chat filter run, so a message those block may still reach a script alt
 | File | Contents |
 | --- | --- |
 | `state/generated/endbot-runtime.json` | Runtime configuration: `state/` as its data directory, the control token and owner keys in `state/secrets/`, the control port, chunk radius, transport and signalling, and the BDS `server-port` from `server.properties` |
-| `state/generated/endbotd.toml` | endbotd's configuration ([ENDBOTD.md](ENDBOTD.md)): its link, the runtime it drives, authorization files, `[limits]`, `[permissions]`, `[events]`, `[ui]`, `[scripting]` (with the runner path), `[web]`, hotbar sync, and the stores (`state/` and `<instance>/scripts/`) |
+| `state/generated/endbotd.toml` | endbotd's configuration ([ENDBOTD.md](ENDBOTD.md)): its link, the runtime it drives, authorization files, `[limits]`, `[permissions]`, `[events]`, `[ui]`, `[scripting]` (with the runner path), `[ask]`, `[web]`, hotbar sync, and the stores (`state/` and `<instance>/scripts/`) |
 | `<server>/plugins/endbot/config.toml` | Only how the plugin reaches endbotd: loopback host, `link-port` and `state/secrets/endbotd.token` |
 | `[local-bot-auth]` in `<server>/endstone.toml` | `enabled = true`, the issuer and audience defaults, and `public-key-file` pointing at `state/secrets/owner-public.pem`. Other tables stay as you wrote them. |
 | `state/secrets/endbotd.token` | Created once if missing; never printed or logged |
@@ -895,6 +933,7 @@ Checks, in the order they run:
 | `endbotd-config` | `state/generated/endbotd.toml` matches the ports in `endbot.toml` |
 | `web` | The web configuration and link key; with `--live`, whether the web link is up |
 | `web-trusted-site` | The optional trusted site's configuration |
+| `ask` | PASS when `/botask` is off; when enabled, WARN for a missing API key, unsafe key-file permissions or scripting being off. The key contents are never read and no network call is made. |
 | `endbotd-link` | The latest `endbotd.log`: a plugin link refused for a protocol or operation-registry mismatch (mixed Endbot versions) is a FAIL |
 | `controllers` | Bootstrap bindings and pending GamerTags |
 | `controllers-effective` | Each identity's effective state and reason, from saved files, or from the running endbotd with `--live`. An invalid `controller-policy.json` is a FAIL. |

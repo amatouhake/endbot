@@ -260,6 +260,21 @@ class PluginAdapterTests(unittest.TestCase):
             ("bot", Principal("player", language="en", player_id=str(player.unique_id)), ["Alice", "stop"], None),
         ])
 
+    def test_botask_registers_and_passes_the_message_argument_through_verbatim(self) -> None:
+        plugin, submissions = self.linked_plugin()
+        command = plugin.commands["botask"]
+        self.assertEqual(command["description"], "Ask Bots in plain language.")
+        self.assertEqual(command["usages"], ["/botask", "/botask <sentence: message>"])
+        self.assertEqual(command["permissions"], ["endbot.command.control"])
+        player = self.player()
+        sentence = 'tell Alice "come; stop" now'
+        self.assertTrue(plugin.on_command(player, FakeCommand("botask"), [sentence]))
+        self.assertTrue(plugin.on_command(player, FakeCommand("botask"), []))
+        self.assertEqual([entry[0] for entry in submissions], ["botask", "botask"])
+        self.assertEqual(submissions[0][2], [sentence])
+        self.assertEqual(submissions[1][2], [])
+        self.assertEqual(submissions[0][1].kind, "player")
+
     def test_group_management_forwards_under_the_control_permission(self) -> None:
         plugin, submissions = self.linked_plugin()
         self.assertEqual(plugin.commands["botgroup"]["permissions"], ["endbot.command.control"])

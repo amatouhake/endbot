@@ -106,7 +106,9 @@ and filter to a script that starts runs, managed under `/botscript trigger ...`.
 ### D3. Command roots
 
 Rule: `/bot` makes Bots do things (single Bots or Groups); `/bot<noun>` manages that noun: `/botgroup` group
-definitions, `/botscript` scripts and runs. Triggers are managed under `/botscript trigger ...`.
+definitions, `/botscript` scripts and runs. Triggers are managed under `/botscript trigger ...`. `/botask` is the
+natural-language entry into the same Bot actions: it is a root because its free-text sentence cannot parse as a Bot
+name and operation, and what it accepts still resolves to `/botscript run chain`.
 
 Existing exceptions, kept: `/bot list`, `/bot help`, `/bot ping` and `/bot menu` are root words. `list`, `ping` and
 `menu` win only as the whole command, so a Bot named `list` is still reached with `/bot list status` or `/bot list menu`.

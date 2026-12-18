@@ -1,6 +1,7 @@
 # Endbot commands
 
-What a player with a controller grant can type and tap in game: `/bot`, `/botgroup`, `/botscript` and `/botweb`.
+What a player with a controller grant can type and tap in game: `/bot`, `/botask`, `/botgroup`,
+`/botscript` and `/botweb`.
 Access is granted by the server's operator ([controller enrollment](OPERATIONS.md#granting-access)); the
 roles and what each may do are in [PERMISSIONS.md](PERMISSIONS.md).
 
@@ -40,6 +41,7 @@ the [validation status](COMPATIBILITY.md#bot-operations).
   - [Looking around](#looking-around)
   - [Entities and vehicles](#entities-and-vehicles)
 - [Other features](#other-features)
+  - [Asking in plain language](#asking-in-plain-language)
   - [Shared Group menus and results](#shared-group-menus-and-results)
   - [Scripts and triggers](#scripts-and-triggers)
   - [Linking the web](#linking-the-web)
@@ -1272,7 +1274,21 @@ left alone.
 
 ## Other features
 
-Groups, scripts and the web, each with its own page.
+Natural-language commands, Groups, scripts and the web, each with its own page.
+
+### Asking in plain language
+
+`/botask <sentence>` turns one plain-language sentence into one checked `chain` step on one online Bot you may
+control. It works only where the operator has enabled it and scripting.
+
+```text
+/botask Alice come here
+/botask Alice 来て
+```
+
+A confident answer shows the exact `/botscript run chain` command and runs it as if typed. A less confident answer
+opens a confirmation form with the likely commands and **Cancel**. The scope, privacy and operator setup are in
+[ASK.md](ASK.md).
 
 ### Shared Group menus and results
 

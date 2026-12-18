@@ -67,7 +67,7 @@ CLI_IDLE_SECONDS = 60.0
 
 LOGGER = logging.getLogger(__name__)
 
-ROOTS = frozenset({"bot", "botgroup", "botscript", "botcontrollers", "botweb"})
+ROOTS = frozenset({"bot", "botask", "botgroup", "botscript", "botcontrollers", "botweb"})
 PRESENCE_KINDS = frozenset({"snapshot", "join", "quit", "locale"})
 # The ServerThreadWorld methods endbotd may call on the plugin.
 WORLD_METHODS = frozenset({

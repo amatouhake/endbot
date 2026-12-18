@@ -1,0 +1,72 @@
+[
+  {
+    "target": "Alice",
+    "operation": "destroy",
+    "params": {"type": "oak_log", "count": 5},
+    "command": "/bot Alice destroy oak_log count 5",
+    "luau": "bot(\"Alice\"):destroy(\"oak_log\", {count = 5})"
+  },
+  {
+    "target": "Alice",
+    "operation": "move",
+    "params": {"direction": "forward", "ticks": 20},
+    "command": "/bot Alice move forward for 20",
+    "luau": "bot(\"Alice\"):move(\"forward\", {ticks = 20})"
+  },
+  {
+    "target": "#miners",
+    "operation": "jump",
+    "params": {"mode": "once"},
+    "command": "/bot #miners jump once",
+    "luau": "group(\"#miners\"):jump({mode = \"once\"})"
+  },
+  {
+    "target": "Alice",
+    "operation": "tp",
+    "params": {"x": 1, "y": 64, "z": -2.5, "yaw": 90, "pitch": 0, "dimension": "nether"},
+    "command": "/bot Alice tp in nether 1 64 -2.5 90 0",
+    "luau": "bot(\"Alice\"):tp(1, 64, -2.5, {yaw = 90, pitch = 0, dimension = \"nether\"})"
+  },
+  {
+    "target": "Alice",
+    "operation": "tp",
+    "params": {"target": "me"},
+    "command": "/bot Alice tp me",
+    "luau": "bot(\"Alice\"):tp(\"me\")"
+  },
+  {
+    "target": "Alice",
+    "operation": "spawn",
+    "params": {"x": 1, "y": 64, "z": 2, "yaw": 90, "pitch": 0},
+    "command": "/bot Alice spawn at 1 64 2 facing 90 0",
+    "luau": "bot(\"Alice\"):spawn(1, 64, 2, {yaw = 90, pitch = 0})"
+  },
+  {
+    "target": "Alice",
+    "operation": "hold",
+    "params": {},
+    "command": "/bot Alice hold best",
+    "luau": "bot(\"Alice\"):hold()"
+  },
+  {
+    "target": "Alice",
+    "operation": "destroy",
+    "params": {"type": "oak_log", "area": "within 6 except ~ ~-1 ~"},
+    "command": "/bot Alice destroy oak_log within 6 except ~ ~-1 ~",
+    "luau": "bot(\"Alice\"):destroy(\"oak_log\", {area = area.sphere(6):minus(area.cell(\"~\", \"~-1\", \"~\"))})"
+  },
+  {
+    "target": "Alice",
+    "operation": "tp",
+    "params": {"target": "Major Nelson"},
+    "command": "/bot Alice tp 'Major Nelson'",
+    "luau": "bot(\"Alice\"):tp(\"Major Nelson\")"
+  },
+  {
+    "target": "Alice",
+    "operation": "sprint",
+    "params": {"value": true},
+    "command": "/bot Alice sprint on",
+    "luau": "bot(\"Alice\"):sprint(true)"
+  }
+]

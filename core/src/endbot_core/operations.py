@@ -96,8 +96,8 @@ def scalar(value, spec):
     return str(int(value)) if number and int(value) == value else str(value)
 
 
-def operation_argv(target, operation, parameters):
-    """Derive argv exclusively from the shared table; reject surplus fields."""
+def operation_shape(target, operation, parameters):
+    """The canonical operation name and the first registry shape exactly matching ``parameters``."""
     operation = ALIASES.get(operation, operation)
     if operation not in OPERATIONS or not isinstance(parameters, dict):
         raise ValueError("Unknown typed operation")
@@ -119,21 +119,29 @@ def operation_argv(target, operation, parameters):
             # A name and a position are two ways to say one thing: `from chest from 1 2 3` is no command.
             if clauses.count(clause) > 1:
                 raise ValueError(f"Give only one {clause}")
-        tokens = list(shape["prefix"])
-        # Teleport's dimension is a leading clause, unlike spawn's suffix.
-        if operation == "tp" and "dimension" in parameters:
-            tokens = ["in", scalar(parameters["dimension"], allowed["dimension"]), *tokens]
-        for key, spec in (*shape["positional"], *shape["options"].items()):
-            if key not in parameters or (operation == "tp" and key == "dimension"):
-                continue
-            if spec["type"] == "area":
-                tokens.extend(area_argument(parameters[key]))
-                continue
-            if "clause" in spec:
-                tokens.append(spec["clause"])
-            tokens.append(scalar(parameters[key], spec))
-        return [operation, *tokens] if operation in ROOT_OPERATIONS else [target, operation, *tokens]
+        return operation, shape
     raise ValueError("Invalid typed operation fields")
+
+
+def operation_argv(target, operation, parameters):
+    """Derive argv exclusively from the shared table; reject surplus fields."""
+    operation, shape = operation_shape(target, operation, parameters)
+    required = dict(shape["positional"])
+    allowed = {**required, **shape["options"]}
+    tokens = list(shape["prefix"])
+    # Teleport's dimension is a leading clause, unlike spawn's suffix.
+    if operation == "tp" and "dimension" in parameters:
+        tokens = ["in", scalar(parameters["dimension"], allowed["dimension"]), *tokens]
+    for key, spec in (*shape["positional"], *shape["options"].items()):
+        if key not in parameters or (operation == "tp" and key == "dimension"):
+            continue
+        if spec["type"] == "area":
+            tokens.extend(area_argument(parameters[key]))
+            continue
+        if "clause" in spec:
+            tokens.append(spec["clause"])
+        tokens.append(scalar(parameters[key], spec))
+    return [operation, *tokens] if operation in ROOT_OPERATIONS else [target, operation, *tokens]
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +159,11 @@ class Operation:
     def text(self) -> str:
         """The equivalent typed command, as forms echo it and the web will show it."""
         return "/bot " + " ".join(self.argv())
+
+    def luau(self) -> str | None:
+        """The equivalent Luau line, or None when Luau has no exact spelling for it."""
+        from endbot_core.luau_text import operation_luau
+        return operation_luau(self.target, self.op, self.params)
 
 
 def _value(token: str, spec):

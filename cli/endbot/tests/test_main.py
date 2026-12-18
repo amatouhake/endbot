@@ -27,6 +27,27 @@ class WebRevokeArgumentTests(unittest.TestCase):
         self.assertIn("either", stderr.getvalue())
 
 
+class SecretArgumentTests(unittest.TestCase):
+    def test_a_secret_typed_as_an_argument_is_refused_without_echoing_it(self) -> None:
+        secret = "AIzaSyNOTAREALKEY0123456789"
+        for command in (["ask", "set-key"], ["web", "rotate-key"], ["web", "deploy"]):
+            for extra in ([secret], [f"--key={secret}"]):
+                with self.subTest(command=command, extra=extra), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr, \
+                        contextlib.redirect_stdout(io.StringIO()) as stdout, \
+                        self.assertRaises(SystemExit) as raised:
+                    main([*command, *extra])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertNotIn(secret, stderr.getvalue() + stdout.getvalue())
+                self.assertIn("never arguments", stderr.getvalue())
+
+    def test_other_commands_still_report_unrecognized_arguments(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as raised:
+            main(["stop", "surplus"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("unrecognized arguments: surplus", stderr.getvalue())
+
+
 class MainTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

@@ -89,6 +89,7 @@ class AskCliTests(unittest.TestCase):
         with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
             main(["--instance", str(self.root), "ask", "set-key", KEY])
         self.assertEqual(raised.exception.code, 2)
+        self.assertNotIn(KEY, stderr.getvalue())
         self.assertFalse(self.paths.ask_key.exists())
 
     def test_set_key_also_works_while_the_instance_lock_is_held(self) -> None:

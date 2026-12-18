@@ -171,8 +171,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# Commands that prompt for a secret. A secret typed after them by mistake must not be echoed back in argparse's
+# "unrecognized arguments" error, which lands in terminals, shell history tools and captured logs.
+SECRET_PROMPTS = {("web", "deploy"), ("web", "rotate-key"), ("ask", "set-key")}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, extra = parser.parse_known_args(argv)
+    if extra:
+        sub = getattr(args, "web_command", None) or getattr(args, "ask_command", None)
+        if (args.command, sub) in SECRET_PROMPTS:
+            print(f"endbot {args.command} {sub}: unexpected arguments (not shown); secrets are prompted, never "
+                  "arguments. If you typed one, treat it as exposed and replace it.", file=sys.stderr, flush=True)
+            raise SystemExit(2)
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
     try:
         root, _source = resolve_instance_root(args.instance)
     except InstanceError as error:

@@ -134,6 +134,7 @@ JA: dict[str, str] = {
     "the server refused the rest": "残りはサーバーが受け付けませんでした",
     "the inventory is full": "持ち物がいっぱいです",
     "the container is full": "コンテナがいっぱいです",
+    "its slot is full or holds another item": "入れる先のスロットがいっぱいか、別のアイテムが入っています",
     "took {items} from {block}": "{block} から {items} を取り出しました",
     "put {items} into {block}": "{block} に {items} を入れました",
     "({reason})": "({reason})",

@@ -355,7 +355,8 @@ export class ContainerVisit {
           }
         }
         const target = this.#destination(item, to(), refused, 1, route.slots, route.merge !== false, route.space)
-        if (!target) { reason = refused.size ? 'refused' : 'full'; break }
+        // A routed put has one place to go: say so when that slot is full or holds something else.
+        if (!target) { reason = refused.size ? 'refused' : route.slots ? 'slot' : 'full'; break }
         const amount = Math.min(Number(item.count), target.space, left)
         const name = this.itemName(item.network_id) ?? `unknown:${item.network_id}`
         let accepted

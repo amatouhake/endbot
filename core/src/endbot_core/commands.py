@@ -2338,7 +2338,7 @@ class BotCommandService:
             reason = "missing"
         # What stopped the rest: the side the items come from, the side they go to, the server or the time.
         why = {"missing": "there are no more", "time": "it took too long", "refused": "the server refused the rest",
-               "interrupted": "the visit ended early",
+               "interrupted": "the visit ended early", "slot": "its slot is full or holds another item",
                "full": "the inventory is full" if taking else "the container is full"}.get(reason)
         if not moved:
             if reason == "missing":

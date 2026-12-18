@@ -270,12 +270,12 @@ test('furnace put refuses what neither smelts nor burns before clicking', async 
 test('a furnace slot holding another item is not overwritten and a part that fits moves', async () => {
   const occupied = world({ chest: { 0: [1, 5] }, player: { 0: [4, 8] }, slots: containerLayout('furnace') })
   const nothing = await occupied.visit.run({ direction: 'put', selector: 'minecraft:oak_log' })
-  assert.deepEqual([nothing.movedCount, nothing.reason], [0, 'full'])
+  assert.deepEqual([nothing.movedCount, nothing.reason], [0, 'slot'])
   assert.equal(occupied.chest[0].network_id, 1)
 
   const partial = world({ chest: { 0: [4, 63] }, player: { 0: [4, 8] }, slots: containerLayout('furnace') })
   const result = await partial.visit.run({ direction: 'put', selector: 'minecraft:oak_log' })
-  assert.deepEqual([result.movedCount, result.reason], [1, 'full'])
+  assert.deepEqual([result.movedCount, result.reason], [1, 'slot'])
   assert.equal(partial.chest[0].count, 64)
   assert.equal(partial.player[0].count, 7)
 })

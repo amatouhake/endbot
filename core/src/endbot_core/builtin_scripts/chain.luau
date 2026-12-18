@@ -11,7 +11,7 @@
 --   hit [entity] [count] [every] [殴って]    attack the nearest entity of that type (default: nearest);
 --                                            without count it keeps attacking, so it must be the last step
 --   mine <block> [count]         [掘って]    break that many blocks of a type (default 1)
---   give <item> [count]          [渡して]    come to you, then drop the item (default: every stack of it)
+--   give <item> [count]          [渡して]    come to you, then drop that many of the item (default 1)
 local a = params {
     param.bot "bot",
     param.string "steps",
@@ -48,6 +48,17 @@ local function typeName(word)
     return word ~= nil and tonumber(word) == nil and string.match(word, "^[%w_:]+$") ~= nil and #word <= 64
 end
 
+-- Block and item types always carry their namespace, so a type is never read as a command word
+-- (`mine once` would otherwise mine whatever the Bot looks at).
+local function qualified(word)
+    local id = string.lower(word)
+    return if string.find(id, ":", 1, true) then id else "minecraft:" .. id
+end
+
+local function bare(id)
+    return (string.gsub(string.lower(id or ""), "^minecraft:", ""))
+end
+
 -- One step's text to {skill, ...arguments}; nil and the reason when it is not a valid step.
 local function parseStep(text)
     local w = words(text)
@@ -80,7 +91,7 @@ local function parseStep(text)
     else -- mine and give take a type and an optional count
         if not typeName(rest[1]) then return nil, skill .. " needs " .. (if skill == "mine" then "a block" else "an item") .. " type" end
         if skill == "give" and NOT_ITEMS[string.lower(rest[1])] then return nil, "give needs one item type, not " .. rest[1] end
-        local step = {skill = skill, name = rest[1]}
+        local step = {skill = skill, name = qualified(rest[1])}
         if rest[2] ~= nil then
             step.count = whole(rest[2], 1, if skill == "mine" then MAX_COUNT else 10455)
             if step.count == nil then return nil, skill .. ": invalid count " .. rest[2] end
@@ -158,10 +169,9 @@ function skills.hit(b, step)
         return true
     end
     local w = await(r.job, 200 + step.count * math.max(step.interval or 20, 20) * 2)
-    if w == nil then
-        b:attack{mode = "stop"}
-        return false, "no " .. step.entity .. " was hit in time"
-    end
+    -- No explicit stop on a timeout: the chain ends, and the run's cleanup stops only the inputs this run
+    -- still owns, never a command someone started since.
+    if w == nil then return false, "no " .. step.entity .. " was hit in time" end
     if not w.ok then return false, w.reason end
     if w.reason ~= "count reached" then return false, w.reason end
     return true
@@ -172,10 +182,7 @@ function skills.mine(b, step)
     if not r.ok then return false, r.reason end
     if r.job == nil then return true end
     local w = await(r.job, 600 + (step.count or 1) * 300)
-    if w == nil then
-        b:destroy{mode = "stop"}
-        return false, "not done in time"
-    end
+    if w == nil then return false, "not done in time" end -- the run's cleanup stops only its own mining
     if not w.ok then return false, w.reason end
     local mining = w.results and w.results[1] and w.results[1].mining
     if mining ~= nil and mining.state ~= nil then
@@ -189,7 +196,16 @@ end
 function skills.give(b, step)
     local ok, why = skills.come(b)
     if not ok then return false, why end
-    local r = if step.count == nil then b:drop(step.name) else b:drop(step.name, {count = step.count})
+    local count = step.count or 1
+    -- drop gives what it has; a give step that cannot hand over the whole amount gives nothing.
+    local inv = b:inventory()
+    if not inv.ok then return false, inv.reason end
+    local held = 0
+    for _, slot in (inv.data and inv.data.slots) or {} do
+        if bare(slot.name) == bare(step.name) then held += slot.count or 0 end
+    end
+    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
+    local r = b:drop(step.name, {count = count})
     if not r.ok then return false, r.reason end
     return true
 end

@@ -54,8 +54,12 @@ is gated by the controller role instead (`Principal` in `core/src/endbot_core/pr
 - The lookup order is stored > built-in > file. A stored script wins only if it already existed (saves, renames and
   files cannot take a built-in name), so an update that adds a built-in never hides anyone's script.
 - `chain` is plain Luau on the public script API. It checks the whole text before its first operation, waits on each
-  continuing job in 200-tick slices with a budget per step, and stops a timed-out attack or mining input before
-  failing. Skills are table entries, so a later decision model can produce the same step text.
+  continuing job in 200-tick slices with a budget per step. A timed-out step just fails: the run's cleanup stops
+  only inputs the run still owns, so a newer command on the same Bot survives. Types are sent with `minecraft:` so
+  `once`/`continuous`/`stop` never parse as destroy modes, and `give` reads the inventory first so a short drop
+  never counts as done.
+- Known gap: mining waits have no job id (`_wait_mining` watches the Bot's current mining), so a `mine` step waits for
+  a newer `destroy` started by someone else. Fixing it means carrying the mining loop id into the script job. Skills are table entries, so a later decision model can produce the same step text.
 
 ### Names and storage
 

@@ -273,12 +273,16 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `come` | `来て` `こっち来て` | Teleports to whoever started the run (`tp me`) | it arrived |
 | `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
 | `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1) | `count` blocks |
-| `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops the item (default 1) | dropped |
+| `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer gives nothing | dropped |
 
 - The whole text is checked before the bot moves: an unknown skill or a bad count names the step and runs nothing.
 - `hit` without a count never ends on its own, so it may only be the last step; `stop` or a new input ends it.
+- Block and item types always mean a type (`mine once` mines a block called `once`, not the crosshair); a bare name
+  gets `minecraft:`.
 - A step that is refused, stopped, replaced by another input or not done in time ends the chain with
-  "Alice stopped at step 2/4 (hit zombie 3): …". A timed-out `hit` or `mine` stops that input first.
+  "Alice stopped at step 2/4 (hit zombie 3): …". The run's cleanup then stops the inputs the chain still owns.
+- A `mine` step cannot yet tell its own mining from a newer `destroy` someone started on the same Bot: it waits for
+  that one instead.
 - Each step is logged as it starts. Running `stop` (or a new chain) for the same bot ends a chain that is waiting on
   an input it replaces; two chains moving the same bot at once are not prevented.
 - Not checked in game yet; see [COMPATIBILITY.md](COMPATIBILITY.md).

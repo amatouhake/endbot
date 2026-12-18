@@ -60,6 +60,15 @@ class RuntimeConfigTests(ConfigGenTestCase):
         key_file = Path(web["trusted-site"]["keys"][0]["public-key-file"])
         self.assertEqual(key_file, (self.paths.root / "site" / "a.pem").resolve())
 
+    def test_web_local_settings_reach_endbotd(self):
+        target, _ = generate_endbotd_config(self.server, self.paths, self.config())
+        web = tomllib.loads(target.read_text(encoding="utf-8"))["web"]
+        self.assertEqual((web["local"], web["local-port"]), (False, 19144))
+        self.write_web("[web]\nlocal = true\nlocal-port = 20002\n")
+        target, _ = generate_endbotd_config(self.server, self.paths, self.config())
+        web = tomllib.loads(target.read_text(encoding="utf-8"))["web"]
+        self.assertEqual((web["local"], web["local-port"]), (True, 20002))
+
     def write_web(self, text):
         with open(self.paths.endbot_toml, "a", encoding="utf-8") as stream:
             stream.write("\n" + text)

@@ -155,10 +155,18 @@ class WebApi:
         if isinstance(target, str) and target.casefold() in RESERVED_BOT_NAMES:
             return self._invalid(principal, BAD_TARGET)
         try:
-            argv = Operation(name, target if isinstance(target, str) else None, params).argv()
+            typed = Operation(name, target if isinstance(target, str) else None, params)
+            argv = typed.argv()
         except (ValueError, TypeError) as error:
             return self._refused(error, principal, "invalid_argument")
-        return self._command(principal, argv, "bot")
+        try:
+            equivalent = {"command": typed.text(), "luau": typed.luau()}
+        except Exception:  # noqa: BLE001
+            equivalent = None
+        answer = self._command(principal, argv, "bot")
+        if equivalent is not None:
+            answer["equivalent"] = equivalent
+        return answer
 
     def _command(self, principal: Principal, argv: list[str], root: str, record: bool = True) -> dict:
         try:

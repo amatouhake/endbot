@@ -72,7 +72,7 @@ the page reloads. Every request is authorized again at execution time with the `
 | `query` | `what`: `bot`, `name` | the Bot's status as fields in `data`; it stays out of the history |
 | `subscribe` | `topic`: `status`, `log`, `triggers`, or `trigger:<owner>/<name>` | `{id, type: "result", code}`, then `{type: "event", topic, data}` |
 | `unsubscribe` | `topic` | `{id, type: "result", code}` |
-| `op` | `operation`: `{op, target, params}`, one registry operation | `{id, type: "result", code, messages, data}` |
+| `op` | `operation`: `{op, target, params}`, one registry operation | `{id, type: "result", code, messages, data}`, with optional `equivalent` |
 | `group.create`, `group.delete` | `name`, without `#` | `code`, `messages` |
 | `group.add`, `group.remove` | `name`, `bot`; `group.remove` takes `index` (1 = first) in place of `bot` for a member whose Bot no longer exists | `code`, `messages` |
 | `group.result` | `name`, optional `history` (1 = the latest, the default; at most 20) | `code`, `messages`, `data`: `{target, operation, history, total, rows}` |
@@ -125,6 +125,11 @@ is `invalid_argument` with the reason in `messages`.
 `group.remove` with `index` takes out only a member that has no Bot: such a member has no name. If a Bot stands at
 that place, the list the page showed is out of date and the answer is `conflict`. An older endbotd answers
 `invalid_argument`.
+
+A well-formed `op` answer carries `equivalent`: `{command, luau}`, where `command` is the `/bot ...` command and `luau`
+is the equivalent Luau line or null when Luau has no exact spelling for it. The field is present whether execution
+succeeds, is refused or times out. It is omitted when the operation itself is malformed, when an older endbotd answers,
+or when rendering the equivalent fails; rendering never decides whether the operation runs.
 
 A script request made from a revision that is no longer current answers `conflict`, whichever check finds it: saving,
 renaming, copying, deleting, changing visibility, restoring or running. Only `script.save` adds `current`. A name the

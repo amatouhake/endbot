@@ -69,6 +69,38 @@ class OperationTests(WebActionCase):
         self.assertTrue(answer["messages"])
         self.assertIn("spawn", [operation for operation, _ in self.control.calls])
 
+    def test_success_failure_and_timeout_carry_the_equivalent_command_and_luau(self):
+        answer = self.ask(type="op", operation={"op": "spawn", "target": "Steve", "params": {}})
+        self.assertEqual(answer["equivalent"], {"command": "/bot Steve spawn", "luau": 'bot("Steve"):spawn()'})
+        failed = self.ask(type="op", operation={"op": "status", "target": "Missing", "params": {}})
+        self.assertEqual(failed["code"], "not_found", failed)
+        self.assertEqual(failed["equivalent"], {"command": "/bot Missing status", "luau": 'bot("Missing"):status()'})
+        with patch.object(self.service.runner, "call", side_effect=TimeoutError):
+            timed = self.ask(type="op", operation={"op": "status", "target": "Steve", "params": {}})
+        self.assertEqual(timed["code"], "timeout", timed)
+        self.assertEqual(timed["equivalent"], {"command": "/bot Steve status", "luau": 'bot("Steve"):status()'})
+
+    def test_malformed_operation_parameters_carry_no_equivalent(self):
+        answer = self.ask(type="op", operation={"op": "move", "target": "Steve",
+                                                "params": {"direction": "sideways"}})
+        self.assertEqual(answer["code"], "invalid_argument", answer)
+        self.assertNotIn("equivalent", answer)
+
+    def test_a_group_targets_equivalent_luau_uses_a_group_receiver(self):
+        answer = self.ask(type="op", operation={"op": "move", "target": "#miners",
+                                                "params": {"direction": "forward", "ticks": 20}})
+        self.assertEqual(answer["equivalent"], {
+            "command": "/bot #miners move forward for 20",
+            "luau": 'group("#miners"):move("forward", {ticks = 20})',
+        })
+
+    def test_a_rendering_error_omits_the_equivalent_but_still_runs_the_operation(self):
+        with patch("endbot_core.luau_text.operation_luau", side_effect=RuntimeError("rendering failed")):
+            answer = self.ask(type="op", operation={"op": "spawn", "target": "Steve", "params": {}})
+        self.assertEqual(answer["code"], "ok", answer)
+        self.assertNotIn("equivalent", answer)
+        self.assertIn("spawn", [operation for operation, _ in self.control.calls])
+
     def test_operations_outside_the_registry_or_kept_from_the_web_are_refused(self):
         before = list(self.control.calls)
         for operation in ({"op": "menu", "target": "Steve"}, {"op": "help"}, {"op": "owner", "target": "Steve",

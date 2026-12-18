@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from endbot_cli.config import DEFAULT_CONTROL_PORT, DEFAULT_WEB_LOCAL_PORT, ConfigError, load_config
+from endbot_cli.config import DEFAULT_ASK_MODEL, DEFAULT_CONTROL_PORT, DEFAULT_WEB_LOCAL_PORT, ConfigError, load_config
 
 
 class ConfigTests(unittest.TestCase):
@@ -82,6 +82,59 @@ class ConfigTests(unittest.TestCase):
             load_config(self.path)
         self.write(base + "[web]\nlocal=false\nlocal-port=20000\n")
         self.assertEqual(load_config(self.path).web.local_port, 20000)
+
+    def test_ask_defaults_custom_values_bounds_types_and_unknown_keys(self):
+        base = "[server]\npath='server'\n[controllers]\ngamertags=[]\n"
+        self.write(base)
+        ask = load_config(self.path).ask
+        self.assertFalse(ask.enabled)
+        self.assertEqual(ask.model, DEFAULT_ASK_MODEL)
+        self.assertEqual(ask.confirm_below, 0.8)
+        self.assertEqual(ask.timeout_seconds, 10)
+        self.assertEqual(ask.per_player_per_minute, 6)
+
+        self.write(base + "[ask]\nenabled=true\nmodel='gemini-decision-2.5-pro.a'\nconfirm-below=0.35\n"
+                          "timeout-seconds=30\nper-player-per-minute=60\n")
+        ask = load_config(self.path).ask
+        self.assertTrue(ask.enabled)
+        self.assertEqual(ask.model, "gemini-decision-2.5-pro.a")
+        self.assertEqual(ask.confirm_below, 0.35)
+        self.assertEqual(ask.timeout_seconds, 30)
+        self.assertEqual(ask.per_player_per_minute, 60)
+        for value, expected in (("0", 0.0), ("1", 1.0), ("0.0", 0.0), ("1.0", 1.0)):
+            with self.subTest(confirm_below=value):
+                self.write(base + f"[ask]\nconfirm-below={value}\n")
+                self.assertEqual(load_config(self.path).ask.confirm_below, expected)
+
+        for setting, key in (
+            ('enabled="true"', "ask.enabled"),
+            ("enabled=1", "ask.enabled"),
+            ("model=5", "ask.model"),
+            ("model='gemini-decision-'", "ask.model"),
+            ("model='Gemini-decision-2'", "ask.model"),
+            ("model='gemini-decision-" + "a" * 33 + "'", "ask.model"),
+            ("confirm-below=true", "ask.confirm-below"),
+            ("confirm-below='0.8'", "ask.confirm-below"),
+            ("confirm-below=-0.1", "ask.confirm-below"),
+            ("confirm-below=1.1", "ask.confirm-below"),
+            ("timeout-seconds=true", "ask.timeout-seconds"),
+            ("timeout-seconds=1.5", "ask.timeout-seconds"),
+            ("timeout-seconds=0", "ask.timeout-seconds"),
+            ("timeout-seconds=31", "ask.timeout-seconds"),
+            ("per-player-per-minute=true", "ask.per-player-per-minute"),
+            ("per-player-per-minute=1.5", "ask.per-player-per-minute"),
+            ("per-player-per-minute=0", "ask.per-player-per-minute"),
+            ("per-player-per-minute=61", "ask.per-player-per-minute"),
+            ("key-path='elsewhere/key'", "ask.key-path"),
+            ("enabledd=true", "ask.enabledd"),
+        ):
+            with self.subTest(setting=setting):
+                self.write(base + f"[ask]\n{setting}\n")
+                with self.assertRaisesRegex(ConfigError, key):
+                    load_config(self.path)
+        self.write("ask=false\n" + base)
+        with self.assertRaisesRegex(ConfigError, "ask"):
+            load_config(self.path)
 
     def test_web_origin_and_trusted_site_are_carried_as_written(self):
         base = "[server]\npath='server'\n[controllers]\ngamertags=[]\n"

@@ -9,6 +9,7 @@ are validated here.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,8 @@ from endbot_cli.compat import tomllib
 DEFAULT_CONTROL_PORT = 19142
 DEFAULT_LINK_PORT = 19143
 DEFAULT_WEB_LOCAL_PORT = 19144
+DEFAULT_ASK_MODEL = "gemini-decision-2"
+ASK_MODEL = re.compile(r"^gemini-decision-[0-9a-z.-]{1,32}$")
 DEFAULT_CHUNK_RADIUS = 5
 DEFAULT_TRANSPORT = "nethernet"
 # BDS 1.26.70 removed RakNet and the server.properties transport key; Bots use NetherNet.
@@ -25,7 +28,9 @@ TRANSPORTS = ("nethernet",)
 # direct dials server-port over HTTP; lan needs UDP 7551, which one program per machine can own.
 DEFAULT_NETHERNET_SIGNALLING = "direct"
 NETHERNET_SIGNALLINGS = ("direct", "lan")
-SECTIONS = ("server", "controllers", "runtime", "endbotd", "limits", "ui", "scripting", "permissions", "events", "web")
+SECTIONS = (
+    "server", "controllers", "runtime", "endbotd", "limits", "ui", "scripting", "permissions", "events", "web", "ask"
+)
 LANGUAGES = ("auto", "en", "ja")
 DEFAULT_LANGUAGE = "auto"
 VISIBILITIES = ("shared", "private")
@@ -130,6 +135,15 @@ class WebConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class AskConfig:
+    enabled: bool = False
+    model: str = DEFAULT_ASK_MODEL
+    confirm_below: float = 0.8
+    timeout_seconds: int = 10
+    per_player_per_minute: int = 6
+
+
+@dataclass(frozen=True, slots=True)
 class EndbotConfig:
     server: ServerConfig
     controllers: ControllersConfig
@@ -141,6 +155,7 @@ class EndbotConfig:
     permissions: PermissionsConfig = PermissionsConfig()
     events: EventsConfig = EventsConfig()
     web: WebConfig = WebConfig()
+    ask: AskConfig = AskConfig()
 
 
 def _fail(path: Path, key: str, problem: str, fix: str) -> ConfigError:
@@ -493,6 +508,61 @@ def _load_web(path: Path, document: dict[str, Any], runtime: RuntimeConfig, endb
                      account_id=deployed["account-id"], worker_name=deployed["worker-name"], trusted_site=site)
 
 
+def _load_ask(path: Path, document: dict[str, Any]) -> AskConfig:
+    table = document.get("ask", {})
+    if not isinstance(table, dict):
+        raise _fail(path, "ask", "must be a table", "write it as an [ask] section")
+    _reject_unknown_keys(
+        path, table, "ask", ("enabled", "model", "confirm-below", "timeout-seconds", "per-player-per-minute")
+    )
+    enabled = table.get("enabled", False)
+    if type(enabled) is not bool:
+        raise _fail(path, "ask.enabled", "must be a boolean", "use enabled = false or true")
+    model = table.get("model", DEFAULT_ASK_MODEL)
+    if not isinstance(model, str) or not ASK_MODEL.fullmatch(model):
+        raise _fail(
+            path,
+            "ask.model",
+            f"must match {ASK_MODEL.pattern}, found {model!r}",
+            f'use model = "{DEFAULT_ASK_MODEL}" or a later gemini-decision model name',
+        )
+    confirm_below = table.get("confirm-below", 0.8)
+    if (
+        isinstance(confirm_below, bool)
+        or not isinstance(confirm_below, (int, float))
+        or not 0.0 <= confirm_below <= 1.0
+    ):
+        raise _fail(
+            path,
+            "ask.confirm-below",
+            f"must be a number from 0.0 to 1.0, found {confirm_below!r}",
+            "use confirm-below = 0.8 (the default)",
+        )
+    timeout_seconds = table.get("timeout-seconds", 10)
+    if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 1 <= timeout_seconds <= 30:
+        raise _fail(
+            path,
+            "ask.timeout-seconds",
+            f"must be an integer from 1 to 30, found {timeout_seconds!r}",
+            "use timeout-seconds = 10 (the default)",
+        )
+    per_minute = table.get("per-player-per-minute", 6)
+    if isinstance(per_minute, bool) or not isinstance(per_minute, int) or not 1 <= per_minute <= 60:
+        raise _fail(
+            path,
+            "ask.per-player-per-minute",
+            f"must be an integer from 1 to 60, found {per_minute!r}",
+            "use per-player-per-minute = 6 (the default)",
+        )
+    return AskConfig(
+        enabled=enabled,
+        model=model,
+        confirm_below=float(confirm_below),
+        timeout_seconds=timeout_seconds,
+        per_player_per_minute=per_minute,
+    )
+
+
 def load_config(path: Path) -> EndbotConfig:
     """Load and validate ``endbot.toml``; raise :class:`ConfigError` on any violation."""
 
@@ -528,4 +598,5 @@ def load_config(path: Path) -> EndbotConfig:
         permissions=_load_permissions(path, document),
         events=_load_events(path, document),
         web=_load_web(path, document, runtime, endbotd),
+        ask=_load_ask(path, document),
     )

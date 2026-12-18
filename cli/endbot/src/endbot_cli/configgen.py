@@ -418,6 +418,15 @@ def generate_endbotd_config(server: Path, paths: InstancePaths, config: EndbotCo
         scripting["runner"] = _path_value(tomlkit, runner)
     document.add("scripting", scripting)
 
+    ask = tomlkit.table()
+    ask["enabled"] = config.ask.enabled
+    ask["model"] = config.ask.model
+    ask["confirm-below"] = config.ask.confirm_below
+    ask["timeout-seconds"] = config.ask.timeout_seconds
+    ask["per-player-per-minute"] = config.ask.per_player_per_minute
+    ask["key-path"] = _path_value(tomlkit, str(paths.ask_key.resolve()))
+    document.add("ask", ask)
+
     web = tomlkit.table()
     web["enabled"] = config.web.enabled
     web["local"] = config.web.local

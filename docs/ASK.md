@@ -70,6 +70,10 @@ default, six requests per player per minute.
 
 ## Enabling it (operator)
 
+Do not enable `/botask` on a server that players under 18 use or are likely to use. Google's Gemini API terms do
+not allow a service directed towards, or likely to be accessed by, people under 18
+([Data use and the operator's responsibility](#data-use-and-the-operators-responsibility)).
+
 `/botask` needs all three of these:
 
 1. `[scripting] enabled = true`, because the validated result runs through the built-in `chain` script.
@@ -123,9 +127,14 @@ sentence is never written to Endbot logs either.
 On Google's free tier, inputs may be used to improve Google's products and may be read by people. The paid tier is
 not used that way. The operator, not Endbot or the player, is the API customer.
 
-Before enabling `/botask`, the operator must check Google's current Gemini API terms for their server and obey them,
-including age requirements and regional restrictions. In particular, use in the EEA, the UK or Switzerland may
-require the paid tier. Terms can change; this document does not summarize them beyond this paragraph.
+Before enabling `/botask`, the operator must read Google's current
+[Gemini API terms](https://ai.google.dev/gemini-api/terms) and obey them. As of the terms effective 23 March 2026:
+
+- The operator must be 18 or older, and the API must not be used in a service directed towards, or likely to be
+  accessed by, people under 18. **Leave `/botask` off on any server that players under 18 use or are likely to use.**
+- A service offered to users in the EEA, Switzerland or the UK may use only the paid tier.
+
+Terms can change; the operator, not this document, is responsible for checking them.
 
 If those terms or the data list above are not acceptable for the server, leave `[ask] enabled = false`. Players can
 still use `/botscript run chain` and every plain `/bot` command without any external language service.

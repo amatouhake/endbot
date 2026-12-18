@@ -396,8 +396,8 @@ endbot doctor --live
 ## Natural-language commands
 
 `/botask` is off by default. [ASK.md](ASK.md) explains what players can ask, exactly what is sent to Google, and the
-operator's terms and privacy decision. To enable it, set `[scripting] enabled = true` and `[ask] enabled = true`,
-then save a Gemini API key:
+operator's terms and privacy decision. Leave it off on any server that players under 18 use or are likely to use.
+To enable it, set `[scripting] enabled = true` and `[ask] enabled = true`, then save a Gemini API key:
 
 ```text
 endbot ask set-key

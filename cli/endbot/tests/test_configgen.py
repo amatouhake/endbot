@@ -69,6 +69,27 @@ class RuntimeConfigTests(ConfigGenTestCase):
         web = tomllib.loads(target.read_text(encoding="utf-8"))["web"]
         self.assertEqual((web["local"], web["local-port"]), (True, 20002))
 
+    def test_ask_settings_reach_endbotd_with_an_absolute_internal_key_path(self):
+        target, _ = generate_endbotd_config(self.server, self.paths, self.config())
+        ask = tomllib.loads(target.read_text(encoding="utf-8"))["ask"]
+        self.assertEqual(ask, {
+            "enabled": False,
+            "model": "gemini-decision-2",
+            "confirm-below": 0.8,
+            "timeout-seconds": 10,
+            "per-player-per-minute": 6,
+            "key-path": str(self.paths.ask_key.resolve()),
+        })
+        self.assertTrue(Path(ask["key-path"]).is_absolute())
+
+        self.write_web("[ask]\nenabled = true\nmodel = 'gemini-decision-2.1'\nconfirm-below = 1\n"
+                       "timeout-seconds = 3\nper-player-per-minute = 12\n")
+        target, _ = generate_endbotd_config(self.server, self.paths, self.config())
+        ask = tomllib.loads(target.read_text(encoding="utf-8"))["ask"]
+        self.assertEqual((ask["enabled"], ask["model"]), (True, "gemini-decision-2.1"))
+        self.assertEqual((ask["confirm-below"], ask["timeout-seconds"], ask["per-player-per-minute"]), (1.0, 3, 12))
+        self.assertEqual(ask["key-path"], str(self.paths.ask_key.resolve()))
+
     def write_web(self, text):
         with open(self.paths.endbot_toml, "a", encoding="utf-8") as stream:
             stream.write("\n" + text)

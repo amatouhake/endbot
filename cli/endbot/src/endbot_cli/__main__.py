@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from endbot_cli.askcmd import run_ask_clear_key, run_ask_set_key, run_ask_status
 from endbot_cli.commands import (
     first_start_tolerable,
     run_console,
@@ -101,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     deploy.add_argument("--bundle", type=Path, help="a prebuilt web bundle (default: the installed one)")
     web_subcommands.add_parser("rotate-key", help="replace the link key; the token is prompted, never an argument")
+    ask = subcommands.add_parser("ask", help="manage the Gemini Decisions API key for /botask")
+    ask_subcommands = ask.add_subparsers(dest="ask_command", required=True)
+    set_key = ask_subcommands.add_parser("set-key", help="save the API key; it is prompted, never an argument")
+    set_key.add_argument("--stdin", action="store_true", help="read one key line from standard input instead")
+    ask_subcommands.add_parser("clear-key", help="delete the saved API key")
+    ask_subcommands.add_parser("status", help="show the ask configuration and whether a key is saved")
     setup = subcommands.add_parser("setup", help="create or adopt an instance; prints the full plan first")
     mode = setup.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fresh", action="store_true", help="create <instance>/server and download the locked BDS")
@@ -193,6 +200,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_stop(paths, timeout=args.timeout)
     if args.command == "console":
         return run_console(paths, " ".join(args.line))
+    if args.command == "ask" and args.ask_command == "set-key":
+        return run_ask_set_key(paths, use_stdin=args.stdin)
+    if args.command == "ask" and args.ask_command == "clear-key":
+        return run_ask_clear_key(paths)
+    if args.command == "ask":
+        return run_ask_status(paths)
     if args.command == "web" and args.web_command == "deploy":
         return run_web_deploy(paths, account_id=args.account_id, worker_name=args.worker_name, domain=args.domain,
                               zone_id=args.zone_id, confirm_domain_change=args.confirm_domain_change,

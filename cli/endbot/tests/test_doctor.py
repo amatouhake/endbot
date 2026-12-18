@@ -19,7 +19,8 @@ from unittest.mock import patch
 import fakenbt
 from fakeinstance import build_instance, free_port, generate_key_pem, write_endbot_toml, write_endstone_toml
 
-from endbot_cli.doctor import FAIL, PASS, SKIP, WARN, DoctorContext, exit_code, run_doctor
+from endbot_cli.config import load_config
+from endbot_cli.doctor import FAIL, PASS, SKIP, WARN, DoctorContext, check_ask, exit_code, run_doctor
 from endbot_cli.instance import InstancePaths
 from endbot_cli.lock import load_lock
 
@@ -89,6 +90,7 @@ class HealthyInstanceTests(DoctorTestCase):
             "secrets-permissions": PASS,
             "endbotd-config": SKIP,
             "endbotd-link": SKIP,
+            "ask": PASS,
             "controllers": WARN,
             "allowlist": PASS,
             "operators": PASS,
@@ -619,6 +621,66 @@ class SafetyInvariantTests(DoctorTestCase):
         (self.server / "server.properties").write_text("online-mode=true\nallow-cheats=false\n", encoding="utf-8")
         results = self.doctor()
         self.assertEqual(self.status_of(results, "world"), SKIP)
+
+
+class AskDoctorTests(DoctorTestCase):
+    KEY = "ask-key-that-doctor-never-prints"
+
+    def write_ask_config(self, *, scripting: bool, model: str = "gemini-decision-2", confirm: str = "0.8") -> None:
+        with self.paths.endbot_toml.open("a", encoding="utf-8") as stream:
+            stream.write(
+                f"\n[scripting]\nenabled = {'true' if scripting else 'false'}\n"
+                f"[ask]\nenabled = true\nmodel = '{model}'\nconfirm-below = {confirm}\n"
+            )
+
+    def write_key(self) -> None:
+        self.paths.ask_key.write_text(self.KEY + "\n", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(self.paths.ask_key, 0o600)
+
+    def result(self):
+        return check_ask(load_config(self.paths.endbot_toml), self.paths)
+
+    def test_disabled_is_a_pass_without_needing_a_key_or_scripting(self) -> None:
+        result = self.result()
+        self.assertEqual((result.status, result.message), (PASS, "disabled"))
+
+    def test_enabled_without_a_key_warns_with_the_set_key_remedy(self) -> None:
+        self.write_ask_config(scripting=True)
+        result = self.result()
+        self.assertEqual(result.status, WARN)
+        self.assertEqual(result.message, "enabled but no API key; run `endbot ask set-key`")
+
+    def test_enabled_without_scripting_warns_that_chain_cannot_run(self) -> None:
+        self.write_key()
+        self.write_ask_config(scripting=False)
+        result = self.result()
+        self.assertEqual(result.status, WARN)
+        self.assertIn("/botask runs the built-in chain script, so scripting must be enabled", result.message)
+
+    def test_a_key_readable_by_others_uses_the_secret_permission_check(self) -> None:
+        self.write_key()
+        self.write_ask_config(scripting=True)
+        if os.name == "nt":
+            with patch("endbot_cli.doctor._windows_secret_problem", return_value="broad access to the key"):
+                result = self.result()
+            self.assertIn("broad access to the key", result.message)
+        else:
+            os.chmod(self.paths.ask_key, 0o644)
+            result = self.result()
+            self.assertIn("group/world permission bits", result.message)
+        self.assertEqual(result.status, WARN)
+        self.assertNotIn(self.KEY, result.message)
+
+    def test_enabled_with_a_key_and_scripting_passes_with_model_and_threshold(self) -> None:
+        self.write_key()
+        self.write_ask_config(scripting=True, model="gemini-decision-2.1", confirm="0.65")
+        result = self.result()
+        self.assertEqual(
+            (result.status, result.message),
+            (PASS, "enabled, model gemini-decision-2.1, confirm below 0.65"),
+        )
+        self.assertNotIn(self.KEY, result.message)
 
 
 class VersionTests(DoctorTestCase):

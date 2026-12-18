@@ -46,6 +46,7 @@ class InstancePaths:
     backups: Path
     control_token: Path
     endbotd_token: Path
+    ask_key: Path
     owner_private_key: Path
     owner_public_key: Path
 
@@ -65,6 +66,7 @@ class InstancePaths:
             backups=root / "backups",
             control_token=state_secrets / "control.token",
             endbotd_token=state_secrets / "endbotd.token",
+            ask_key=state_secrets / "ask-api-key",
             owner_private_key=state_secrets / "owner-private.pem",
             owner_public_key=state_secrets / "owner-public.pem",
         )

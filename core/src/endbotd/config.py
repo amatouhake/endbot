@@ -13,6 +13,8 @@ Sections::
     [events]         max-watched-blocks              event watches (BOT-022, docs/EVENTS.md)
     [web]            enabled, local, local-port, origin, display-name, link-key-file,
                      bundle-directory, [web.trusted-site]   the web (docs/WEB.md)
+    [ask]            enabled, model, confirm-below, timeout-seconds,
+                     per-player-per-minute, key-path          /botask decisions
 
 Relative paths resolve against the file's directory. Developers with a manual
 plugin install write this file themselves (docs/ENDBOTD.md S3).
@@ -20,6 +22,7 @@ plugin install write this file themselves (docs/ENDBOTD.md S3).
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +30,8 @@ from pathlib import Path
 DEFAULT_LINK_PORT = 19143
 DEFAULT_RUNTIME_PORT = 19142
 DEFAULT_WEB_LOCAL_PORT = 19144
+DEFAULT_ASK_MODEL = "gemini-decision-2"
+ASK_MODEL = re.compile(r"^gemini-decision-[0-9a-z.-]{1,32}$")
 
 
 def _table(document: dict, name: str) -> dict:
@@ -68,6 +73,12 @@ class EndbotdConfig:
     web_local: bool = False
     web_local_port: int = DEFAULT_WEB_LOCAL_PORT
     web_bundle_directory: Path | None = None
+    ask_enabled: bool = False
+    ask_model: str = DEFAULT_ASK_MODEL
+    ask_confirm_below: float = 0.8
+    ask_timeout: int = 10
+    ask_per_minute: int = 6
+    ask_key_path: Path = Path("ask-api-key")
 
     @classmethod
     def load(cls, path: Path) -> EndbotdConfig:
@@ -79,8 +90,8 @@ class EndbotdConfig:
             candidate = Path(str(value if value is not None else default))
             return candidate if candidate.is_absolute() else base / candidate
 
-        link, runtime, plugin, stores, run, web = (
-            _table(document, name) for name in ("link", "runtime", "plugin", "stores", "run", "web")
+        link, runtime, plugin, stores, run, web, ask = (
+            _table(document, name) for name in ("link", "runtime", "plugin", "stores", "run", "web", "ask")
         )
         timeout = runtime.get("timeout-seconds", 10.0)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 300:
@@ -94,6 +105,28 @@ class EndbotdConfig:
         bundle_directory = web.get("bundle-directory")
         if bundle_directory is not None and (not isinstance(bundle_directory, str) or not bundle_directory):
             raise ValueError("web.bundle-directory must be a non-empty string")
+        ask_enabled = ask.get("enabled", False)
+        if type(ask_enabled) is not bool:
+            raise ValueError("ask.enabled must be a boolean")
+        ask_model = ask.get("model", DEFAULT_ASK_MODEL)
+        if not isinstance(ask_model, str) or not ASK_MODEL.fullmatch(ask_model):
+            raise ValueError("ask.model must match ^gemini-decision-[0-9a-z.-]{1,32}$")
+        ask_confirm_below = ask.get("confirm-below", 0.8)
+        if (
+            isinstance(ask_confirm_below, bool)
+            or not isinstance(ask_confirm_below, (int, float))
+            or not 0.0 <= ask_confirm_below <= 1.0
+        ):
+            raise ValueError("ask.confirm-below must be a number from 0.0 to 1.0")
+        ask_timeout = ask.get("timeout-seconds", 10)
+        if isinstance(ask_timeout, bool) or not isinstance(ask_timeout, int) or not 1 <= ask_timeout <= 30:
+            raise ValueError("ask.timeout-seconds must be an integer from 1 to 30")
+        ask_per_minute = ask.get("per-player-per-minute", 6)
+        if isinstance(ask_per_minute, bool) or not isinstance(ask_per_minute, int) or not 1 <= ask_per_minute <= 60:
+            raise ValueError("ask.per-player-per-minute must be an integer from 1 to 60")
+        ask_key_path = ask.get("key-path")
+        if ask_key_path is not None and (not isinstance(ask_key_path, str) or not ask_key_path):
+            raise ValueError("ask.key-path must be a non-empty string")
         return cls(
             base=base,
             link_host=str(link.get("host", "127.0.0.1")),
@@ -119,4 +152,10 @@ class EndbotdConfig:
             web_local=web_local,
             web_local_port=web_local_port,
             web_bundle_directory=resolve(bundle_directory, "") if bundle_directory is not None else None,
+            ask_enabled=ask_enabled,
+            ask_model=ask_model,
+            ask_confirm_below=float(ask_confirm_below),
+            ask_timeout=ask_timeout,
+            ask_per_minute=ask_per_minute,
+            ask_key_path=resolve(ask_key_path, "ask-api-key"),
         )

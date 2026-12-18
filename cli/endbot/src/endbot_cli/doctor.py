@@ -568,6 +568,31 @@ def check_trusted_site(config: EndbotConfig, paths: InstancePaths) -> CheckResul
                        f"trusted site {site['name']!r}, mode {site['mode']}, {len(kids)} keys{off}")
 
 
+def check_ask(config: EndbotConfig, paths: InstancePaths) -> CheckResult:
+    """Offline /botask readiness; the key contents are never read and no network call is made."""
+
+    name = "ask"
+    if not config.ask.enabled:
+        return CheckResult(PASS, name, "disabled")
+
+    key = paths.ask_key
+    if not key.is_file():
+        return CheckResult(WARN, name, "enabled but no API key; run `endbot ask set-key`")
+    if not config.scripting.enabled:
+        return CheckResult(WARN, name, "/botask runs the built-in chain script, so scripting must be enabled")
+    try:
+        mode = os.stat(key, follow_symlinks=False).st_mode
+    except (OSError, ValueError) as error:
+        return CheckResult(WARN, name, f"{key} cannot be inspected ({error}); its permissions could not be checked")
+    if not stat.S_ISLNK(mode):
+        inspect = _windows_secret_problem if os.name == "nt" else _posix_secret_problem
+        problem = inspect(key)
+        if problem is not None:
+            return CheckResult(WARN, name, problem)
+    confirm_below = f"{config.ask.confirm_below:g}"
+    return CheckResult(PASS, name, f"enabled, model {config.ask.model}, confirm below {confirm_below}")
+
+
 def check_control_token(paths: InstancePaths) -> CheckResult:
     name = "control-token"
     try:
@@ -1055,6 +1080,7 @@ def _secret_permission_paths(paths: InstancePaths) -> tuple[list[Path], list[str
         paths.state_secrets / "web-link.key",
         paths.control_token,
         paths.endbotd_token,
+        paths.ask_key,
         paths.owner_private_key,
         *_generated_secret_paths(paths),
     ):
@@ -1424,6 +1450,7 @@ def run_doctor(context: DoctorContext) -> list[CheckResult]:
         results.append(check_endbotd_config(config, paths))
         results.append(check_web(context, config, paths, server))
         results.append(check_trusted_site(config, paths))
+        results.append(check_ask(config, paths))
     results.append(check_endbotd_link(paths))
 
     state: ControllerState | None = None

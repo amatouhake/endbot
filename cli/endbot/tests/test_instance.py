@@ -21,6 +21,8 @@ class InstancePathsTests(unittest.TestCase):
         self.assertEqual(paths.state_run, Path("X/state/run"))
         self.assertEqual(paths.backups, Path("X/backups"))
         self.assertEqual(paths.control_token, Path("X/state/secrets/control.token"))
+        self.assertEqual(paths.endbotd_token, Path("X/state/secrets/endbotd.token"))
+        self.assertEqual(paths.ask_key, Path("X/state/secrets/ask-api-key"))
         self.assertEqual(paths.owner_private_key, Path("X/state/secrets/owner-private.pem"))
         self.assertEqual(paths.owner_public_key, Path("X/state/secrets/owner-public.pem"))
 

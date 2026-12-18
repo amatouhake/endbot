@@ -667,6 +667,10 @@ class WebRedeployTests(UpdateTestCase):
             handle.write("[web]\nenabled = true\norigin = 'https://endbot.example'\naccount-id = 'a1'\n"
                          "worker-name = 'endbot'\n")
 
+    def local_web_on(self) -> None:
+        with self.paths.endbot_toml.open("a", encoding="utf-8") as handle:
+            handle.write("[web]\nenabled = true\nlocal = true\nlocal-port = 20144\n")
+
     def web_token(self) -> str | None:
         return self.token
 
@@ -709,6 +713,23 @@ class WebRedeployTests(UpdateTestCase):
             handle.write("[web]\nenabled = true\n")
         self.assertEqual(self.update()[0], 0)
         self.assertEqual(self.deploys, [])
+
+    def test_localhost_mode_skips_the_update_redeploy_without_asking_for_a_token(self) -> None:
+        self.local_web_on()
+
+        def refuse_token() -> str:
+            raise AssertionError("asked for a Cloudflare token")
+
+        def refuse_deploy(_python: Path, _root: Path, _token: str) -> int:
+            raise AssertionError("redeployed the Worker")
+
+        code, out, err = self.run_update(
+            self.archive_with_web(), web_token=refuse_token, web_deploy=refuse_deploy
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count("localhost mode is on"), 1)
+        self.assertIn("serves the new bundle itself after restart", out)
+        self.assertNotIn("Cloudflare API token", out)
 
     def test_an_update_redeploys_with_the_new_version_after_the_switch(self) -> None:
         self.web_on()
@@ -757,6 +778,24 @@ class WebRedeployTests(UpdateTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.deploys, [])
         self.assertIn("carries no web", out)
+
+    def test_localhost_mode_skips_the_rollback_redeploy_without_asking_for_a_token(self) -> None:
+        self.local_web_on()
+
+        def refuse_token() -> str:
+            raise AssertionError("asked for a Cloudflare token")
+
+        def refuse_deploy(_python: Path, _root: Path, _token: str) -> int:
+            raise AssertionError("redeployed the Worker")
+
+        (self.root / "app" / "0.2.0").mkdir()
+        self.paths.app_current.write_text("0.2.0\n", encoding="utf-8")
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = run_rollback(self.paths, True, web_token=refuse_token, web_deploy=refuse_deploy)
+        self.assertEqual(code, 0)
+        self.assertEqual(stdout.getvalue().count("localhost mode is on"), 1)
+        self.assertIn("serves the new bundle itself after restart", stdout.getvalue())
 
     def test_a_rollback_redeploys_with_the_older_version(self) -> None:
         self.web_on()

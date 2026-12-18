@@ -379,6 +379,8 @@ def deploy(paths: InstancePaths, *, token: str, account_id: str | None, worker_n
            clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
            wait: float = LINK_WAIT_SECONDS) -> bool:
     config = load_config(paths.endbot_toml)
+    if config.web.local:
+        raise DeployError("[web] local = true serves the web on this PC; set local = false to use Cloudflare")
     account = account_id or config.web.account_id
     worker = worker_name or config.web.worker_name or "endbot"
     if not account:

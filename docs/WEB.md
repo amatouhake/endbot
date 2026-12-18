@@ -1,10 +1,11 @@
 # The web
 
-A page for controllers, hosted on a Cloudflare Worker that each operator deploys in their own account. Shipped in
-0.7.0. This document describes the pairing scheme, the protocol, the account store and the supervisor policy, with
-the reason for each choice. Code comments cite the decisions and settled points by number (P1 to P12, S1 to S12).
-To set it up, read the [deployment guide](WEB_DEPLOY.md); the messages are in [WEB_PROTOCOL.md](WEB_PROTOCOL.md), the
-security boundary in [SECURITY.md](SECURITY.md#the-web), and what was checked on Cloudflare in
+A page for controllers, hosted either on a Cloudflare Worker that each operator deploys in their own account or,
+in localhost mode, by endbotd on the server PC. The web shipped in 0.7.0. This document describes the pairing
+scheme, the protocol, the account store and the supervisor policy, with the reason for each choice. Code comments
+cite the decisions and settled points by number (P1 to P12, S1 to S12).
+To set up Cloudflare mode, read the [deployment guide](WEB_DEPLOY.md); the messages are in
+[WEB_PROTOCOL.md](WEB_PROTOCOL.md), the security boundary in [SECURITY.md](SECURITY.md#the-web), and what was checked on Cloudflare in
 [COMPATIBILITY.md](COMPATIBILITY.md#web).
 
 It follows from [Decision 3](DIRECTION.md#decision-3-the-web-is-hosted-on-cloudflare-workers-deployed-by-each-operator)
@@ -20,6 +21,8 @@ python -m pip install "endbot-core[web] @ file:///absolute/path/to/endbot_core-0
 ```
 
 ## Overview
+
+In Cloudflare mode the path is:
 
 ```text
 browser ──HTTPS──▶ Worker (Hono: static UI, cookie, Origin check, rate limits)
@@ -39,6 +42,32 @@ browser ──HTTPS──▶ Worker (Hono: static UI, cookie, Origin check, rate
 - **endbotd terminates every web request**: it issues and verifies WebAuthn ceremonies, issues sessions, builds the
   `web` principal and runs the same `execute` path as in game.
 - **The browser speaks the endbotd protocol** through the relay; the Durable Object only multiplexes it.
+
+## Localhost mode
+
+Localhost mode is for an operator who needs the web only in a browser on the server PC, for example because they have
+no Cloudflare account. It is not LAN access: endbotd listens only on `127.0.0.1`, so phones and other PCs cannot use
+it.
+
+```toml
+[web]
+enabled = true
+local = true
+# local-port = 19144  # optional; this is the default
+```
+
+`local-port` must be a free loopback TCP port different from the runtime control port and the endbotd link port.
+`endbot start` prints the address as `Web UI: http://localhost:<port>`. Passkeys and the `/botweb link` flow are still
+required; localhost mode only changes where the page is served.
+
+The two modes are exclusive. With `local = true`, endbotd serves the web bundle itself and never opens the Cloudflare
+link, so no Cloudflare origin, account, Worker or link key is needed. A trusted external site is ignored in v1.
+`endbot web deploy` refuses while `local = true` and says to set `local = false` to use Cloudflare. `endbot update`
+and `--rollback` skip the Worker redeploy because endbotd serves the new bundle itself after the restart.
+
+Switching modes is not a domain change: accounts and passkeys are kept, not deleted. A passkey is still bound to the
+origin where it was registered, so a Cloudflare passkey does not sign in at `localhost`; it is usable again when you
+switch back to its Cloudflare origin.
 
 ## Decisions
 
@@ -428,10 +457,12 @@ revoking their grant, not only their web account.
   takes one.
 - **A test runs the deployment guide's reference signer** against the real verifier, so the guide's trusted-site
   example cannot drift from P12.
-- **`endbot update` and `--rollback` redeploy the Worker** of the version they switch to (P9).
+- **`endbot update` and `--rollback` redeploy the Worker** of the version they switch to (P9) in Cloudflare mode;
+  localhost mode needs no redeploy.
 
 ## Not included
 
-Localhost mode and LAN access ([#282](https://github.com/amatouhake/endbot/issues/282), [other hosts](DIRECTION.md#other-hosts)); Microsoft sign-in in Endbot
-itself (the trusted site can provide it); site-to-site API access; offline editing or any Cloudflare-side store beyond the display cache; web administration of
-grants, roles or owners; BDS start and stop from the web; other deployment targets.
+LAN access ([#282](https://github.com/amatouhake/endbot/issues/282), [other hosts](DIRECTION.md#other-hosts));
+Microsoft sign-in in Endbot itself (the trusted site can provide it); site-to-site API access; offline editing or any
+Cloudflare-side store beyond the display cache; web administration of grants, roles or owners; BDS start and stop
+from the web; other deployment targets.

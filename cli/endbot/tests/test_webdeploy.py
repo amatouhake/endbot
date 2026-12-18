@@ -133,6 +133,10 @@ class DeployCase(unittest.TestCase):
         values.update(options)
         return deploy(self.paths, **values)
 
+    def local_mode(self) -> None:
+        with self.paths.endbot_toml.open("a", encoding="utf-8") as stream:
+            stream.write("\n[web]\nenabled = true\nlocal = true\nlocal-port = 20144\n")
+
     def running(self) -> None:
         (self.paths.state_run).mkdir(parents=True, exist_ok=True)
         (self.paths.state_run / "supervisor.pid").write_text(str(os.getpid()), encoding="utf-8")
@@ -147,6 +151,16 @@ class DeployCase(unittest.TestCase):
 
 
 class DeployTests(DeployCase):
+    def test_localhost_mode_refuses_before_any_cloudflare_call(self) -> None:
+        self.local_mode()
+        before = self.paths.endbot_toml.read_text(encoding="utf-8")
+        with self.assertRaisesRegex(DeployError, "set local = false to use Cloudflare"):
+            self.deploy()
+        self.assertEqual(self.api.calls, [])
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.paths.endbot_toml.read_text(encoding="utf-8"), before)
+        self.assertFalse((self.paths.state_secrets / "web-link.key").exists())
+
     def test_a_first_deploy_uploads_and_records_the_settings(self) -> None:
         self.assertTrue(self.deploy())
         web = load_config(self.paths.endbot_toml).web
@@ -428,6 +442,18 @@ class DeployTests(DeployCase):
 
 
 class TokenTests(DeployCase):
+    def test_the_command_refuses_localhost_mode_before_reading_a_token(self) -> None:
+        from unittest.mock import patch
+
+        self.local_mode()
+        stderr = io.StringIO()
+        with patch("endbot_cli.webdeploy.read_token", side_effect=AssertionError("token read")), \
+                contextlib.redirect_stderr(stderr):
+            code = run_web_deploy(self.paths, environ={}, account_id=None, worker_name=None, domain=None,
+                                  zone_id=None, confirm_domain_change=False, bundle=self.bundle)
+        self.assertEqual(code, 1)
+        self.assertIn("set local = false to use Cloudflare", stderr.getvalue())
+
     def test_no_terminal_to_ask_on_is_said_plainly(self) -> None:
         def closed(_prompt: str) -> str:
             raise EOFError

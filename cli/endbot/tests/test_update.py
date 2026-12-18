@@ -23,6 +23,8 @@ from fakeinstance import build_bds_dir, simulate_bds_download
 from endbot_cli.instance import InstancePaths
 from endbot_cli.lock import load_lock
 from endbot_cli.updatecmd import (
+    UpdateError,
+    _rename_with_retry,
     read_web_token,
     run_doctor_subprocess,
     run_rollback,
@@ -138,6 +140,126 @@ class UpdateTestCase(unittest.TestCase):
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = run_update(self.paths, self.archive if archive is None else archive, **kwargs)
         return code, stdout.getvalue(), stderr.getvalue()
+
+
+class RenameRetryTests(UpdateTestCase):
+    def test_permission_errors_are_retried_with_the_injected_sleep(self) -> None:
+        source = Path("staging")
+        target = Path("target")
+        calls: list[tuple[Path, Path]] = []
+        sleeps: list[float] = []
+
+        def rename(rename_source: Path, rename_target: Path) -> None:
+            calls.append((rename_source, rename_target))
+            if len(calls) < 3:
+                raise PermissionError(5, "Access is denied")
+
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            _rename_with_retry(source, target, rename=rename, sleep=sleeps.append)
+
+        self.assertEqual(calls, [(source, target)] * 3)
+        self.assertEqual(sleeps, [0.5, 0.5])
+        self.assertEqual(stdout.getvalue().count("update: retrying the move of"), 2)
+        self.assertIn("Access is denied", stdout.getvalue())
+
+    def test_the_last_permission_error_is_not_retried(self) -> None:
+        calls = 0
+        sleeps: list[float] = []
+
+        def rename(_source: Path, _target: Path) -> None:
+            nonlocal calls
+            calls += 1
+            raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), self.assertRaises(PermissionError):
+            _rename_with_retry(Path("staging"), Path("target"), rename=rename, sleep=sleeps.append)
+
+        self.assertEqual(calls, 10)
+        self.assertEqual(sleeps, [0.5] * 9)
+        self.assertEqual(stdout.getvalue().count("update: retrying the move of"), 9)
+
+    def test_other_os_errors_are_not_retried(self) -> None:
+        calls = 0
+        sleeps: list[float] = []
+        failure = OSError("not a sharing error")
+
+        def rename(_source: Path, _target: Path) -> None:
+            nonlocal calls
+            calls += 1
+            raise failure
+
+        with self.assertRaises(OSError) as raised:
+            _rename_with_retry(Path("staging"), Path("target"), rename=rename, sleep=sleeps.append)
+
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(calls, 1)
+        self.assertEqual(sleeps, [])
+
+    def test_update_retries_a_transient_sharing_error_when_moving_staging(self) -> None:
+        original_rename = Path.rename
+        real_retry = _rename_with_retry
+        staging = self.root / "app" / ".staging-0.2.0"
+        target = self.root / "app" / "0.2.0"
+        denied: list[tuple[Path, Path]] = []
+
+        def deny_first_staging_move(path: Path, destination: Path) -> None:
+            if path == staging and destination == target and not denied:
+                denied.append((path, destination))
+                raise PermissionError(5, "Access is denied")
+            original_rename(path, destination)
+
+        def retry_without_sleep(source: Path, destination: Path, **kwargs) -> None:
+            kwargs["sleep"] = lambda _seconds: None
+            real_retry(source, destination, **kwargs)
+
+        with (
+            patch.object(Path, "rename", deny_first_staging_move),
+            patch("endbot_cli.updatecmd._rename_with_retry", retry_without_sleep),
+        ):
+            code, out, err = self.run_update()
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(denied, [(staging, target)])
+        self.assertEqual(out.count("update: retrying the move of"), 1)
+        self.assertTrue(target.is_dir())
+        self.assertFalse(staging.exists())
+
+    def test_the_failure_rollback_move_also_retries_a_transient_sharing_error(self) -> None:
+        original_rename = Path.rename
+        real_retry = _rename_with_retry
+        staging = self.root / "app" / ".staging-0.2.0"
+        target = self.root / "app" / "0.2.0"
+        denied: list[tuple[Path, Path]] = []
+
+        def deny_first_move_back(path: Path, destination: Path) -> None:
+            if path == target and destination == staging and not denied:
+                denied.append((path, destination))
+                raise PermissionError(32, "The process cannot access the file because it is being used")
+            original_rename(path, destination)
+
+        def retry_without_sleep(source: Path, destination: Path, **kwargs) -> None:
+            kwargs["sleep"] = lambda _seconds: None
+            real_retry(source, destination, **kwargs)
+
+        def fail_current_write(_path: Path, _text: str) -> None:
+            raise UpdateError("current write failed")
+
+        with (
+            patch.object(Path, "rename", deny_first_move_back),
+            patch("endbot_cli.updatecmd._rename_with_retry", retry_without_sleep),
+            patch("endbot_cli.updatecmd.atomic_write_text", fail_current_write),
+        ):
+            code, out, err = self.run_update()
+
+        self.assertEqual(code, 1)
+        self.assertIn("current write failed", err)
+        self.assertEqual(denied, [(target, staging)])
+        self.assertEqual(out.count("update: retrying the move of"), 1)
+        self.assertTrue(staging.is_dir())
+        self.assertFalse(target.exists())
+        self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
 
 
 class ExtractSwitchTests(UpdateTestCase):
@@ -348,10 +470,11 @@ class BdsChangeTests(UpdateTestCase):
 
     def test_bds_change_with_backup_worlds_copies_worlds(self) -> None:
         doctor = FakeDoctor((1, ["FAIL bds-version: mismatch"]), (0, ["PASS bds-version: ok"]))
-        code, _out, err = self.run_update(doctor=doctor, acquire=RecordingAcquire(), backup_worlds=True)
+        code, out, err = self.run_update(doctor=doctor, acquire=RecordingAcquire(), backup_worlds=True)
         self.assertEqual(code, 0, err)
         backups = [entry for entry in self.paths.backups.iterdir() if entry.is_dir()]
         self.assertTrue((backups[0] / "worlds" / "world" / "level.dat").is_file())
+        self.assertNotIn("--backup-worlds had no effect", out)
 
     def test_still_failing_doctor_after_bds_change_restores_the_old_bds(self) -> None:
         before = file_bytes(self.root / "server")
@@ -423,6 +546,27 @@ class BdsChangeTests(UpdateTestCase):
         self.assertEqual(file_bytes(self.root / "server"), before)
         self.assertEqual(list(self.paths.backups.glob("update-snapshot-*")), [])
         self.assertEqual(self.paths.app_current.read_text(encoding="utf-8"), "0.1.0\n")
+
+
+class BackupWorldsMessageTests(UpdateTestCase):
+    message = "--backup-worlds had no effect"
+
+    def test_backup_worlds_without_a_bds_change_says_no_backup_was_made(self) -> None:
+        code, out, err = self.run_update(backup_worlds=True)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.count(self.message), 1)
+        self.assertIn("the BDS version did not change, so no backup was made", out)
+
+    def test_no_backup_worlds_flag_says_nothing(self) -> None:
+        code, out, err = self.run_update()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(self.message, out)
+
+    def test_a_refused_update_says_nothing(self) -> None:
+        doctor = FakeDoctor((1, ["FAIL config: broken"]))
+        code, out, _err = self.run_update(doctor=doctor, backup_worlds=True)
+        self.assertEqual(code, 1)
+        self.assertNotIn(self.message, out)
 
 
 class RollbackTests(UpdateTestCase):

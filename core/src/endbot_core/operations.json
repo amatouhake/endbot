@@ -986,6 +986,10 @@
           "intoZ": {
             "type": "coordinate"
           },
+          "fuel": {
+            "type": "boolean",
+            "clause": "fuel"
+          },
           "area": {
             "type": "area"
           }

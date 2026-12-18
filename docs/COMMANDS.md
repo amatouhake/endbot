@@ -732,7 +732,7 @@ See what is in a chest, take items out and put items in.
 ```text
 /bot <name> container [<container>]
 /bot <name> take <item|slot|all> [count] [from <container>]
-/bot <name> put <item|slot|all> [count] [into <container>]
+/bot <name> put <item|slot|all> [count] [into <container>] [fuel]
 ```
 
 `<container>` is one of:
@@ -749,7 +749,7 @@ What to move is one of:
 | --- | --- |
 | `<item> [count]` | That item, from as many slots as needed; without a count, all of it |
 | `<slot> [count]` | That slot: for `take` a slot of the container, as `container` numbers them; for `put` 1–36, as for `inventory` |
-| `all` | Everything. `put all` includes the hotbar and tools; armor and the offhand stay |
+| `all` | Everything in an ordinary container. `put all` includes the hotbar and tools; armor and the offhand stay |
 
 Example:
 
@@ -757,12 +757,30 @@ Example:
 /bot Alice container chest
 /bot Alice take iron_ingot 32 from chest
 /bot Alice put all into barrel within 4
+/bot Alice put oak_log 8 into furnace fuel
 ```
 
 - One command opens the container, moves the items and closes it. The Bot does not walk: the container must be within
   6 blocks and not hidden behind another block.
 - It works with chests (large, trapped and copper ones too), ender chests, barrels, shulker boxes, hoppers,
-  dispensers and droppers. Other blocks, such as furnaces, are not clicked.
+  dispensers, droppers, furnaces, blast furnaces, smokers and brewing stands. The lit forms of the furnace blocks are
+  the same containers. Other blocks are not clicked.
+- A furnace, blast furnace or smoker lists slot 1 as `input`, slot 2 as `fuel` and slot 3 as `output`. A brewing stand
+  lists slot 1 as `ingredient`, slots 2-4 as `bottle 1` to `bottle 3`, and slot 5 as `fuel`; those names appear even
+  while the slots are empty.
+- Putting into a furnace, blast furnace or smoker routes the item: something that smelts in that block goes to
+  `input`, something that only burns goes to `fuel`, and something that does both (such as a log) goes to `input`.
+  The trailing keyword `fuel` forces the fuel slot, as in `put oak_log 8 into furnace fuel`; with an area it stays at
+  the end (`put coal into furnace within 4 fuel`). Something that neither smelts there nor burns is refused.
+- Putting into a brewing stand routes blaze powder to `fuel`; potions, splash potions, lingering potions and glass
+  bottles to the first empty bottle slots, one each; and anything else to `ingredient`. `fuel` is valid there only for
+  blaze powder. A slot that already holds a different item is not overwritten; what fits moves and the reply names why
+  the rest stayed.
+- `put all` is refused in these blocks because the slots mean different things. `put <slot>` follows the same routing
+  as the item in that inventory slot.
+- In a furnace, blast furnace or smoker, `take all` takes only `output`; input and fuel stay. In a brewing stand it
+  takes only the three bottle slots. `take <item>` still takes that item from whichever slots hold it, and
+  `take <slot>` uses the numbers `container` shows.
 - The reply says what really moved, after BDS accepted it: `took iron_ingot x20 from chest (asked for 32; there are no
   more)`. Moving only a part is a success that names the reason; moving nothing is an error.
 - A visit lasts at most 6 seconds. A visit that ends early, for example because the chest breaks or the Bot dies,
@@ -1445,7 +1463,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice container [<x> <y> <z> | <block type> [within <area>] [except <area>]]
 /bot Alice take <item|slot> [count] [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
-/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]]
+/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]] [fuel]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice craft <item> [count] [with <item>] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop

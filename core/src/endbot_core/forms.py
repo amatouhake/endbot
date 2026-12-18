@@ -884,11 +884,17 @@ def container_screen(name: str, lang: str = "en") -> ActionScreen:
             item, count = _text(values[0]), _text(values[1])
             if len(item.split()) != 1:
                 raise FormResponseError("Enter one item identifier")
-            return ((name, operation, item.lower(), *((count,) if count else ()), *_optional(values[2], word)),)
+            fuel = operation == "put" and bool(values[3])
+            return ((name, operation, item.lower(), *((count,) if count else ()), *_optional(values[2], word),
+                     *(("fuel",) if fuel else ())),)
 
-        return ModalScreen(f"{name}: {operation}", (
+        inputs = [
             TextInput(tr(lang, "Item identifier, slot or all"), "iron_ingot"),
-            TextInput(tr(lang, "Count (optional)"), "32", ""), where), build, tr(lang, "Run"))
+            TextInput(tr(lang, "Count (optional)"), "32", ""), where,
+        ]
+        if operation == "put":
+            inputs.append(Toggle(tr(lang, "Put into the fuel slot")))
+        return ModalScreen(f"{name}: {operation}", tuple(inputs), build, tr(lang, "Run"))
 
     return ActionScreen(
         f"{name}: container", tr(lang, "BDS opens the container as for a player, and the reply says what moved."), (

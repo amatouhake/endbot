@@ -436,7 +436,10 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("container", "container <x> <y> <z>", "container <block type> [within <area>] [except <area>]"),
         (
             "Opens the container as a player does, lists it and closes it. No argument is what the Bot looks at.",
-            "Chests, ender chests, barrels, shulker boxes, hoppers, dispensers and droppers within 6 blocks.",
+            (
+                "Chests, ender chests, barrels, shulker boxes, hoppers, dispensers, droppers, furnaces, "
+                "blast furnaces, smokers and brewing stands within 6 blocks."
+            ),
             "Opening one stops movement, mining and repeated actions. A sneaking Bot cannot open one.",
         ),
     ),
@@ -449,17 +452,22 @@ HELP_TOPICS: dict[str, HelpTopic] = {
             "<container> is <x> <y> <z> or <block type> [within <area>]; without it, what the Bot looks at.",
             "Slots are numbered from 1, as container lists them. The reply says what really moved.",
             "It takes what is there and what fits; taking nothing is an error.",
+            "In a furnace, blast furnace or smoker, all is only output; in a brewing stand, only the bottles.",
         ),
     ),
     "put": HelpTopic(
         "put",
         "put items into a container",
         ("put <item> [count] [into <container>]", "put <slot> [count] [into <container>]",
-         "put all [into <container>]"),
+         "put all [into <container>]", "put <item> [count] [into <container>] fuel"),
         (
             "<container> is <x> <y> <z> or <block type> [within <area>]; without it, what the Bot looks at.",
             "Slots are 1-36, as for inventory. all includes the hotbar; armor and the offhand stay.",
             "The reply says what really moved; putting nothing is an error.",
+            (
+                "Furnaces, blast furnaces, smokers and brewing stands route items by slot; fuel is the last word "
+                "and forces the fuel slot."
+            ),
         ),
     ),
     "craft": HelpTopic(
@@ -942,7 +950,7 @@ def _targeted_action(name: str, operation: str, remaining: list[str]) -> BotComm
 CONTAINER_USAGE = "Use container [<x> <y> <z>|<block type> [within <area>] [except <area>]]"
 CONTAINER_MOVE_USAGES = {
     "take": "Use take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]]",
-    "put": "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]]",
+    "put": "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel]",
 }
 CONTAINER_WORDS = {"take": "from", "put": "into"}
 # The last slot of each side: a double chest, or the main inventory. The same limit as the runtime's.
@@ -965,11 +973,14 @@ def _container_target(tokens: list[str], area: dict | None, usage: str) -> dict[
 
 def _container_command(name: str, operation: str, remaining: list[str]) -> BotCommand:
     """`container [target]`, `take <what> [count] [from target]` and `put <what> [count] [into target]`."""
-    area, tokens = _take_area(remaining)
+    fuel = operation == "put" and bool(remaining) and remaining[-1].lower() == "fuel"
+    area, tokens = _take_area(remaining[:-1] if fuel else remaining)
     if operation == "container":
         return BotCommand(operation, name, _container_target(tokens, area, CONTAINER_USAGE))
     usage, word = CONTAINER_MOVE_USAGES[operation], CONTAINER_WORDS[operation]
     words = [token.lower() for token in tokens]
+    if "fuel" in words:
+        raise CommandSyntaxError(usage)
     split = words.index(word) if word in words else len(words)
     what, where = words[:split], tokens[split + 1:]
     if not 1 <= len(what) <= 2 or (split < len(words) and not where):
@@ -983,7 +994,8 @@ def _container_command(name: str, operation: str, remaining: list[str]) -> BotCo
         selector = selector if ":" in selector else f"minecraft:{selector}"
         if not re.fullmatch(r"minecraft:[a-z0-9_./-]+", selector):
             raise CommandSyntaxError("Invalid item identifier")
-    parameters = {**_container_target(where, area, usage), "selector": selector}
+    parameters = {**_container_target(where, area, usage), "selector": selector,
+                  **({"fuel": True} if fuel else {})}
     if len(what) == 2:
         if selector == "all":
             raise CommandSyntaxError("all does not accept a count")
@@ -1102,9 +1114,12 @@ def _entity_listing(tokens: list[str]) -> dict[str, object]:
 
 
 def _item_text(item: dict) -> str:
+    if "name" not in item:
+        return item.get("label", "")
     text = f"{item['name'].removeprefix('minecraft:')} x{item['count']}"
     durability = item.get("durability")
-    return text + (f" ({durability['remaining']}/{durability['max']})" if durability else "")
+    text += f" ({durability['remaining']}/{durability['max']})" if durability else ""
+    return f"{item['label']}: {text}" if item.get("label") else text
 
 
 def _is_coordinate(value: str) -> bool:
@@ -2269,7 +2284,8 @@ class BotCommandService:
         move = {}
         if command.operation != "container":
             move = {"move": {"direction": command.operation, "selector": parameters["selector"],
-                             **({"count": parameters["count"]} if "count" in parameters else {})}}
+                             **({"count": parameters["count"]} if "count" in parameters else {}),
+                             **({"fuel": True} if parameters.get("fuel") else {})}}
         result = control.request("container", name=command.name, **clicked, blockName=block, **move)
         found, name, short = result["container"], result["name"], block.removeprefix("minecraft:")
         data = {"name": name, "slots": found["slots"],

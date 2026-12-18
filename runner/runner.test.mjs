@@ -412,7 +412,8 @@ b:container(1, 64, 2)
 b:take("iron_ingot", {count = 32, from = "chest"})
 b:take(3)
 b:put("all", {intoX = 1, intoY = "~1", intoZ = 2})
-b:put("stone", {into = "barrel"})`;
+b:put("stone", {into = "barrel"})
+b:put("coal", {into = "furnace", fuel = true})`;
   const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
   assert.equal((await run.done).type, 'done');
   assert.ok(events[1].params.area);
@@ -425,8 +426,10 @@ b:put("stone", {into = "barrel"})`;
     ['take', { selector: 3 }],
     ['put', { selector: 'all', intoX: 1, intoY: '~1', intoZ: 2 }],
     ['put', { selector: 'stone', into: 'barrel' }],
+    ['put', { selector: 'coal', into: 'furnace', fuel: true }],
   ]);
-  for (const call of ['b:take()', 'b:take("stone", {into = "chest"})', 'b:put("stone", {count = "x"})']) {
+  for (const call of ['b:take()', 'b:take("stone", {into = "chest"})', 'b:put("stone", {count = "x"})',
+    'b:put("coal", {fuel = false})']) {
     const refused = startRun('params{}\nlocal b = bot("Alice")\n' + call, {}, { onOperation: () => ({ ok: true }) });
     assert.equal((await refused.done).type, 'error', call);
   }

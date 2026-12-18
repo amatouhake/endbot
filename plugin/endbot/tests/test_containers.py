@@ -74,6 +74,10 @@ class ContainerTests(unittest.TestCase):
             ("take chest from chest", {"blockType": "minecraft:chest", "selector": "minecraft:chest"}),
             ("put minecraft:all 3456", {"crosshair": True, "selector": "minecraft:all", "count": 3456}),
             ("put all into barrel within 4", {"blockType": "minecraft:barrel", "area": area, "selector": "all"}),
+            ("put oak_log 8 into furnace fuel", {"blockType": "minecraft:furnace", "selector": "minecraft:oak_log",
+                                                 "count": 8, "fuel": True}),
+            ("put coal into chest within 4 fuel", {"blockType": "minecraft:chest", "area": area,
+                                                   "selector": "minecraft:coal", "fuel": True}),
         ):
             with self.subTest(text=text):
                 parameters = parse_command(["Alice", *text.split()]).parameters
@@ -86,7 +90,9 @@ class ContainerTests(unittest.TestCase):
         for text in ("container @cow", "container 1 2", "container within 4", "container 1 2 3 within 4", "take",
                      "take from chest", "take stone from", "take stone 5 6", "take stone into chest", "take all 5",
                      "take 55", "take 0", "put 37", "put 01", "put stone 0", "put stone 3457", "put custom:stone",
-                     "put st@ne", "take all within 4"):
+                     "put st@ne", "take all within 4", "take stone fuel", "put stone fuel into chest",
+                     "put stone into chest fuel within 4", "put stone into chest fuel extra",
+                     "put stone into chest fuel fuel"):
             with self.subTest(text=text), self.assertRaises(ValueError) as caught:
                 parse_command(["Alice", *text.split()])
             if hasattr(caught.exception, "template"):
@@ -95,6 +101,10 @@ class ContainerTests(unittest.TestCase):
             topic = HELP_TOPICS[operation]
             for line in (topic.summary, *topic.details):
                 self.assertIn(line, JA)
+        for message in ("put all is not meaningful in this container", "This container has no fuel slot",
+                        "The item is not a fuel", "The item neither smelts in this block nor burns as fuel",
+                        "Only blaze_powder can go into brewing stand fuel"):
+            self.assertIn(message, JA)
 
     def test_looking_lists_the_contents(self):
         result = self.run_command("container chest")
@@ -105,6 +115,10 @@ class ContainerTests(unittest.TestCase):
                                 "blockName": "minecraft:chest"})
         self.assertIn("chest at 4 5 6 is empty", self.run_command("container", slots=[]).message)
         self.assertEqual(self.world.resolved, {"coordinates": [4, 5, 6], "face": 2})
+        furnace_slots = [{"slot": "1", "label": "input", "name": "minecraft:oak_log", "count": 3},
+                         {"slot": "2", "label": "fuel"}, {"slot": "3", "label": "output"}]
+        result = self.run_command("container furnace", slots=furnace_slots)
+        self.assertIn("chest at 1 2 3: 1: input: oak_log x3, 2: fuel, 3: output", result.message)
 
     def test_moves_report_what_really_moved(self):
         moved = [{"item": "minecraft:iron_ingot", "count": 20}]
@@ -126,6 +140,9 @@ class ContainerTests(unittest.TestCase):
                 self.assertEqual((result.data["count"], result.data["reason"]), (20, reason))
         sent = next(params for name, params in reversed(self.control.calls) if name == "container")
         self.assertEqual(sent["move"], {"direction": "put", "selector": "all"})
+        self.run_command("put coal 8 into furnace fuel", moved=moved, movedCount=8, available=8)
+        sent = next(params for name, params in reversed(self.control.calls) if name == "container")
+        self.assertEqual(sent["move"], {"direction": "put", "selector": "minecraft:coal", "count": 8, "fuel": True})
 
     def test_moving_nothing_is_an_error_with_its_own_code(self):
         for found, code in (({"available": 0}, "not_found"), ({"available": 5, "reason": "full"}, "conflict"),
@@ -148,7 +165,9 @@ class ContainerTests(unittest.TestCase):
                 ("Look inside...", '[""]', (name, "container")),
                 ("Look inside...", '["chest within 4"]', (name, "container", "chest", "within", "4")),
                 ("Take items...", '["Stone", "5", "1 2 3"]', (name, "take", "stone", "5", "from", "1", "2", "3")),
-                ("Put items in...", '["all", "", ""]', (name, "put", "all")),
+                ("Put items in...", '["all", "", "", false]', (name, "put", "all")),
+                ("Put items in...", '["coal", "8", "furnace", true]',
+                 (name, "put", "coal", "8", "into", "furnace", "fuel")),
             ):
                 command, = forms.modal_commands(actions[button].screen, response)
                 self.assertEqual(command, expected)

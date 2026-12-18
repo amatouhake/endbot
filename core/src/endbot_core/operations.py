@@ -77,7 +77,7 @@ def scalar(value, spec):
         "string": isinstance(value, str),
         "number": number,
         "integer": number and int(value) == value,
-        "boolean": type(value) is bool,
+        "boolean": type(value) is bool and ("clause" not in spec or value is True),
         "coordinate": number or (isinstance(value, str) and bool(re.fullmatch(r"~(?:-?\d+(?:\.\d+)?)?", value))),
         "stringOrInteger": isinstance(value, str) or (number and int(value) == value),
         "player": isinstance(value, str) and PLAYER_NAME.fullmatch(value) is not None,
@@ -129,6 +129,7 @@ def operation_argv(target, operation, parameters):
     required = dict(shape["positional"])
     allowed = {**required, **shape["options"]}
     tokens = list(shape["prefix"])
+    delayed = []
     # Teleport's dimension is a leading clause, unlike spawn's suffix.
     if operation == "tp" and "dimension" in parameters:
         tokens = ["in", scalar(parameters["dimension"], allowed["dimension"]), *tokens]
@@ -138,9 +139,15 @@ def operation_argv(target, operation, parameters):
         if spec["type"] == "area":
             tokens.extend(area_argument(parameters[key]))
             continue
+        if spec["type"] == "boolean" and "clause" in spec:
+            scalar(parameters[key], spec)
+            delayed.append(spec["clause"])
+            continue
         if "clause" in spec:
             tokens.append(spec["clause"])
         tokens.append(scalar(parameters[key], spec))
+    # A presence-only flag trails the whole target, including area clauses.
+    tokens.extend(delayed)
     return [operation, *tokens] if operation in ROOT_OPERATIONS else [target, operation, *tokens]
 
 
@@ -198,6 +205,12 @@ def _options(options: list, tokens: list[str]):
             yield {}
         return
     (key, spec), rest = options[0], options[1:]
+    if spec["type"] == "boolean" and "clause" in spec:
+        if tokens[:1] == [spec["clause"]]:
+            for params in _options(rest, tokens[1:]):
+                yield {key: True, **params}
+        yield from _options(rest, tokens)
+        return
     if spec["type"] == "area":
         # An area is the last option and holds every remaining token as its clauses.
         if tokens and tokens[0] in areas.CLAUSES and not rest:
@@ -240,6 +253,17 @@ def _match(operation: str, shape, tokens: list[str]):
         if not tokens:
             raise ValueError("Missing field")
         params[key] = _value(tokens.pop(0), spec)
+    flags = {spec["clause"] for spec in options.values() if spec["type"] == "boolean" and "clause" in spec}
+    # Canonical typed text puts a presence-only flag after the area; parse it in registry order.
+    if flags and tokens and tokens[-1] in flags:
+        trailing = []
+        while tokens and tokens[-1] in flags:
+            trailing.insert(0, tokens.pop())
+        area_at = next((index for index, token in enumerate(tokens) if token in areas.CLAUSES), len(tokens))
+        if area_at < len(tokens):
+            tokens[area_at:area_at] = trailing
+        else:
+            tokens.extend(trailing)
     for found in _options(list(options.items()), tokens):
         yield {**params, **found}
 

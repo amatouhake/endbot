@@ -5,23 +5,53 @@ import { createRequire } from 'node:module'
 
 import { EMPTY_ITEM } from './packets.js'
 import { sameItem } from './inventory-sync.js'
-import { batchPlan, chooseRecipe, craftActions, craftedItem, craftsFor } from './crafting.js'
+import { batchPlan, chooseRecipe, craftActions, craftedItem, craftsFor, smeltsIn } from './crafting.js'
 import { createStackRequest, CREATED_OUTPUT_SLOT, stackAction, stackSlot } from './stack-requests.js'
 
 const require = createRequire(import.meta.url)
 
-// The stack-request name of each container's slots. Only blocks whose moves were checked against the locked BDS are
-// here: a click on any other block would use or place the held item instead.
+// The stack-request layout of each container. Ordinary containers number every slot in one container type. Furnaces
+// and brewing stands name each slot family separately, but the slot number stays the whole window's slot index. A
+// click on any other block would use or place the held item.
 const CONTAINERS = new Map([
   ...['chest', 'trapped_chest', 'ender_chest', 'hopper', 'dispenser', 'dropper'].map(name => [name, 'container']),
   ['barrel', 'barrel']
 ])
 
-export function containerSlots (blockName) {
+const furnaceLayout = (family, ingredient, windowType) => ({
+  kind: 'furnace', family, windowType, size: 3, takeAll: [2],
+  parts: [
+    { label: 'input', logical: 0, container: ingredient, slot: 0 },
+    { label: 'fuel', logical: 1, container: 'furnace_fuel', slot: 1 },
+    { label: 'output', logical: 2, container: 'furnace_output', slot: 2 }
+  ]
+})
+const FURNACE = furnaceLayout('furnace', 'furnace_ingredient', 'furnace')
+const BLAST_FURNACE = furnaceLayout('blast_furnace', 'blast_furnace_ingredient', 'blast_furnace')
+const SMOKER = furnaceLayout('smoker', 'smoker_ingredient', 'smoker')
+const BREWING = {
+  kind: 'brewing', windowType: 'brewing_stand', size: 5, takeAll: [1, 2, 3],
+  parts: [
+    { label: 'ingredient', logical: 0, container: 'brewing_input', slot: 0 },
+    { label: 'bottle 1', logical: 1, container: 'brewing_result', slot: 1 },
+    { label: 'bottle 2', logical: 2, container: 'brewing_result', slot: 2 },
+    { label: 'bottle 3', logical: 3, container: 'brewing_result', slot: 3 },
+    { label: 'fuel', logical: 4, container: 'brewing_fuel', slot: 4 }
+  ]
+}
+const SPECIAL_CONTAINERS = new Map([
+  ['furnace', FURNACE], ['lit_furnace', FURNACE],
+  ['blast_furnace', BLAST_FURNACE], ['lit_blast_furnace', BLAST_FURNACE],
+  ['smoker', SMOKER], ['lit_smoker', SMOKER], ['brewing_stand', BREWING]
+])
+
+/** The container's slot layout, or undefined for a block Bots do not open. */
+export function containerLayout (blockName) {
   const name = String(blockName).replace(/^minecraft:/, '')
-  if (/^(?:[a-z_]+_)?copper_chest$/.test(name)) return 'container'
-  if (/^(?:[a-z_]+_)?shulker_box$/.test(name)) return 'shulker'
-  return CONTAINERS.get(name)
+  if (/^(?:[a-z_]+_)?copper_chest$/.test(name)) return { kind: 'flat', container: 'container' }
+  if (/^(?:[a-z_]+_)?shulker_box$/.test(name)) return { kind: 'flat', container: 'shulker' }
+  const flat = CONTAINERS.get(name)
+  return flat ? { kind: 'flat', container: flat } : SPECIAL_CONTAINERS.get(name)
 }
 
 const OPEN_TIMEOUT_MS = 2000
@@ -50,9 +80,66 @@ export function itemFacts (version) {
   }
 }
 
+// Vanilla Bedrock furnace fuels at the locked game version, condensed by item family; minecraft-data has no Bedrock
+// fuel list. These are the fuelDuration entries of stirante/minecraft-item-db, checked against the locked registry.
+const FUEL_WOODS = ['acacia', 'birch', 'cherry', 'dark_oak', 'jungle', 'mangrove', 'oak', 'pale_oak', 'poplar', 'spruce']
+const FUEL_WOOD_PARTS = ['log', 'wood', 'planks', 'slab', 'stairs', 'fence', 'fence_gate', 'door', 'trapdoor', 'button',
+  'pressure_plate', 'sign', 'hanging_sign', 'shelf', 'sapling', 'boat', 'chest_boat']
+const OAK_FUEL_NAMES = { button: 'wooden_button', door: 'wooden_door', fence_gate: 'fence_gate',
+  pressure_plate: 'wooden_pressure_plate', trapdoor: 'trapdoor' }
+const BAMBOO_FUEL_PARTS = ['block', 'button', 'chest_raft', 'door', 'fence', 'fence_gate', 'hanging_sign', 'mosaic',
+  'mosaic_slab', 'mosaic_stairs', 'planks', 'pressure_plate', 'raft', 'shelf', 'sign', 'slab', 'stairs', 'trapdoor']
+const SIMPLE_FUELS = ['azalea', 'banner', 'barrel', 'blaze_rod', 'bookshelf', 'bow', 'bowl', 'cartography_table',
+  'charcoal', 'chest', 'chiseled_bookshelf', 'coal', 'coal_block', 'composter', 'crafting_table', 'crossbow',
+  'daylight_detector', 'deadbush', 'dried_kelp_block', 'fishing_rod', 'fletching_table', 'flowering_azalea', 'jukebox',
+  'ladder', 'lava_bucket', 'leaf_litter', 'lectern', 'loom', 'mangrove_roots', 'noteblock', 'scaffolding',
+  'short_dry_grass', 'smithing_table', 'stick', 'tall_dry_grass', 'trapped_chest', 'wooden_axe', 'wooden_hoe',
+  'wooden_pickaxe', 'wooden_shovel', 'wooden_spear', 'wooden_sword']
+const CUSHION_COLORS = ['black', 'blue', 'brown', 'cyan', 'gray', 'green', 'light_blue', 'light_gray', 'lime', 'magenta',
+  'orange', 'pink', 'purple', 'red', 'white', 'yellow']
+export const FUEL_ITEMS = new Set(SIMPLE_FUELS.map(name => `minecraft:${name}`))
+for (const wood of FUEL_WOODS) {
+  for (const part of FUEL_WOOD_PARTS) {
+    const name = wood === 'mangrove' && part === 'sapling' ? 'mangrove_propagule'
+      : wood === 'oak' && OAK_FUEL_NAMES[part] ? OAK_FUEL_NAMES[part] : `${wood}_${part}`
+    FUEL_ITEMS.add(`minecraft:${name}`)
+  }
+  FUEL_ITEMS.add(`minecraft:stripped_${wood}_log`).add(`minecraft:stripped_${wood}_wood`)
+}
+FUEL_ITEMS.add('minecraft:bamboo').add('minecraft:stripped_bamboo_block')
+for (const part of BAMBOO_FUEL_PARTS) FUEL_ITEMS.add(`minecraft:bamboo_${part}`)
+for (const color of CUSHION_COLORS) FUEL_ITEMS.add(`minecraft:${color}_cushion`)
+
+export function isFuel (name) {
+  return FUEL_ITEMS.has(String(name).startsWith('minecraft:') ? String(name) : `minecraft:${name}`)
+}
+
+const BOTTLE_ITEMS = new Set(['minecraft:potion', 'minecraft:splash_potion', 'minecraft:lingering_potion',
+  'minecraft:glass_bottle'])
+
+/** Which logical slots a routed `put` may use, or the fixed refusal the item gets. */
+export function putRoute (layout, name, metadata, smelting, forceFuel = false) {
+  if (layout?.kind === 'furnace') {
+    const fuel = isFuel(name)
+    if (forceFuel) return fuel ? { slots: [1] } : { error: 'The item is not a fuel' }
+    if (smeltsIn(smelting, layout.family, name, metadata)) return { slots: [0] }
+    return fuel ? { slots: [1] } : { error: 'The item neither smelts in this block nor burns as fuel' }
+  }
+  if (layout?.kind === 'brewing') {
+    if (forceFuel) {
+      return name === 'minecraft:blaze_powder' ? { slots: [4] }
+        : { error: 'Only blaze_powder can go into brewing stand fuel' }
+    }
+    if (name === 'minecraft:blaze_powder') return { slots: [4] }
+    if (BOTTLE_ITEMS.has(name)) return { slots: [1, 2, 3], merge: false, space: 1 }
+    return { slots: [0] }
+  }
+  return {}
+}
+
 export function checkMove (move) {
   if (move === undefined) return
-  const { direction, selector, count } = move ?? {}
+  const { direction, selector, count, fuel } = move ?? {}
   if (direction !== 'take' && direction !== 'put') throw new Error('Invalid container move')
   const slot = typeof selector === 'string' && /^[1-9][0-9]?$/.test(selector) && Number(selector) <= 54
   const item = typeof selector === 'string' && /^minecraft:[a-z0-9_./-]+$/.test(selector)
@@ -60,14 +147,22 @@ export function checkMove (move) {
   if (count !== undefined && (selector === 'all' || !Number.isSafeInteger(count) || count < 1 || count > MAX_MOVE_COUNT)) {
     throw new Error(`Container count must be an integer from 1 to ${MAX_MOVE_COUNT}`)
   }
+  if (fuel !== undefined && (direction !== 'put' || fuel !== true)) throw new Error('Invalid container move')
 }
 
-/** Refuse a block or a move no visit can serve; return the stack-request name of the block's slots. */
+/** Refuse a block or a move no visit can serve; return the block's slot layout. */
 export function checkVisit (blockName, move) {
   checkMove(move)
-  const slots = containerSlots(blockName)
-  if (!slots) throw new Error('Not a container Bots can use')
-  return slots
+  const layout = containerLayout(blockName)
+  if (!layout) throw new Error('Not a container Bots can use')
+  if (move?.direction !== 'put') return layout
+  if (move.fuel && layout.kind === 'flat') throw new Error('This container has no fuel slot')
+  if (layout.kind !== 'flat' && move.selector === 'all') throw new Error('put all is not meaningful in this container')
+  if (layout.kind !== 'flat' && move.fuel && /^minecraft:/.test(move.selector)) {
+    const route = putRoute(layout, move.selector, 0, undefined, true)
+    if (route.error) throw new Error(route.error)
+  }
+  return layout
 }
 
 /**
@@ -84,24 +179,67 @@ export class ContainerVisit {
 
   // `craft`, when given, makes this a crafting visit: `slots` is then `crafting_input` and `craft` holds the recipes,
   // the grid, the item and how many. `resync` asks BDS for the inventory again.
-  constructor ({ send, click, slots, nextRequestId, near, itemName, facts, onInventory, openWindow, craft, resync }) {
-    Object.assign(this, { send, click, slots, nextRequestId, near, itemName, facts, onInventory, craft, resync })
+  constructor ({ send, click, slots, nextRequestId, near, itemName, facts, onInventory, openWindow, craft, resync, smelting }) {
+    Object.assign(this, { send, click, nextRequestId, near, itemName, facts, onInventory, craft, resync, smelting })
+    this.layout = typeof slots === 'string' ? { kind: 'flat', container: slots } : slots
     // A window an earlier right-click left open; BDS opens no second one over it.
     this.window = openWindow
     this.container = undefined
     this.player = undefined
   }
 
+  // A refusal known from the selector is answered before the container is clicked. Slot selectors are read only
+  // after the window opens, because only then does the ledger know which item they hold.
+  #validatePut (move) {
+    if (move?.direction !== 'put' || this.layout.kind === 'flat' || !/^minecraft:/.test(move.selector)) return
+    if (this.layout.kind === 'furnace' && !move.fuel && !this.smelting) {
+      throw failure('The server has not sent its recipes', 'blocked')
+    }
+    const route = putRoute(this.layout, move.selector, undefined, this.smelting, move.fuel === true)
+    if (route.error) throw failure(route.error, 'invalid_argument')
+  }
+
+  #logical (container, slot) {
+    if (this.layout.kind === 'flat') return container === undefined || container === this.layout.container ? slot : undefined
+    // Slot updates and request responses use the whole window's slot index even when their container name is one family.
+    if (container === undefined) return this.layout.parts.find(part => part.slot === slot)?.logical
+    return this.layout.parts.find(part => part.container === container && part.slot === slot)?.logical
+  }
+
+  #position (player, index) {
+    if (player) return { container: index < 9 ? 'hotbar' : 'inventory', slot: index }
+    if (this.layout.kind === 'flat') return { container: this.layout.container, slot: index }
+    const part = this.layout.parts[index]
+    return { container: part.container, slot: part.slot }
+  }
+
+  #receiveContent (packet) {
+    // Content packets restate the whole open window and address it from slot zero, whatever family name they carry.
+    if (this.layout.kind === 'flat') {
+      this.container = [...packet.input]
+      return
+    }
+    this.container = Array.from({ length: this.layout.size }, (_, slot) => packet.input[slot] ?? EMPTY_ITEM)
+  }
+
+  #containerReady () {
+    return this.container !== undefined
+  }
+
   async run (move) {
     this.began = Date.now()
     const deadline = this.began + VISIT_TIME_MS
     try {
-      if (this.window) await this.#close()
       this.#check()
+      this.#validatePut(move)
+      if (this.window) await this.#close()
       this.container = this.player = undefined
       this.click()
       if (this.craft) return await this.#craftVisit(deadline)
-      if (!await this.#until(() => this.window && this.container && this.player, OPEN_TIMEOUT_MS)) {
+      if (!await this.#until(() => this.window && this.#containerReady() && this.player, OPEN_TIMEOUT_MS)) {
+        throw failure('The container did not open', 'blocked')
+      }
+      if (this.layout.windowType && this.window.window_type !== this.layout.windowType) {
         throw failure('The container did not open', 'blocked')
       }
       const result = move ? await this.#move(move, deadline) : {}
@@ -127,9 +265,11 @@ export class ContainerVisit {
       const window = windowName(packet.window_id)
       if (window === 'inventory') this.player = [...packet.input]
       // A crafting grid is followed through the responses alone.
-      else if (this.window && !this.craft && window === windowName(this.window.window_id)) this.container = [...packet.input]
+      else if (this.window && !this.craft && window === windowName(this.window.window_id)) this.#receiveContent(packet)
     }
-    if (name === 'inventory_slot') this.#set(windowName(packet.window_id), packet.slot, packet.item)
+    if (name === 'inventory_slot') {
+      this.#set(windowName(packet.window_id), packet.slot, packet.item, packet.container?.container_id)
+    }
     if (name === 'inventory_transaction') {
       for (const action of packet.transaction?.actions ?? []) {
         if (action.source_type === 'container') this.#set(windowName(action.window_id), action.slot, action.new_item)
@@ -145,9 +285,13 @@ export class ContainerVisit {
     this.#wake()
   }
 
-  #set (window, slot, item) {
-    if (window === 'inventory') { if (this.player && slot < PLAYER_SLOTS) this.player[slot] = item } else if (
-      this.window && !this.craft && window === windowName(this.window.window_id) && this.container) this.container[slot] = item
+  #set (window, slot, item, type = undefined) {
+    if (window === 'inventory') {
+      if (this.player && slot < PLAYER_SLOTS) this.player[slot] = item
+    } else if (this.window && !this.craft && window === windowName(this.window.window_id) && this.container) {
+      const index = type === undefined ? slot : this.#logical(type, slot)
+      if (index !== undefined && index < this.container.length) this.container[index] = item
+    }
   }
 
   // A response names slots, counts and stack IDs but not the item: a slot that held one keeps it, and one that was
@@ -156,17 +300,21 @@ export class ContainerVisit {
     const { item } = this.#pending
     for (const { slot_type: type, slots } of response.containers ?? []) {
       const player = ['hotbar', 'inventory', 'hotbar_and_inventory'].includes(type.container_id)
-      const list = player ? this.player : type.container_id === this.slots ? this.container : undefined
-      if (!list) continue
+      const known = this.layout.kind === 'flat' ? type.container_id === this.layout.container
+        : this.layout.parts.some(part => part.container === type.container_id)
+      if (!player && !known) continue
       for (const { slot, count, item_stack_id: stackId } of slots) {
-        const kept = filled(list[slot]) ? list[slot] : item
-        list[slot] = count ? { ...kept, count, has_stack_id: true, stack_id: stackId } : EMPTY_ITEM
-        if (player) this.onInventory(slot, list[slot])
+        const index = player ? slot : this.#logical(type.container_id, slot)
+        if (index === undefined) continue
+        const list = player ? this.player : this.container
+        const kept = filled(list[index]) ? list[index] : item
+        list[index] = count ? { ...kept, count, has_stack_id: true, stack_id: stackId } : EMPTY_ITEM
+        if (player) this.onInventory(index, list[index])
       }
     }
   }
 
-  async #move ({ direction, selector, count }, deadline) {
+  async #move ({ direction, selector, count, fuel }, deadline) {
     // Read through the visit each time: BDS sends the contents again while items are already moving.
     const from = () => (direction === 'take' ? this.container : this.player)
     const to = () => (direction === 'take' ? this.player : this.container)
@@ -174,8 +322,9 @@ export class ContainerVisit {
     if (/^[0-9]+$/.test(selector) && Number(selector) > last) {
       throw failure(`Container slots are 1 to ${last}`, 'invalid_argument')
     }
-    const wanted = index => filled(from()[index]) && (selector === 'all' || selector === String(index + 1) ||
-      selector === this.itemName(from()[index].network_id))
+    const outputOnly = direction === 'take' && selector === 'all' && this.layout.takeAll !== undefined
+    const wanted = index => filled(from()[index]) && (!outputOnly || this.layout.takeAll.includes(index)) &&
+      (selector === 'all' || selector === String(index + 1) || selector === this.itemName(from()[index].network_id))
     const sources = Array.from({ length: last }, (_, index) => index).filter(wanted)
     const available = sources.reduce((total, index) => total + Number(from()[index].count), 0)
     const moved = new Map()
@@ -190,7 +339,22 @@ export class ContainerVisit {
           : failure('The Bot moved away from the container', 'out_of_reach'))
         if (ended) { if (!moved.size) throw ended; reason = 'interrupted'; break }
         const item = from()[source]
-        const target = this.#destination(item, to(), refused)
+        let route = {}
+        if (direction === 'put' && this.layout.kind !== 'flat') {
+          if (this.layout.kind === 'furnace' && !fuel && !this.smelting) {
+            if (!moved.size) throw failure('The server has not sent its recipes', 'blocked')
+            reason = 'interrupted'
+            break
+          }
+          const name = this.itemName(item.network_id) ?? `unknown:${item.network_id}`
+          route = putRoute(this.layout, name, item.metadata ?? 0, this.smelting, fuel === true)
+          if (route.error) {
+            if (!moved.size) throw failure(route.error, 'invalid_argument')
+            reason = 'refused'
+            break
+          }
+        }
+        const target = this.#destination(item, to(), refused, 1, route.slots, route.merge !== false, route.space)
         if (!target) { reason = refused.size ? 'refused' : 'full'; break }
         const amount = Math.min(Number(item.count), target.space, left)
         const name = this.itemName(item.network_id) ?? `unknown:${item.network_id}`
@@ -216,23 +380,26 @@ export class ContainerVisit {
   }
 
   // Stacks fill up first, then the first empty slot. Items with their own data are never merged. `need` skips stacks
-  // with less room than that, for a crafted output that cannot be split.
-  #destination (item, to, refused, need = 1) {
+  // with less room than that, for a crafted output that cannot be split. Routed containers give the logical slots the
+  // item may use; bottle slots do not merge and hold one bottle each.
+  #destination (item, to, refused, need = 1, candidates = undefined, merge = true, emptySpace = Infinity) {
     const { stackSize } = this.facts(this.itemName(item.network_id))
-    if (stackSize > 1 && !item.extra?.has_nbt) {
-      const index = to.findIndex((other, slot) => !refused.has(slot) && filled(other) && stackSize - other.count >= need &&
-        sameItem({ ...other, count: 1 }, { ...item, count: 1 }))
+    const allowed = slot => candidates === undefined || candidates.includes(slot)
+    if (merge && stackSize > 1 && !item.extra?.has_nbt) {
+      const index = to.findIndex((other, slot) => allowed(slot) && !refused.has(slot) && filled(other) &&
+        stackSize - other.count >= need && sameItem({ ...other, count: 1 }, { ...item, count: 1 }))
       if (index >= 0) return { index, space: stackSize - to[index].count }
     }
-    const index = to.findIndex((other, slot) => !refused.has(slot) && !filled(other))
-    return index < 0 ? undefined : { index, space: Infinity }
+    const index = to.findIndex((other, slot) => allowed(slot) && !refused.has(slot) && !filled(other))
+    return index < 0 ? undefined : { index, space: emptySpace }
   }
 
   async #place (direction, source, destination, item, other, count) {
-    const name = (player, slot) => (player ? slot < 9 ? 'hotbar' : 'inventory' : this.slots)
+    const from = this.#position(direction === 'put', source)
+    const to = this.#position(direction === 'take', destination)
     return this.#request(() => [stackAction('place',
-      stackSlot(name(direction === 'put', source), source, Number(item.stack_id ?? 0)),
-      stackSlot(name(direction === 'take', destination), destination, filled(other) ? Number(other.stack_id ?? 0) : 0),
+      stackSlot(from.container, from.slot, Number(item.stack_id ?? 0)),
+      stackSlot(to.container, to.slot, filled(other) ? Number(other.stack_id ?? 0) : 0),
       count)], item)
   }
 
@@ -411,11 +578,12 @@ export class ContainerVisit {
 
   #listing () {
     return this.container.flatMap((item, index) => {
-      if (!filled(item)) return []
+      const label = this.layout.parts?.[index]?.label
+      if (!filled(item)) return label === undefined ? [] : [{ slot: String(index + 1), label }]
       const name = this.itemName(item.network_id) ?? `unknown:${item.network_id}`
       const { maxDurability: max } = this.facts(name)
       const damage = Number(item.extra?.nbt?.nbt?.value?.Damage?.value ?? 0)
-      return [{ slot: String(index + 1), name, count: Number(item.count),
+      return [{ slot: String(index + 1), ...(label === undefined ? {} : { label }), name, count: Number(item.count),
         ...(max ? { durability: { remaining: max - damage, max } } : {}) }]
     })
   }

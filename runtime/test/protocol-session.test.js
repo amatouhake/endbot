@@ -1436,6 +1436,55 @@ test('drop all before BDS sent the inventory is an error, not an empty success',
   assert.throws(() => session.drop({ selector: 'all' }), /not synchronized/)
 })
 
+test('mining job ids survive continuous retargets and record only the job end', async t => {
+  const { client, session, inputs } = await entitySession(t, [])
+  const target = { blockPosition: [0, 64, 2], blockRuntimeId: 42, blockName: 'minecraft:stone', face: 2 }
+  session.serverAuthoritativeMining = true
+  inputs.setMovement('forward')
+  session.startMining(target)
+  const single = session.miningStatus().job
+  assert.equal(single, 2)
+  session.startMining(target)
+  const repeated = session.miningStatus().job
+  assert.equal(repeated, 3)
+  assert.deepEqual(inputs.snapshot().ended.mining, { job: single, reason: 'target changed', state: 'canceled' })
+  session.startMining({ ...target, blockPosition: [0, 64, 3] })
+  const replacement = session.miningStatus().job
+  assert.equal(replacement, 4)
+  assert.deepEqual(inputs.snapshot().ended.mining, { job: repeated, reason: 'target changed', state: 'canceled' })
+  session.stopMining()
+  assert.deepEqual(inputs.snapshot().ended.mining, { job: replacement, reason: 'stopped', state: 'canceled' })
+
+  session.startMiningLoop()
+  const loopJob = session.miningStatus().job
+  const loopId = session.miningStatus().loopId
+  session.continueMining({ loopId, ...target })
+  assert.equal(session.miningStatus().job, loopJob)
+  client.emit('update_block', { position: { x: 0, y: 64, z: 2 }, block_runtime_id: 0, layer: 0 })
+  assert.equal(session.miningStatus().state, 'waiting')
+  assert.equal(session.miningStatus().job, loopJob)
+  assert.equal(inputs.snapshot().ended.mining.job, replacement)
+  session.continueMining({ loopId, ...target, blockPosition: [0, 64, 3] })
+  assert.equal(session.miningStatus().job, loopJob)
+  client.emit('update_block', { position: { x: 0, y: 64, z: 3 }, block_runtime_id: 0, layer: 0 })
+  assert.equal(session.miningStatus().state, 'waiting')
+  session.stopMining()
+  assert.equal(session.miningStatus().job, loopJob)
+  assert.deepEqual(inputs.snapshot().ended.mining, { job: loopJob, reason: 'stopped', state: 'canceled' })
+
+  session.startMiningLoop()
+  const waitingJob = session.miningStatus().job
+  session.stopMining()
+  assert.equal(session.miningStatus().job, waitingJob)
+  assert.deepEqual(inputs.snapshot().ended.mining, { job: waitingJob, reason: 'stopped', state: 'canceled' })
+
+  session.startMiningLoop()
+  const replacedLoop = session.miningStatus().job
+  session.startMiningLoop()
+  assert.notEqual(session.miningStatus().job, replacedLoop)
+  assert.deepEqual(inputs.snapshot().ended.mining, { job: replacedLoop, reason: 'continuous mining restarted', state: 'canceled' })
+})
+
 test('an expired controller lease stops a continuous mining loop as failed', async t => {
   const { session, inputs } = await entitySession(t, [])
   const lease = new ControllerLease()

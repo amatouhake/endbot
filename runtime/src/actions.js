@@ -54,9 +54,9 @@ export class InputState {
     this.actionSequence = 0
     this.movement = undefined
     this.movementEndTick = undefined
-    // Every continuing input is a job: movement and each action get an id from
-    // actionSequence when they start, and the last end of each channel (`move`
-    // or an action name) is kept with its reason so a script can wait for it.
+    // Movement, each action and mining are jobs: they get ids from
+    // actionSequence when they start, and the last end of each kind (`move`,
+    // an action name or `mining`) is kept with its reason so a script can wait for it.
     this.movementJob = undefined
     this.ended = new Map()
     // Server teleports the Bot has acknowledged (handled_teleport). It survives
@@ -67,6 +67,15 @@ export class InputState {
     this.transitions = []
     this.yaw = 0
     this.pitch = 0
+  }
+
+  startMiningJob () {
+    return ++this.actionSequence
+  }
+
+  // A mining end also keeps its state, so a wait can tell a failure from a completion.
+  endMiningJob (job, reason, state) {
+    if (Number.isSafeInteger(job)) this.ended.set('mining', { job, reason, state })
   }
 
   // durationTicks (`for`) runs from command acceptance, except a plain held

@@ -347,7 +347,7 @@ class FakeControl:
                 ]
             }
         if method == "mine":
-            status["mining"] = {"loopId": "loop-1"}
+            status["mining"] = {"loopId": "loop-1", "job": 4}
         if method == "move" and params.get("direction") != "stop":
             status["inputs"] = {"movement": params["direction"], "movementJob": 3, "actions": {}}
         return status
@@ -1066,14 +1066,76 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(via_luau["reason"], "arrived")
         for bad in (None, {"kind": "fly", "ids": {identity: 1}}, {"kind": "move", "ids": {}},
                     {"kind": "move", "ids": {identity: "7"}}, {"kind": "move", "ids": {identity: 7.5}},
-                    {"kind": "move", "ids": {identity: True}}):
+                    {"kind": "move", "ids": {identity: True}}, {"kind": "mining", "ids": {}},
+                    {"kind": "mining", "ids": {identity: "7"}}):
             with self.subTest(job=bad), self.assertRaises(LocalizedError):
                 self.host._wait_job(run, {"target": "Alice", "job": bad})
+
+    def test_mining_job_wait_follows_its_own_job_not_a_replacement(self):
+        base = self.raw.request("status", name="Alice")
+        identity = base["identityId"]
+        run = ScriptRun("run", "test", self.source)
+        job = {"kind": "mining", "ids": {identity: 7}}
+        status = {**base, "mining": {"state": "active", "job": 7}, "inputs": {"actions": {}}}
+        polls = []
+
+        def request(method, **params):
+            polls.append(method)
+            if polls.count("status") > 1:
+                status["mining"] = {"state": "failed", "job": 7, "reason": "target moved out of reach"}
+                status["inputs"] = {"actions": {},
+                                    "ended": {"mining": {"job": 7, "reason": "target moved out of reach",
+                                                         "state": "failed"}}}
+            return dict(status)
+
+        with patch.object(self.raw, "request", side_effect=request), patch.object(self.host, "_wait") as pause:
+            result = self.host._wait_job(run, {"target": "Alice", "job": job})
+        self.assertEqual((result["ok"], result["code"], result["reason"]),
+                         (False, "conflict", "target moved out of reach"))
+        self.assertIn("mining", result["results"][0])
+        pause.assert_called_once()
+
+        status["mining"] = {"state": "active", "job": 8}
+        status["inputs"] = {"actions": {}, "ended": {"mining": {"job": 7, "reason": "target changed",
+                                                                          "state": "canceled"}}}
+        with patch.object(self.raw, "request", return_value=dict(status)), patch.object(self.host, "_wait") as pause:
+            replaced = self.host._wait_job(run, {"target": "Alice", "job": job})
+        self.assertEqual((replaced["ok"], replaced["reason"]), (True, "target changed"))
+        pause.assert_not_called()
+        status["inputs"] = {"actions": {}, "ended": {"mining": {"job": 8, "reason": "stopped"}}}
+        with patch.object(self.raw, "request", return_value=dict(status)):
+            overwritten = self.host._wait_job(
+                run, {"target": "Alice", "job": {"kind": "mining", "ids": {identity: 7.0}}}
+            )
+        self.assertEqual((overwritten["ok"], overwritten["reason"]), (True, "ended"))
+
+    def test_mining_job_handle_without_ids_keeps_the_legacy_wait(self):
+        base = self.raw.request("status", name="Alice")
+        status = {**base, "mining": {"state": "active", "job": 7}, "inputs": {"actions": {}}}
+
+        def replace_then_finish(*args):
+            if status["mining"]["job"] == 7:
+                status["mining"] = {"state": "active", "job": 8}
+            else:
+                status["mining"] = {"state": "completed", "job": 8, "reason": "stopped"}
+                status["inputs"] = {"actions": {},
+                                    "ended": {"mining": {"job": 8, "reason": "stopped"}}}
+
+        with patch.object(self.raw, "request", side_effect=lambda method, **params: dict(status)), \
+                patch.object(self.host, "_wait", side_effect=replace_then_finish) as pause:
+            result = self.host._wait_job(
+                ScriptRun("run", "test", self.source), {"target": "Alice", "job": {"kind": "mining"}}
+            )
+        self.assertEqual((result["ok"], result["reason"]), (True, "stopped"))
+        self.assertEqual(pause.call_count, 2)
 
     def test_a_group_job_covers_every_member_that_started_one(self):
         data = {"jobs": [{"identityId": "a", "name": "Alice", "kind": "jump", "id": 4},
                          {"identityId": "b", "name": "Bob", "kind": "jump", "id": 9}], "accepted": 2}
         self.assertEqual(ScriptService._job(data), {"kind": "jump", "ids": {"a": 4, "b": 9}})
+        mining = {"identityId": "a", "name": "Alice", "kind": "mining", "id": 7}
+        self.assertEqual(ScriptService._job({"jobs": [mining], "accepted": 1}),
+                         {"kind": "mining", "ids": {"a": 7}})
         self.assertIsNone(ScriptService._job({"accepted": 2}))
         self.assertIsNone(ScriptService._job({"jobs": [{"identityId": "a", "kind": "jump", "id": 1},
                                                        {"identityId": "b", "kind": "move", "id": 2}]}))
@@ -1087,7 +1149,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(results[2]["job"]["kind"], "move")
         self.assertEqual(results[2]["job"]["ids"], {identity: 3})
         self.assertNotIn("job", results[3])
-        self.assertEqual(results[4]["job"], {"kind": "mining"})
+        self.assertEqual(results[4]["job"], {"kind": "mining", "ids": {identity: 4}})
 
     def test_wait_mining_pins_literal_bot_identity_between_polls(self):
         status = {**self.raw.request("status", name="Alice"), "mining": {"state": "active"}}

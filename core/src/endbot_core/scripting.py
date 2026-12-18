@@ -590,8 +590,7 @@ class ScriptService:
         if len(kinds) != 1:
             return None
         kind = kinds.pop()
-        return {"kind": kind, **({} if kind == "mining" else
-                                 {"ids": {row["identityId"]: row["id"] for row in rows}})}
+        return {"kind": kind, "ids": {row["identityId"]: row["id"] for row in rows}}
 
     def _wait_job(self, run, event):
         """Wait until the job an operation returned ends on every member, or the timeout."""
@@ -624,11 +623,30 @@ class ScriptService:
         return self._wait_status(run, event, settle)
 
     def _wait_mining(self, run, event):
+        job = event.get("job")
+        ids = job.get("ids") if isinstance(job, dict) else None
+        if ids is not None:
+            if not isinstance(ids, dict) or not ids or not all(
+                    isinstance(key, str) and type(value) in (int, float) and math_is_integer(value)
+                    for key, value in ids.items()):
+                raise LocalizedError("Invalid script wait")
+            ids = {key: int(value) for key, value in ids.items()}
+
         def settle(status, expired):
             mining = status.get("mining") or {}
-            if mining.get("active"):
+            if ids is None:
+                if mining.get("active"):
+                    return True, False, "timeout" if expired else "active"
+                return False, mining.get("state") != "failed", mining.get("reason") or "idle"
+            expected = ids.get(status.get("identityId"))
+            if expected is None:
+                return False, False, "no job"
+            if (status.get("running") or {}).get("mining") == expected:
                 return True, False, "timeout" if expired else "active"
-            return False, mining.get("state") != "failed", mining.get("reason") or "idle"
+            ended = (status.get("ended") or {}).get("mining") or {}
+            if ended.get("job") != expected:
+                return False, True, "ended"
+            return False, ended.get("state") != "failed", ended.get("reason")
 
         return self._wait_status(run, event, settle, "mining")
 

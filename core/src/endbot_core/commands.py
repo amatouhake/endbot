@@ -2789,8 +2789,10 @@ class BotCommandService:
                         list(target["blockPosition"]),
                         None,
                     )
-            if mode != "stop":
-                started.update(name=result["name"], identityId=result["identityId"], job={"kind": "mining"})
+            mining_job = (result.get("mining") or {}).get("job")
+            if mode != "stop" and mining_job is not None:
+                started.update(name=result["name"], identityId=result["identityId"],
+                               job={"kind": "mining", "id": mining_job})
             if mode == "continuous":
                 return logged(
                     result["name"],
@@ -3297,6 +3299,10 @@ class BotCommandService:
         mining = status.get("mining") or {}
         active = mining.get("state") == "active" or bool(mining.get("loopId"))
         continuous = bool(mining.get("continuous")) or "blocksBroken" in mining
+        inputs = status.get("inputs") or {}
+        running = {channel: BotCommandService.input_job(status, channel) for channel in INPUT_JOBS}
+        if active and mining.get("job") is not None:
+            running["mining"] = mining["job"]
         return {
             "name": status["name"], "identityId": status["identityId"],
             "connectionState": status["connectionState"],
@@ -3313,10 +3319,10 @@ class BotCommandService:
             "inWater": observed.get("inWater"),
             "selectedSlot": observed.get("selectedSlot"),
             "held": observed.get("held"),
-            # Running input jobs by channel and the last end of each, for job:wait().
-            "running": {channel: BotCommandService.input_job(status, channel) for channel in INPUT_JOBS},
-            "teleports": (status.get("inputs") or {}).get("teleports"),
-            "ended": dict((status.get("inputs") or {}).get("ended") or {}),
+            # Running jobs by kind and the last end of each, for job:wait().
+            "running": running,
+            "teleports": inputs.get("teleports"),
+            "ended": dict(inputs.get("ended") or {}),
             "mining": {
                 "active": active,
                 "mode": ("continuous" if continuous else "once") if mining else None,

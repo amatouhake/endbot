@@ -22,6 +22,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fakeinstance import (
     FAKES_DIR,
@@ -278,10 +279,12 @@ class StartHappyPathTests(CommandTestCase):
             port = free_port()
         with open(self.paths.endbot_toml, "a", encoding="utf-8") as stream:
             stream.write(f"\n[web]\nenabled = true\nlocal = true\nlocal-port = {port}\n")
-        self.start_in_thread()
-        self.wait_for_echo("fake BDS ready")
-        request_stop(self.run_dir)
-        self.assertEqual(self.join(), 0)
+        # A clone without a built web bundle (CI) must still see the URL line.
+        with patch("endbotd.web_assets.resolve_bundle", return_value=self.root / "web-bundle"):
+            self.start_in_thread()
+            self.wait_for_echo("fake BDS ready")
+            request_stop(self.run_dir)
+            self.assertEqual(self.join(), 0)
         self.assertIn(f"Web UI: http://localhost:{port}", self.start_stdout.getvalue())
 
     def test_direct_nethernet_start_ignores_the_lan_discovery_port(self) -> None:

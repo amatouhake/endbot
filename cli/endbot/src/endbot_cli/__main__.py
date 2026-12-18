@@ -6,6 +6,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 from endbot_cli.askcmd import run_ask_clear_key, run_ask_set_key, run_ask_status
 from endbot_cli.commands import (
@@ -25,6 +26,21 @@ from endbot_cli.instance import InstanceError, InstancePaths, resolve_instance_r
 from endbot_cli.runstate import LAST_EXIT
 from endbot_cli.setupcmd import run_setup
 from endbot_cli.updatecmd import run_rollback, run_update
+
+
+def _never_echo(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Make ``parser``'s own errors omit argument values: a secret typed into a flag (``--stdin=KEY``) is not shown."""
+
+    def error(_message: str) -> NoReturn:
+        parser.print_usage(sys.stderr)
+        parser.exit(2, f"{parser.prog}: error: {SECRET_ARGUMENTS_REFUSED}\n")
+
+    parser.error = error  # type: ignore[method-assign]
+    return parser
+
+
+SECRET_ARGUMENTS_REFUSED = ("unexpected or invalid arguments (not shown); secrets are prompted, never arguments. "
+                            "If you typed one, treat it as exposed and replace it.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,9 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     revoke.add_argument(
         "--site-sessions", action="store_true", help="instead, end every session issued through the trusted site"
     )
-    deploy = web_subcommands.add_parser(
+    deploy = _never_echo(web_subcommands.add_parser(
         "deploy", help="upload the Worker to your Cloudflare account; the token is prompted, never an argument"
-    )
+    ))
     deploy.add_argument("--account-id", help="Cloudflare account id; kept in endbot.toml after the first deploy")
     deploy.add_argument("--worker-name", help="Worker name (default: endbot)")
     deploy.add_argument(
@@ -101,10 +117,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="replace an existing Worker of that name that this instance did not deploy",
     )
     deploy.add_argument("--bundle", type=Path, help="a prebuilt web bundle (default: the installed one)")
-    web_subcommands.add_parser("rotate-key", help="replace the link key; the token is prompted, never an argument")
+    _never_echo(web_subcommands.add_parser(
+        "rotate-key", help="replace the link key; the token is prompted, never an argument"
+    ))
     ask = subcommands.add_parser("ask", help="manage the Gemini Decisions API key for /botask")
     ask_subcommands = ask.add_subparsers(dest="ask_command", required=True)
-    set_key = ask_subcommands.add_parser("set-key", help="save the API key; it is prompted, never an argument")
+    set_key = _never_echo(
+        ask_subcommands.add_parser("set-key", help="save the API key; it is prompted, never an argument")
+    )
     set_key.add_argument("--stdin", action="store_true", help="read one key line from standard input instead")
     ask_subcommands.add_parser("clear-key", help="delete the saved API key")
     ask_subcommands.add_parser("status", help="show the ask configuration and whether a key is saved")
@@ -182,8 +202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if extra:
         sub = getattr(args, "web_command", None) or getattr(args, "ask_command", None)
         if (args.command, sub) in SECRET_PROMPTS:
-            print(f"endbot {args.command} {sub}: unexpected arguments (not shown); secrets are prompted, never "
-                  "arguments. If you typed one, treat it as exposed and replace it.", file=sys.stderr, flush=True)
+            print(f"endbot {args.command} {sub}: {SECRET_ARGUMENTS_REFUSED}", file=sys.stderr, flush=True)
             raise SystemExit(2)
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     try:

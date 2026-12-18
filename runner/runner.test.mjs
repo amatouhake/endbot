@@ -672,13 +672,16 @@ test('waitMining rejects invalid timeouts and options before IPC', async () => {
   }
 });
 
-test('a continuing operation returns a job whose wait reaches the host with its timeout', async () => {
-  const waits = [];
+test('a continuing operation returns a job whose wait and stop reach the host', async () => {
+  const waits = [], stops = [];
   const run = startRun(`params{}
 local r = bot("Alice"):move("forward", {ticks = 40})
 assert(r.ok and r.job)
+assert(not pcall(function() r.job.stop = nil end))
 local w = r.job:wait{timeout = 60}
 assert(w.ok and w.code == "ok" and w.reason == "duration elapsed")
+local s = r.job:stop()
+assert(s.ok and s.code == "ok" and s.reason == "stopped")
 w = group("#miners"):jump({mode = "continuous"}).job:wait()
 assert(not w.ok and w.code == "timeout")
 assert(bot("Alice"):status().job == nil)
@@ -694,12 +697,15 @@ log("done")`, {}, {
       return e.target === 'Alice' ? {ok:true,code:'ok',reason:'duration elapsed',results:[]}
         : {ok:false,code:'timeout',reason:'timeout',results:[]};
     },
+    onStopJob: e => { stops.push(e); return {ok:true,code:'ok',reason:'stopped',results:[]}; },
     onWaitOnline: e => { waits.push(e); return {ok:false,code:'timeout',reason:'timeout'}; },
   });
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(waits.map(e=>[e.type,e.target,e.timeout,e.job?.kind]),
     [['waitJob','Alice',60,'move'],['waitJob','#miners',1200,'jump'],['waitOnline','Alice',5,undefined]]);
   assert.deepEqual(waits[0].job.ids, {uuid:7});
+  assert.deepEqual(stops.map(e=>[e.target,e.job?.kind]), [['Alice','move']]);
+  assert.deepEqual(stops[0].job.ids, {uuid:7});
 });
 
 test('param.event gives the occurrence with its nested block states, and nil in a manual run', async () => {

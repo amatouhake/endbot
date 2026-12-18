@@ -162,10 +162,11 @@ export function startRun(source, args = {}, options = {}) {
       } else if (event.type === 'waitOnline') {
         send({ type: 'reply', id: event.id, accepted: true, result: await options.onWaitOnline?.(event) ?? { ok: true } });
         return;
-      } else if (event.type === 'waitMining' || event.type === 'waitJob') {
+      } else if (event.type === 'waitMining' || event.type === 'waitJob' || event.type === 'stopJob') {
         if (options.authorize && !await options.authorize(event)) throw new Error('authorization revoked');
-        const handler = event.type === 'waitJob' ? options.onWaitJob : options.onWaitMining;
-        send({ type: 'reply', id: event.id, accepted: true, result: await handler?.(event) ?? { ok: true, code: 'ok', reason: 'idle', results: [] } });
+        const handler = { waitJob: options.onWaitJob, waitMining: options.onWaitMining, stopJob: options.onStopJob }[event.type];
+        const reason = event.type === 'stopJob' ? 'stopped' : 'idle';
+        send({ type: 'reply', id: event.id, accepted: true, result: await handler?.(event) ?? { ok: true, code: 'ok', reason, results: [] } });
         return;
       } else if (event.type === 'worldTime' || event.type === 'worldPlayers') {
         const handler = event.type === 'worldTime' ? options.onWorldTime : options.onWorldPlayers;

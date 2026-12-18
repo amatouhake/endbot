@@ -302,13 +302,18 @@ target = function(name, isGroup)
             local named = arguments(variants, operation, ...)
             local reply = request({type = "operation", target = name, operation = operation, params = named})
             local result = reply.result
-            -- A continuing operation's result carries its job: `b:move("forward", {ticks = 40}).job:wait{}`.
+            -- A continuing operation's result carries its job: `b:move("forward", {ticks = 40}).job:wait{}` or `:stop()`.
             if type(result) == "table" and type(result.job) == "table" then
                 local descriptor = result.job
-                result.job = table.freeze({wait = function(_, options)
-                    local ticks = timeout(options, "job wait", 1200)
-                    return request({type = "waitJob", target = name, job = descriptor, timeout = ticks}).result
-                end})
+                result.job = table.freeze({
+                    wait = function(_, options)
+                        local ticks = timeout(options, "job wait", 1200)
+                        return request({type = "waitJob", target = name, job = descriptor, timeout = ticks}).result
+                    end,
+                    stop = function(_)
+                        return request({type = "stopJob", target = name, job = descriptor}).result
+                    end,
+                })
             end
             return result
         end

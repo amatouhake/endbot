@@ -1135,6 +1135,261 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["reason"]), (True, "stopped"))
         self.assertEqual(pause.call_count, 2)
 
+    def test_stop_job_host_request_reaches_the_job_stop_result(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        outcome = {"ok": True, "code": "ok", "reason": "stopped", "results": []}
+        event = {"type": "stopJob", "id": 2, "target": "Alice", "job": {"kind": "move", "ids": {identity: 7}}}
+        with patch.object(self.host, "_stop_job", return_value=outcome) as stop:
+            self.start([event, {"type": "done"}])
+            self.wait_finished()
+        stop.assert_called_once()
+        self.assertEqual(self.results()[2], outcome)
+
+    def test_job_stop_sends_the_channel_stop_only_when_the_job_is_current(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        run = ScriptRun("run", "test", self.source)
+        for kind, operation, params in (
+            ("move", "move", {"direction": "stop"}),
+            ("jump", "jump", {"mode": "stop"}),
+            ("attack", "attack", {"mode": "stop"}),
+            ("use", "use", {"mode": "stop"}),
+            ("interact", "interact", {"mode": "stop"}),
+            ("mining", "destroy", {"mode": "stop"}),
+        ):
+            with self.subTest(kind=kind):
+                status = {"name": "Alice", "identityId": identity, "connectionState": "online",
+                          "running": {kind: 7}, "ended": {}}
+                calls = []
+
+                def answer(run_, event, audit=True, calls=calls, status=status):
+                    calls.append((event, audit))
+                    if event["operation"] == "status":
+                        return {"result": {"ok": True, "data": dict(status)}}
+                    return {"result": {"ok": True, "code": "ok", "data": {}}}
+
+                with patch.object(self.host, "_operation", side_effect=answer):
+                    result = self.host._stop_job(run, {"target": "Alice", "job": {"kind": kind, "ids": {identity: 7}}})
+                self.assertEqual((result["ok"], result["code"], result["reason"]), (True, "ok", "stopped"))
+                self.assertEqual((result["results"][0]["ok"], result["results"][0]["reason"]), (True, "stopped"))
+                self.assertEqual([(event["operation"], event["params"]) for event, _ in calls],
+                                 [("status", {}), (operation, params)])
+                self.assertEqual([audit for _, audit in calls], [False, True])
+                self.assertEqual("mining" in result["results"][0], kind == "mining")
+
+    def test_job_stop_reaches_the_runtime_as_the_channel_stop(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        answer = self.raw.request
+        for kind, method, expected in (
+            ("move", "move", {"direction": "stop"}),
+            ("jump", "action", {"action": "jump", "mode": "stop"}),
+            ("attack", "action", {"action": "attack", "mode": "stop"}),
+            ("use", "action", {"action": "use", "mode": "stop"}),
+            ("interact", "action", {"action": "interact", "mode": "stop"}),
+            ("mining", "mine", {"mode": "stop"}),
+        ):
+            with self.subTest(kind=kind):
+                def request(method_, kind=kind, **params):
+                    result = answer(method_, **params)
+                    if method_ == "status":
+                        if kind == "mining":
+                            result["mining"] = {"state": "active", "job": 7}
+                        elif kind == "move":
+                            result["inputs"] = {"movementJob": 7, "actions": {}}
+                        else:
+                            result["inputs"] = {"actions": {kind: {"job": 7}}}
+                    return result
+
+                self.raw.calls.clear()
+                with patch.object(self.raw, "request", side_effect=request):
+                    result = self.host._stop_job(
+                        ScriptRun("run", "test", self.source),
+                        {"target": "Alice", "job": {"kind": kind, "ids": {identity: 7}}},
+                    )
+                self.assertEqual((result["ok"], result["reason"]), (True, "stopped"))
+                self.assertEqual(sum(method_ == "status" for method_, _ in self.raw.calls), 1)
+                sent = [params for method_, params in self.raw.calls if method_ == method]
+                self.assertEqual(len(sent), 1)
+                self.assertLessEqual(expected.items(), sent[0].items())
+                self.assertEqual(sent[0]["expectedIdentityId"], identity)
+                self.assertFalse(any(method_ == "stop" for method_, _ in self.raw.calls))
+
+    def test_job_stop_uses_the_ordinary_operation_path(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        answer = self.raw.request
+
+        def request(method, **params):
+            result = answer(method, **params)
+            if method == "status":
+                result["inputs"] = {"movementJob": 7, "actions": {}}
+            return result
+
+        with patch.object(self.raw, "request", side_effect=request):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "Alice", "job": {"kind": "move", "ids": {identity: 7}}},
+            )
+        self.assertEqual((result["ok"], result["reason"]), (True, "stopped"))
+        moves = [params for method, params in self.raw.calls if method == "move"]
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["direction"], "stop")
+        self.assertEqual(moves[0]["expectedIdentityId"], identity)
+        self.assertFalse(any(method == "stop" for method, _ in self.raw.calls))
+        self.assertEqual(len(self.notifications), 1)
+
+    def test_job_stop_uses_one_ordered_call_for_the_check_and_stop(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        status = {"name": "Alice", "identityId": identity, "connectionState": "online",
+                  "running": {"move": 7}, "ended": {}}
+        ordered, operations = 0, []
+
+        def work(callback):
+            nonlocal ordered
+            ordered += 1
+            return callback()
+
+        def answer(run_, event, audit=True):
+            operations.append(event["operation"])
+            if event["operation"] == "status":
+                return {"result": {"ok": True, "data": dict(status)}}
+            return {"result": {"ok": True, "code": "ok", "data": {}}}
+
+        with patch.object(self.host, "ordered", side_effect=work), \
+                patch.object(self.host, "_operation", side_effect=answer):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "Alice", "job": {"kind": "move", "ids": {identity: 7}}},
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(ordered, 1)
+        self.assertEqual(operations, ["status", "move"])
+
+    def test_job_stop_propagates_a_failed_status_read(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+
+        def answer(run_, event, audit=True):
+            return {"result": {"ok": False, "code": "not_found", "reason": "missing"}}
+
+        with patch.object(self.host, "_operation", side_effect=answer) as operation:
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "Alice", "job": {"kind": "move", "ids": {identity: 7}}},
+            )
+        self.assertEqual((result["ok"], result["code"], result["reason"]), (False, "not_found", "missing"))
+        self.assertEqual(operation.call_count, 1)
+
+    def test_job_stop_reports_a_refused_stop_instead_of_claiming_it(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        status = {"name": "Alice", "identityId": identity, "connectionState": "online",
+                  "running": {"move": 7}, "ended": {}}
+
+        def answer(run_, event, audit=True):
+            if event["operation"] == "status":
+                return {"result": {"ok": True, "data": dict(status)}}
+            return {"result": {"ok": False, "code": "unauthorized", "reason": "not allowed"}}
+
+        with patch.object(self.host, "_operation", side_effect=answer):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "Alice", "job": {"kind": "move", "ids": {identity: 7}}},
+            )
+        self.assertEqual((result["ok"], result["code"], result["reason"]), (False, "unauthorized", "not allowed"))
+        self.assertEqual((result["results"][0]["ok"], result["results"][0]["reason"]), (False, "not allowed"))
+
+    def test_group_job_stop_stops_only_the_matching_member_jobs(self):
+        def status(name, identity, running=None, connection="online"):
+            return {"name": name, "identityId": identity, "connectionState": connection,
+                    "running": {"move": running} if running is not None else {}, "ended": {}}
+
+        rows = [
+            {"index": 1, "name": "Alice", "identityId": "a", "ok": True, "data": status("Alice", "a", 7)},
+            {"index": 2, "name": "Bob", "identityId": "b", "ok": True, "data": status("Bob", "b", 9)},
+            {"index": 3, "name": "Carol", "identityId": "c", "ok": True,
+             "data": status("Carol", "c", 4, connection="offline")},
+        ]
+        calls = []
+
+        def answer(run_, event, audit=True):
+            calls.append(event)
+            if event["operation"] == "status":
+                return {"result": {"ok": True, "data": {"results": [dict(row) for row in rows]}}}
+            return {"result": {"ok": True, "code": "ok", "data": {}}}
+
+        with patch.object(self.host, "_operation", side_effect=answer):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "#miners", "job": {"kind": "move", "ids": {"a": 7, "b": 8, "c": 4}}},
+            )
+        self.assertEqual((result["ok"], result["code"], result["reason"]), (False, "conflict", "offline"))
+        self.assertEqual([(row["ok"], row["reason"]) for row in result["results"]],
+                         [(True, "stopped"), (True, "replaced"), (False, "offline")])
+        stops = [event for event in calls if event["operation"] == "move"]
+        self.assertEqual([(event["target"], event["params"]) for event in stops],
+                         [("#miners[1]", {"direction": "stop"})])
+
+    def test_group_job_stop_reads_each_member_status_once_and_stays_identity_pinned(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        self.service.groups.create("miners")
+        self.service.groups.add("miners", identity)
+        answer = self.raw.request
+
+        def request(method, **params):
+            result = answer(method, **params)
+            if method == "status":
+                result["inputs"] = {"movementJob": 7, "actions": {}}
+            return result
+
+        self.raw.calls.clear()
+        with patch.object(self.raw, "request", side_effect=request):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "#miners", "job": {"kind": "move", "ids": {identity: 7}}},
+            )
+        self.assertEqual((result["ok"], result["reason"]), (True, "stopped"))
+        self.assertEqual(len([params for method, params in self.raw.calls if method == "status"]), 1)
+        moves = [params for method, params in self.raw.calls if method == "move"]
+        self.assertEqual(len(moves), 1)
+        self.assertEqual(moves[0]["direction"], "stop")
+        self.assertEqual(moves[0]["expectedIdentityId"], identity)
+
+    def test_job_stop_already_ended_replaced_offline_teleport_and_missing_ids(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        run = ScriptRun("run", "test", self.source)
+
+        def status(connection="online", running=None, ended=None):
+            return {"name": "Alice", "identityId": identity, "connectionState": connection,
+                    "running": running or {}, "ended": ended or {}}
+
+        cases = (
+            (status(ended={"move": {"job": 7, "reason": "duration elapsed"}}), True, "ok", "duration elapsed"),
+            (status(ended={"move": {"job": 8, "reason": "duration elapsed"}}), True, "ok", "already ended"),
+            (status(running={"move": 8}, ended={"move": {"job": 7, "reason": "replaced"}}), True, "ok", "replaced"),
+            (status(connection="offline", running={"move": 7}), False, "conflict", "offline"),
+        )
+        for data, ok, code, reason in cases:
+            with self.subTest(reason=reason):
+                operations = []
+
+                def answer(run_, event, audit=True, operations=operations, data=data):
+                    operations.append(event["operation"])
+                    return {"result": {"ok": True, "data": dict(data)}}
+
+                with patch.object(self.host, "_operation", side_effect=answer):
+                    result = self.host._stop_job(
+                        run, {"target": "Alice", "job": {"kind": "move", "ids": {identity: 7}}}
+                    )
+                self.assertEqual((result["ok"], result["code"], result["reason"]), (ok, code, reason))
+                self.assertEqual((result["results"][0]["ok"], result["results"][0]["code"],
+                                  result["results"][0]["reason"]), (ok, code, reason))
+                self.assertEqual(operations, ["status"])
+        for job, reason in (
+            ({"kind": "tp", "ids": {identity: 7}}, "a teleport cannot be stopped"),
+            ({"kind": "move"}, "this job cannot be stopped; use the stop operation"),
+            ({"kind": "mining"}, "this job cannot be stopped; use the stop operation"),
+        ):
+            with self.subTest(job=job):
+                result = self.host._stop_job(run, {"target": "Alice", "job": job})
+                self.assertEqual(result, {"ok": False, "code": "invalid_argument", "reason": reason, "results": []})
+
     def test_a_group_job_covers_every_member_that_started_one(self):
         data = {"jobs": [{"identityId": "a", "name": "Alice", "kind": "jump", "id": 4},
                          {"identityId": "b", "name": "Bob", "kind": "jump", "id": 9}], "accepted": 2}

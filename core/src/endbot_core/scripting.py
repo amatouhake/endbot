@@ -637,6 +637,16 @@ class ScriptService:
         kind = kinds.pop()
         return {"kind": kind, "ids": {row["identityId"]: row["id"] for row in rows}}
 
+    @staticmethod
+    def _member_outcome(results):
+        """The common outcome of per-member rows, shared by job waits and stops."""
+        ok = bool(results) and all(row["ok"] for row in results)
+        reasons = {row["reason"] for row in results}
+        reason = (next(iter(reasons)) if len(reasons) == 1 else
+                  ("completed" if ok else next((row["reason"] for row in results if not row["ok"]), "idle")))
+        code = "ok" if ok else next(row["code"] for row in results if not row["ok"]) if results else "not_found"
+        return {"ok": ok, "code": code, "reason": reason, "results": results}
+
     def _wait_job(self, run, event):
         """Wait until the job an operation returned ends on every member, or the timeout."""
         job = event.get("job")
@@ -737,14 +747,83 @@ class ScriptService:
                                 "ok": ok, "code": code, "reason": reason,
                                 **({detail: status.get(detail) or {}} if detail else {})})
             if not pending or expired:
-                ok = bool(results) and all(row["ok"] for row in results)
-                reasons = {row["reason"] for row in results}
-                reason = (next(iter(reasons)) if len(reasons) == 1 else
-                          ("completed" if ok else next((row["reason"] for row in results if not row["ok"]), "idle")))
-                code = "ok" if ok else next(row["code"] for row in results if not row["ok"]) if results else "not_found"
                 self._alive(run)
-                return {"ok": ok, "code": code, "reason": reason, "results": results}
+                return self._member_outcome(results)
             self._wait(run, min(max(0.25, 1 / self.config.operations_per_second), max(0, end - time.monotonic())))
+
+    def _stop_job(self, run, event):
+        """Stop the job an operation returned where it is still the running one."""
+        job = event.get("job")
+        kind = job.get("kind") if isinstance(job, dict) else None
+        if kind == "tp":
+            return {"ok": False, "code": "invalid_argument", "reason": "a teleport cannot be stopped", "results": []}
+        if kind not in (*INPUT_JOBS, "mining"):
+            raise LocalizedError("Invalid script job stop")
+        ids = job.get("ids")
+        if not isinstance(ids, dict) or not ids:
+            return {"ok": False, "code": "invalid_argument",
+                    "reason": "this job cannot be stopped; use the stop operation", "results": []}
+        if not all(
+                isinstance(key, str) and type(value) in (int, float) and math_is_integer(value)
+                for key, value in ids.items()):
+            raise LocalizedError("Invalid script job stop")
+        ids = {key: int(value) for key, value in ids.items()}
+        target = event.get("target")
+        if not isinstance(target, str):
+            raise LocalizedError("Invalid script job stop")
+        query = {"type": "operation", "target": target, "operation": "status", "params": {}}
+
+        def work():
+            payload = self._operation(run, query, audit=False)["result"]
+            data = payload.get("data") or {}
+            rows = data.get("results")
+            if rows is None:
+                if data.get("identityId") and not query["target"].startswith("#"):
+                    run.bot_pins.setdefault(str(data.get("name", query["target"])).casefold(), data["identityId"])
+                rows = [{"name": data.get("name", query["target"]), "ok": payload["ok"],
+                         "code": payload.get("code"), "reason": payload.get("reason"), "data": data}]
+            results = []
+            group = GROUP_TARGET.fullmatch(query["target"])
+            for row in rows:
+                status = row.get("data") or {}
+                detail = {"mining": status.get("mining") or {}} if kind == "mining" else {}
+                if not row["ok"]:
+                    reason, ok, code = row.get("reason") or "status failed", False, row.get("code") or "unavailable"
+                elif status.get("connectionState") != "online":
+                    reason, ok, code = "offline", False, "conflict"
+                else:
+                    expected = ids.get(status.get("identityId"))
+                    running = (status.get("running") or {}).get(kind)
+                    if expected is None:
+                        reason, ok, code = "no job", False, "conflict"
+                    elif running == expected:
+                        if kind == "move":
+                            operation, params = "move", {"direction": "stop"}
+                        elif kind == "mining":
+                            operation, params = "destroy", {"mode": "stop"}
+                        else:
+                            operation, params = kind, {"mode": "stop"}
+                        stop_target = row["name"]
+                        if group is not None and type(row.get("index")) is int:
+                            stop_target = f"#{group[1]}[{row['index']}]"
+                        stop = {"type": "operation", "target": stop_target, "operation": operation, "params": params}
+                        stopped = self._operation(run, stop)["result"]
+                        if stopped["ok"]:
+                            reason, ok, code = "stopped", True, "ok"
+                        else:
+                            reason = stopped.get("reason") or "stop failed"
+                            ok, code = False, stopped.get("code") or "unavailable"
+                    elif running is not None:
+                        reason, ok, code = "replaced", True, "ok"
+                    else:
+                        ended = (status.get("ended") or {}).get(kind) or {}
+                        reason = ended.get("reason") if ended.get("job") == expected else None
+                        reason, ok, code = reason or "already ended", True, "ok"
+                results.append({"name": row["name"], "identityId": status.get("identityId", row.get("identityId")),
+                                "ok": ok, "code": code, "reason": reason, **detail})
+            return self._member_outcome(results)
+
+        return self.ordered(work)
 
     def _watch_limit(self):
         limits = getattr(self.service, "limits", None)
@@ -904,6 +983,9 @@ class ScriptService:
                     payload = {"result": self._wait_mining(run, event)}
                 elif kind == "waitJob":
                     payload = {"result": self._wait_job(run, event)}
+                elif kind == "stopJob":
+                    self._throttle(run)
+                    payload = {"result": self._stop_job(run, event)}
                 elif kind == "watch":
                     payload = {"watch": self._watch(run, event)}
                 elif kind == "watchWait":

@@ -476,13 +476,16 @@ log("done")
 ### Jobs and waits
 
 A continuing operation's result carries its **job**: whatever the Bot keeps doing after the operation returns. Wait
-for it with `job:wait`.
+for it with `job:wait`, or end it with `job:stop`.
 
 ```lua
 local r = bot("Alice"):move("forward", {ticks = 40})
 local w = r.job:wait{timeout = 200}   -- {ok, code, reason, results}
 if w.ok then log("stopped: " .. w.reason) end  -- duration elapsed, count reached, completed, stopped, replaced, ...
 group("#miners"):destroy("stone", {count = 64}).job:wait{timeout = 2400}
+
+local digging = bot("Alice"):destroy("stone", {count = 64}).job
+local stopped = digging:stop()               -- {ok, code, reason, results}
 ```
 
 - `move`, `jump`, `attack`, `use` and `interact` (any mode that keeps running, including `use` once with `hold`),
@@ -499,6 +502,19 @@ member with `name`, `identityId`, `ok`, `code` and `reason`.
 | Timeout | `ok=false, code="timeout"`; the job keeps running |
 | Member offline | `ok=false, code="conflict", reason="offline"` |
 | Member no longer running, and its end overwritten by a later job of the same kind | `ended` |
+
+**`job:stop`.** `job:stop()` takes no options and returns the same common shape with one row per member. For a member
+whose status still shows this job running, it sends only that kind's ordinary stop: `move stop` for movement,
+`jump stop`, `attack stop`, `use stop` or `interact stop` for that action, or `destroy stop` for a destroy job. It
+never uses the Bot-wide `stop`, and the row is `ok=true, reason="stopped"` when the stop is accepted. If the job
+already ended, the row is `ok=true` with the job's own end reason when one is recorded, otherwise `already ended`.
+If a different job of that kind is running, nothing is stopped and the row is `ok=true, reason="replaced"`; the
+replacement is left running. An offline member is `ok=false, code="conflict", reason="offline"`. The outer `ok`,
+`code` and `reason` aggregate the rows as a wait does.
+
+A teleport cannot be stopped: for a `tp` job, `job:stop()` returns `ok=false, code="invalid_argument"` with reason
+`a teleport cannot be stopped`. A handle without member ids cannot be stopped either; use the kind's ordinary stop
+operation instead.
 
 **`waitOnline`.** `bot:waitOnline{timeout=...}` (also on Groups) waits until the target is online and returns
 `ok=false, code="timeout"` at its timeout. Without `timeout` it waits like `waitOnline(b)`. When the target's status

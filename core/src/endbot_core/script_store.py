@@ -10,6 +10,12 @@ edit one becomes its owner.
 File scripts are `<name>.luau` files in the operator's folder, read at start-up
 and on reload. They are shared, read-only (the file is the source of truth) and
 never written to ``scripts.json``; a stored script of the same name wins.
+
+Built-in scripts ship with Endbot (``builtin_scripts/``). They are shared and
+read-only like file scripts, owned by "Endbot", and never written to
+``scripts.json``. A stored script saved under the same name before the built-in
+existed keeps winning, so upgrading never hides anyone's script; new stored
+scripts cannot take a built-in's name, and a file of that name is not loaded.
 """
 
 import hashlib
@@ -26,6 +32,12 @@ from endbot_core.i18n import LocalizedError
 
 HISTORY = 10
 FILE_OWNER = "file"
+BUILTIN_OWNER = "builtin"
+BUILTIN_OWNER_NAME = "Endbot"
+BUILTIN_DIRECTORY = Path(__file__).with_name("builtin_scripts")
+# Built-ins whose new run for a Bot replaces the same controller's earlier run of it for that Bot:
+# a new instruction to a Bot takes over instead of waiting behind the old one.
+ONE_RUN_PER_BOT = frozenset({"chain"})
 FILE_SUFFIX = ".luau"
 VISIBILITIES = ("private", "shared")
 # New scripts and copies start private; the owner shares them explicitly.
@@ -54,6 +66,16 @@ class Script:
     def file(self):
         """Loaded from the operator's script folder: read-only in game."""
         return self.owner == FILE_OWNER
+
+    @property
+    def builtin(self):
+        """Shipped with Endbot: read-only in game, shared, never stored."""
+        return self.owner == BUILTIN_OWNER
+
+    @property
+    def one_run_per_bot(self):
+        """A new run of this built-in for a Bot stops its starter's earlier run for that Bot."""
+        return self.builtin and self.name.casefold() in ONE_RUN_PER_BOT
 
 
 class ScriptChanged(LocalizedError):
@@ -123,12 +145,25 @@ def load_files(directory: Path, config):
     return scripts, problems
 
 
+def load_builtins(directory: Path = BUILTIN_DIRECTORY):
+    """The built-in scripts by casefolded name; their revision is their content hash, like a file's."""
+    scripts = {}
+    for path in sorted(directory.glob("*" + FILE_SUFFIX)):
+        name = script_name(path.stem)
+        source = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        revision = "builtin:" + hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
+        scripts[name.casefold()] = Script(name, source, revision, BUILTIN_OWNER, BUILTIN_OWNER_NAME, "shared")
+    return scripts
+
+
 class ScriptStore:
-    def __init__(self, path: Path, config):
+    def __init__(self, path: Path, config, builtins=()):
+        """``builtins`` are the shipped scripts (``load_builtins()``); the service passes them, tests may not."""
         self.path, self.config = path, config
         self._lock = threading.RLock()
         self._scripts = {}
         self._files = {}
+        self._builtins = dict(builtins)
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ValueError("Scripts must be stored in a regular file")
         try:
@@ -165,11 +200,12 @@ class ScriptStore:
     def set_files(self, files):
         """Replace the file scripts; returns the names skipped because a stored script has them."""
         with self._lock:
-            self._files = {key: script for key, script in files.items() if key not in self._scripts}
-            return tuple(script.name for key, script in files.items() if key in self._scripts)
+            taken = self._scripts.keys() | self._builtins.keys()
+            self._files = {key: script for key, script in files.items() if key not in taken}
+            return tuple(script.name for key, script in files.items() if key in taken)
 
     def _all(self):
-        return {**self._files, **self._scripts}
+        return {**self._files, **self._builtins, **self._scripts}
 
     def list(self):
         with self._lock:
@@ -200,6 +236,8 @@ class ScriptStore:
         script_name(name)
         self._checked(source)
         with self._lock:
+            if name.casefold() in self._builtins and name.casefold() not in self._scripts:
+                raise LocalizedError("Script {name} already exists", name=self._builtins[name.casefold()].name)
             self._stored(name, must_exist=False)
             current = self._scripts.get(name.casefold())
             if expected != (current.revision if current else None):
@@ -241,6 +279,7 @@ class ScriptStore:
             script = self.get(name)
             if script.file:
                 raise LocalizedError("File scripts have no owner; the file is the source")
+            self._stored(name)  # a built-in is never stored, so it has no owner to change
             if script.revision != revision:
                 raise ScriptChanged()
             # Ownership is not a source change: keep the revision and the bounded history.
@@ -267,9 +306,13 @@ class ScriptStore:
 
     def _stored(self, name, must_exist=True):
         """The stored script ``name`` (None if absent and allowed); a file script is never changed here."""
-        if name.casefold() in self._files:
+        key = name.casefold()
+        if key in self._files:
             raise LocalizedError("Script {name} comes from a file; edit the file, then /botscript reload",
-                                 name=self._files[name.casefold()].name)
+                                 name=self._files[key].name)
+        if key in self._builtins and key not in self._scripts:
+            raise LocalizedError("Script {name} is built into Endbot; use Copy and edit",
+                                 name=self._builtins[key].name)
         if must_exist:
             return self.get(name)
         return self._scripts.get(name.casefold())

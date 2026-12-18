@@ -117,6 +117,11 @@ class ScriptRun:
     trigger: str | None = None
     event: dict | None = None
     on_end: object = None
+    # A one-run-per-Bot built-in (``chain``): its run for a Bot replaces the starter's earlier one once it makes
+    # its first request (after its steps parsed), ordered by when each run was accepted.
+    one_per_bot: bool = False
+    sequence: int = 0
+    claimed: bool = False
 
 
 class ScriptService:
@@ -147,6 +152,9 @@ class ScriptService:
         # endbotd's trigger engine (BOT-022 step 5c); None elsewhere, where trigger commands are refused.
         self.triggers = None
         self._watch_owners: dict = {}  # owner key -> open watches across that controller's runs
+        self._accepted = 0  # increasing run acceptance number (one-run-per-Bot ordering)
+        # (controller, built-in, Bot identity) -> the newest accepted run that claimed that Bot.
+        self._claims: dict = {}
 
     def _enabled(self):
         if not self.config.enabled:
@@ -270,9 +278,9 @@ class ScriptService:
     def can_edit(self, script, source):
         """The owner or the console; an unowned (pre-ownership) script is claimed by its next editor.
 
-        Nobody edits a file script in game: its file is the source.
+        Nobody edits a file script in game: its file is the source. Nobody edits a built-in script at all.
         """
-        if script.file:
+        if script.file or script.builtin:
             return False
         return source.player_id is None or script.owner is None or script.owner == self.owner_key(source)
 
@@ -318,7 +326,8 @@ class ScriptService:
         self._enabled()
         self._check(source)
         return [{"name": script.name, "revision": script.revision, "ownerName": script.owner_name,
-                 "visibility": script.visibility, "file": script.file, "own": script.owner == self.owner_key(source),
+                 "visibility": script.visibility, "file": script.file, "builtin": script.builtin,
+                 "own": script.owner == self.owner_key(source),
                  "canEdit": self.can_edit(script, source) and self._author(source)}
                 for script in self._visible(source)]
 
@@ -330,7 +339,7 @@ class ScriptService:
         editable = self.can_edit(script, source) and self._author(source)
         return {"name": script.name, "source": script.source, "revision": script.revision,
                 "ownerName": script.owner_name, "visibility": script.visibility, "file": script.file,
-                "savedAt": script.saved_at, "canEdit": editable,
+                "builtin": script.builtin, "savedAt": script.saved_at, "canEdit": editable,
                 # Earlier sources are the owner's, as in the menu: a shared script shares only what it is now.
                 "history": [{"revision": row.revision, "source": row.source, "savedAt": row.saved_at}
                             for row in script.history] if editable else []}
@@ -368,6 +377,8 @@ class ScriptService:
         if edit and script.file:
             raise LocalizedError("Script {name} comes from a file; edit the file, then /botscript reload",
                                  name=script.name)
+        if edit and script.builtin:
+            raise LocalizedError("Script {name} is built into Endbot; use Copy and edit", name=script.name)
         if edit and not self.can_edit(script, source):
             raise LocalizedError("Only the owner {owner} may change script {name}; use Copy and edit",
                                  owner=script.owner_name or "?", name=script.name)
@@ -400,6 +411,10 @@ class ScriptService:
         for name in shadowed:
             # The console (and the start-up log) is the operator, who may need the owner to sort it out.
             stored = self.store.get(name)
+            if stored.builtin:
+                problems.append((name + FILE_SUFFIX, LocalizedError(
+                    "Not loaded: Endbot has a built-in script named {name}", name=stored.name)))
+                continue
             problems.append((name + FILE_SUFFIX, LocalizedError(
                 "Not loaded: a stored script named {name} already exists (owner {owner})", name=stored.name,
                 owner=stored.owner_name or "?") if source is None or source.player_id is None else LocalizedError(
@@ -421,6 +436,7 @@ class ScriptService:
         with self._lock:
             self._reserve(source)
             identity = uuid4().hex[:12]
+            self._accepted += 1
             source = replace(source, kind="run", run_id=identity, group_guard=None)
             run = ScriptRun(
                 identity,
@@ -432,6 +448,8 @@ class ScriptService:
                 trigger=trigger,
                 event=event,
                 on_end=on_end,
+                one_per_bot=script.one_run_per_bot,
+                sequence=self._accepted,
             )
             self._runs[identity] = run
             run.thread = threading.Thread(
@@ -470,6 +488,33 @@ class ScriptService:
                 bot = next(bot for bot in bots if bot["name"] == result[name])
                 run.bot_pins[bot["name"].casefold()] = bot["identityId"]
         return result
+
+    def _claim(self, run):
+        """Take this run's Bots from the starter's earlier runs of the same built-in, on its first request.
+
+        Claiming on the first request, not when the Bot is resolved, means text that does not parse never
+        stops the earlier run. Runs are ordered by acceptance: an earlier-accepted run that gets here after a
+        later one claimed the Bot (even one that has ended) is stopped itself. Only the same controller's runs:
+        another controller's run is theirs to stop. The old run's cleanup stops only the inputs it still owns,
+        so whatever this run starts is never undone by it.
+        """
+        run.claimed = True
+        controller, name = self._controller(run.source), run.name.casefold()
+        bots = set(run.bot_pins.values())
+        keys = [(controller, name, bot) for bot in bots]
+        with self._lock:
+            if any(self._claims.get(key, 0) > run.sequence for key in keys):
+                run.canceled.set()
+                return
+            for key in keys:
+                self._claims[key] = run.sequence
+            earlier = [other for other in self._runs.values()
+                       if other is not run and other.one_per_bot and other.sequence < run.sequence
+                       and not other.canceled.is_set() and other.name.casefold() == name
+                       and self._controller(other.source) == controller
+                       and bots & set(other.bot_pins.values())]
+        for other in earlier:
+            other.canceled.set()
 
     def _guard(self, run, target):
         if not isinstance(target, str) or not target.startswith("#"):
@@ -846,6 +891,9 @@ class ScriptService:
                 if type(event.get("id")) is not int or event["id"] != next_id:
                     raise LocalizedError("Invalid script runner request")
                 next_id += 1
+                if run.one_per_bot and not run.claimed:
+                    self._claim(run)
+                    self._alive(run)
                 payload = {}
                 if kind == "wait":
                     ticks = event.get("ticks")
@@ -1391,6 +1439,8 @@ class ScriptService:
                 script = self.store.get(tail[0])
                 if script.file:
                     raise LocalizedError("File scripts have no owner; the file is the source")
+                if script.builtin:
+                    raise LocalizedError("Script {name} is built into Endbot; use Copy and edit", name=script.name)
                 if isinstance(guard, script_forms.ScriptGuard) and guard.revision != script.revision:
                     raise ScriptChanged()
                 owner, owner_name = owner_for_gamertag(self.resolve_owner, tail[1])

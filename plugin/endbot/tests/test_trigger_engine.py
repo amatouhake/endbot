@@ -16,7 +16,7 @@ from endbot_core.operations import EVENTS
 from endbot_core.principal import Principal
 from endbot_core.script_config import ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
-from endbot_core.script_store import FILE_OWNER, Script, ScriptStore
+from endbot_core.script_store import BUILTIN_OWNER, FILE_OWNER, Script, ScriptStore
 from endbot_core.scripting import Declaration, ScriptService
 from endbot_core.trigger_store import TriggerStore
 from endbotd import triggers as trigger_module
@@ -213,6 +213,18 @@ class EngineTests(unittest.TestCase):
         self.hub.raise_occurrence("plugin", change())
         self.assertTrue(self.settle(lambda: self.trigger_store.get(trigger.owner, "filed").stats["starts"] == 1))
         self.assertEqual(self.trigger_store.get(trigger.owner, "filed").status, "armed")
+
+    def test_a_built_in_script_follows_its_current_revision(self):
+        source = "params { param.event('event') }"
+        self.store._builtins = {"kit": Script("kit", source, "builtin:1", BUILTIN_OWNER, "Endbot", "shared")}
+        self.engine.start()
+        trigger = self.engine.create(OWNER, script="kit", kind="block.change", filter_=AREA)
+        # Updating Endbot ships a new revision; the operator chose it, as with script files.
+        self.store._builtins = {"kit": Script("kit", source + " -- new", "builtin:2", BUILTIN_OWNER, "Endbot",
+                                              "shared")}
+        self.hub.raise_occurrence("plugin", change())
+        self.assertTrue(self.settle(lambda: self.trigger_store.get(trigger.owner, "kit").stats["starts"] == 1))
+        self.assertEqual(self.trigger_store.get(trigger.owner, "kit").status, "armed")
 
     def test_a_pause_and_an_engine_disable_tell_the_owner(self):
         self.engine.start()

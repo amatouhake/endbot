@@ -410,7 +410,8 @@ class ScriptTests(WebActionCase):
         self.assertEqual(answer["data"]["source"], GOOD)
         listed = self.ask(type="script.list")["data"]
         self.assertTrue(listed["canAuthor"])
-        self.assertEqual([(s["name"], s["own"], s["canEdit"]) for s in listed["scripts"]], [("line", True, True)])
+        self.assertEqual([(s["name"], s["own"], s["canEdit"]) for s in listed["scripts"] if not s["builtin"]],
+                         [("line", True, True)])
 
     def test_a_stale_revision_is_a_conflict_that_shows_the_current_source(self):
         with self.declared():
@@ -446,7 +447,7 @@ class ScriptTests(WebActionCase):
         self.assertEqual(answer["code"], "not_found" if answer["code"] == "not_found" else answer["code"])
         self.assertNotEqual(answer["code"], "ok")
         self.assertIn("does not exist", answer["messages"][0])
-        self.assertEqual(self.ask(type="script.list")["data"]["scripts"], [])
+        self.assertEqual([s for s in self.ask(type="script.list")["data"]["scripts"] if not s["builtin"]], [])
 
     def test_someone_elses_shared_script_can_be_read_and_not_saved(self):
         store = self.service.scripts.store

@@ -1208,6 +1208,8 @@ JA.update({
         "ファイルのスクリプトには持ち主がいません。ファイルが本体です",
     "Use /botscript owner <name> <GamerTag>": "/botscript owner <name> <GamerTag> を使ってください",
     "Script {name} already exists": "スクリプト {name} はすでにあります",
+    "Script {name} is built into Endbot; use Copy and edit":
+        "スクリプト {name} は Endbot に組み込まれています。コピーして編集してください",
     "Script {name} copied to {copy}": "スクリプト {name} を {copy} にコピーしました",
     "Script {name} is now {visibility}": "スクリプト {name} を{visibility}にしました",
     "no earlier revisions": "以前の版はありません",
@@ -1277,6 +1279,8 @@ JA.update({
     "operation rate limit reached; operations now wait for a free slot":
         "操作頻度の上限に達しました。以降の操作は空きを待って実行されます",
     "({count} log lines not shown)": "(ログ {count} 行を省略)",
+    "Not loaded: Endbot has a built-in script named {name}":
+        "読み込みませんでした。Endbot に同じ名前の組み込みスクリプト {name} があります",
     "Not loaded: a stored script named {name} already exists":
         "読み込みませんでした。同じ名前の保存済みスクリプト {name} があります",
     "Not loaded: a stored script named {name} already exists (owner {owner})":

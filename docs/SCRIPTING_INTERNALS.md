@@ -46,6 +46,28 @@ is gated by the controller role instead (`Principal` in `core/src/endbot_core/pr
   reload, up to about 5 seconds for each file that hangs before `params`.
 - The pre-endbotd location (`server/plugins/endbot/scripts/`) is in the ENDBOTD.md store table.
 
+### Built-in scripts
+
+- Built-ins live in `core/src/endbot_core/builtin_scripts/` and ship in the core wheel. endbotd loads them at start-up;
+  their revision is `builtin:` and a content hash, so a trigger on one follows a new Endbot version like a file
+  script's does.
+- The lookup order is stored > built-in > file. A stored script wins only if it already existed (saves, renames and
+  files cannot take a built-in name), so an update that adds a built-in never hides anyone's script.
+- `chain` is plain Luau on the public script API. It checks the whole text before its first operation, waits on each
+  continuing job in 200-tick slices with a budget per step. A timed-out step just fails: the run's cleanup stops
+  only inputs the run still owns, so a newer command on the same Bot survives. Types are sent with `minecraft:` so
+  `once`/`continuous`/`stop` never parse as destroy modes, and `give` reads the inventory first so a short drop
+  never counts as done.
+- `ONE_RUN_PER_BOT` built-ins (`chain`): on a run's first runner request (so after its steps parsed),
+  `_claim` cancels the same controller's earlier-accepted runs of that built-in pinned to the same Bot
+  identity. Runs are ordered by an acceptance number from `start`, and the newest claim per (controller,
+  built-in, Bot identity) is kept, so a run accepted earlier that reaches its first request later (even
+  after the newer one ended) is cancelled instead. The old run's cleanup is ownership-aware, so it never
+  undoes inputs the new run already started.
+- A `mine` step sends `destroy ... tool best` and waits on that destroy's own mining job id, so a newer `destroy`
+  started by someone else ends the step as replaced instead of satisfying it. Skills are table entries, so a later
+  decision model can produce the same step text.
+
 ### Names and storage
 
 - Scripts are stored atomically in versioned `state/scripts.json` (the plugin data folder before endbotd).

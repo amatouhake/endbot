@@ -28,7 +28,7 @@ from endbot_core.script_config import ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
 from endbot_core.script_params import BASIC_CAPABILITIES, arguments, declarations, required
 from endbot_core.script_process import STDERR_TAIL_BYTES, RunnerProcess
-from endbot_core.script_store import Script, ScriptChanged, ScriptStore
+from endbot_core.script_store import Script, ScriptChanged, ScriptStore, load_builtins
 from endbot_core.scripting import Declaration, ScriptRun, ScriptService
 
 
@@ -1356,6 +1356,78 @@ class LifecycleTests(unittest.TestCase):
         first = next(params for method, params in self.raw.calls if method == "move")
         self.assertEqual(first["expectedIdentityId"], "11111111-1111-4111-8111-111111111111")
 
+    def test_a_new_chain_for_a_bot_replaces_the_starters_earlier_one(self):
+        chain = Script("chain", "params {}", "builtin:1", "builtin", "Endbot", "shared")
+        schema = [{"name": "bot", "type": "bot"}]
+        runners = []
+
+        def factory(*args):
+            runners.append(FakeRunner([], schema))
+            return runners[-1]
+
+        self.host.process_factory = factory
+
+        def run_of(identity):
+            deadline = time.monotonic() + 3
+            run = next(run for run in self.host.active() if run.identity == identity)
+            while not run.bot_pins and time.monotonic() < deadline:
+                time.sleep(0.01)
+            return run
+
+        def request(run):
+            # The chain's first request (after its steps parsed) is when it takes the Bot.
+            runners[index[run.identity]].events.put({"type": "wait", "id": 2, "ticks": 0})
+            deadline = time.monotonic() + 3
+            while not run.claimed and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+        index = {}
+
+        def start(source):
+            identity = self.host.start(chain, {"bot": "Alice"}, source)
+            run = run_of(identity)
+            index[identity] = len(runners) - 1
+            return run
+
+        first = start(self.source)
+        request(first)
+        # Another controller's chain for the same Bot is theirs: it keeps running.
+        other = start(replace(self.source, player_id="someone"))
+        request(other)
+        second = start(self.source)
+        # Steps that never parse make no request, so they never stop the earlier chain.
+        time.sleep(0.1)
+        self.assertFalse(first.canceled.is_set())
+        request(second)
+        self.assertTrue(first.canceled.wait(3))
+        time.sleep(0.1)
+        self.assertFalse(other.canceled.is_set())
+        self.assertFalse(second.canceled.is_set())
+        # An ordinary script never replaces anything.
+        self.assertFalse(Script("chain", "params {}", "r1").one_run_per_bot)
+        self.host.cancel()
+
+    def test_a_chain_accepted_earlier_but_ready_later_does_not_replace_the_newer_one(self):
+        chain = Script("chain", "params {}", "builtin:1", "builtin", "Endbot", "shared")
+        schema = [{"name": "bot", "type": "bot"}]
+        late = FakeRunner([], schema)
+        held = late.events
+        late.events = queue.Queue()  # its declaration has not arrived yet
+        newer = FakeRunner([{"type": "wait", "id": 2, "ticks": 0}, {"type": "done"}], schema)
+        runners = iter([late, newer])
+        self.host.process_factory = lambda *args: next(runners)
+        stale = self.host.start(chain, {"bot": "Alice"}, self.source)
+        stale_run = next(run for run in self.host.active() if run.identity == stale)
+        self.host.start(chain, {"bot": "Alice"}, self.source)
+        deadline = time.monotonic() + 3
+        while len(self.host.active()) > 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # The newer chain claimed Alice and finished; the earlier one gets ready only now and is stopped.
+        late.events = held
+        late.events.put({"type": "wait", "id": 2, "ticks": 0})
+        self.assertTrue(stale_run.canceled.wait(3))
+        self.host.cancel()
+
     def test_stale_mining_poll_cannot_disown_a_newer_runs_loop(self):
         status = self.raw.request("status", name="Alice")
         first = {**status, "mining": {"loopId": "first"}}
@@ -2036,6 +2108,80 @@ class ScriptFormTests(unittest.TestCase):
         for enabled in (True, False):
             screen = forms.bot_list_screen(forms.BotListView((), scripting=enabled))
             self.assertEqual(any(button.text == "Scripts..." for button in screen.items), enabled)
+
+
+class BuiltinScriptTests(unittest.TestCase):
+    """Scripts shipped with Endbot: shared, read-only, owned by Endbot, never stored."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        (self.data / "scripts").mkdir()
+        shipped = self.data / "shipped"
+        shipped.mkdir()
+        (shipped / "kit.luau").write_bytes(b"params {}\r\nlog('kit')\r\n")
+        self.builtins = load_builtins(shipped)
+        self.config = ScriptConfig(enabled=True)
+        self.store = ScriptStore(self.data / "scripts.json", self.config, self.builtins)
+        self.host = ScriptService(self.config, self.store, None, None, self.data, lambda source: True,
+                                  process_factory=lambda *args: FakeRunner([]), bootstrap="trusted")
+        self.alice = Principal("player", player_id="a-uuid", xuid="111", name="Alice", grant_revision=0)
+
+    def text(self, result):
+        return " ".join(result.messages)
+
+    def save(self, name, text, revision=None):
+        guard = script_forms.ScriptGuard(revision, None if revision is None else name, edit=True)
+        return self.host.execute(["save", name, text], replace(self.alice, group_guard=guard))
+
+    def test_endbot_ships_the_chain_script(self):
+        shipped = load_builtins()
+        self.assertIn("chain", shipped)
+        chain = shipped["chain"]
+        self.assertEqual((chain.owner_name, chain.visibility, chain.builtin), ("Endbot", "shared", True))
+        self.assertLess(len(chain.source.encode("utf-8")), ScriptConfig().max_script_bytes)
+
+    def test_built_ins_are_listed_shared_and_read_only(self):
+        script = self.store.get("KIT")
+        self.assertEqual((script.source, script.owner_name, script.visibility, script.builtin, script.file),
+                         ("params {}\nlog('kit')\n", "Endbot", "shared", True, False))
+        self.assertTrue(script.revision.startswith("builtin:"))
+        self.assertIn("kit (Endbot, shared)", self.text(self.host.execute(["list"], self.alice)))
+        self.assertTrue(self.host.can_run(script, self.alice))
+        self.assertFalse(self.host.can_edit(script, self.alice))
+        self.assertTrue(self.host.execute(["show", "kit"], self.alice).accepted)
+        for argv in (["delete", "kit"], ["rename", "kit", "other"], ["visibility", "kit", "private"],
+                     ["edit", "kit"], ["restore", "kit", "1"]):
+            with self.subTest(argv=argv):
+                self.assertIn("built into Endbot", self.text(self.host.execute(argv, self.alice)))
+        self.assertIn("built into Endbot", self.text(self.save("kit", "params {}\n", script.revision)))
+        self.assertIn("already exists", self.text(self.save("kit", "params {}\n")))
+        self.assertIn("built into Endbot", self.text(self.host.execute(["owner", "kit", "Alice"], Principal())))
+        # A copy is an ordinary stored script of the copier, and nothing built in is written to scripts.json.
+        self.assertTrue(self.host.execute(["copy", "kit", "mine"], self.alice).accepted)
+        self.assertEqual(self.store.get("mine").owner, "xuid:111")
+        stored = json.loads((self.data / "scripts.json").read_text(encoding="utf-8"))["scripts"]
+        self.assertEqual([row["name"] for row in stored], ["mine"])
+        japanese = self.host.execute(["delete", "kit"], replace(self.alice, language="ja"))
+        self.assertIn("Endbot に組み込まれています", self.text(japanese))
+
+    def test_a_stored_script_saved_before_the_built_in_keeps_winning(self):
+        path = self.data / "older.json"
+        ScriptStore(path, self.config).save("kit", "params {}\n-- mine\n", None, "xuid:111", "Alice")
+        store = ScriptStore(path, self.config, self.builtins)
+        self.assertEqual((store.get("kit").owner, store.get("kit").source), ("xuid:111", "params {}\n-- mine\n"))
+        # It stays the owner's to change; deleting it brings the built-in back.
+        store.delete("kit", store.get("kit").revision)
+        self.assertTrue(store.get("kit").builtin)
+
+    def test_a_file_with_a_built_in_name_is_not_loaded(self):
+        (self.data / "scripts" / "kit.luau").write_text("params {}\n-- file\n", encoding="utf-8")
+        loaded, problems = self.host.reload_files()
+        self.assertEqual(loaded, ())
+        self.assertEqual([(name, error.template) for name, error in problems],
+                         [("kit.luau", "Not loaded: Endbot has a built-in script named {name}")])
+        self.assertTrue(self.store.get("kit").builtin)
 
 
 if __name__ == "__main__":

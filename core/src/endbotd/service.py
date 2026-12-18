@@ -32,7 +32,7 @@ from endbot_core.ownership import KINDS, VISIBILITIES, OwnershipStore
 from endbot_core.principal import Principal
 from endbot_core.script_config import ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
-from endbot_core.script_store import ScriptStore
+from endbot_core.script_store import ScriptStore, load_builtins
 from endbot_core.scripting import ScriptService
 from endbot_core.trigger_store import FILE_NAME as TRIGGERS_FILE
 from endbot_core.trigger_store import TriggerStore
@@ -201,7 +201,7 @@ class EndbotService:
         # Every job a command starts is recorded there, for the job.finished event kind.
         self.commands.jobs = self.runtime_kinds
         try:
-            scripts = ScriptStore(stores / "scripts.json", script_config)
+            scripts = ScriptStore(stores / "scripts.json", script_config, load_builtins())
         except (ValueError, OSError, KeyError) as error:
             self._log("error", f"Scripts unavailable: scripts.json could not be loaded ({error})")
             scripts = None

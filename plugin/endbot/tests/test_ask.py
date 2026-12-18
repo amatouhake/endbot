@@ -81,7 +81,7 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(numeric.numbers, ())
 
     def test_decimal_numbers_are_extraction_refusals(self):
-        for decimal in ("0.5", "０．５", "0,5", "０,５"):
+        for decimal in ("0.5", "０．５", "0,5", "０,５", ".5", "．5", "．５"):
             sentence = f"Alice hit zombie every {decimal} seconds"
             with self.subTest(decimal=decimal):
                 extracted = ask.extract(sentence, ["Alice"])
@@ -90,6 +90,23 @@ class ExtractionTests(unittest.TestCase):
                 self.assertEqual(ask.first_questions(extracted, ["Alice"]).questions, {})
                 result = ask.interpret(extracted, {}, {}, threshold=0.5)
                 self.assertEqual(result, ask.Refusal("decimal_number"))
+
+    def test_a_comma_or_point_after_a_word_does_not_drop_the_number(self):
+        for sentence in ("Alice,3回 zombieを殴って", "Alice、3回 zombieを殴って", "Alice. 3回 zombieを殴って"):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertIsNone(extracted.refusal)
+                self.assertEqual([(number.value, number.role) for number in extracted.numbers], [(3, "count")])
+
+    def test_every_digit_run_is_either_read_or_refused(self):
+        # A digit that silently disappears can turn a counted attack into an endless one.
+        for sentence in ("Alice,3回殴って", "Alice zombieを．5秒おきに殴って", "Alice hit zombie every .5 seconds",
+                         "Alice hit 3,5 times", "Alice 20 tick おきに 100 回殴って", "Alice mine 1.0 stone"):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                digits = sum(character.isdigit() for character in sentence)
+                read = sum(len(str(abs(number.value))) for number in extracted.numbers)
+                self.assertTrue(extracted.refusal == "decimal_number" or read == digits, extracted)
 
     def test_casefolded_unicode_does_not_shift_ascii_bot_positions(self):
         sentence = "Grüße, es ist groß, heiß und süß, Bob"

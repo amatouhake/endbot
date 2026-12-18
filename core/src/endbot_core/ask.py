@@ -20,8 +20,9 @@ NUMERIC_TYPE = re.compile(r"(?:\d+(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)")
 LITERAL_WORD = re.compile(r"(?<![A-Za-z0-9_:])[A-Za-z][A-Za-z0-9_]*(?::[A-Za-z0-9_]+)?(?![A-Za-z0-9_:])")
 LITERAL_TYPE = re.compile(r"[a-z][a-z0-9_]*(:[a-z0-9_]+)?")
 NUMBER = re.compile(r"[0-9０-９]+")
-DECIMAL_NUMBER = re.compile(r"[0-9０-９]+[.．,][0-9０-９]+")
-DECIMAL_MARKERS = ".．,"
+# A decimal is refused as a whole, never read as integers: digit, point or comma, digit ("0.5", "0,5"), or a point
+# with no digit before it (".5", "．5"). A comma after a non-digit ("Alice,3回") is punctuation, not a decimal.
+DECIMAL_NUMBER = re.compile(r"[0-9０-９][.．,][0-9０-９]|(?<![0-9０-９])[.．][0-9０-９]")
 FULL_WIDTH = str.maketrans("０１２３４５６７８９", "0123456789")
 NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet"})
 SKILL_WORDS = frozenset(SKILLS)
@@ -238,10 +239,7 @@ def _numbers(text: str) -> tuple[NumberMention, ...]:
     numbers = []
     for match in NUMBER.finditer(text):
         start, digits_end = match.span()
-        decimal = ((start and text[start - 1] in DECIMAL_MARKERS)
-                   or (digits_end + 1 < len(text) and text[digits_end] in DECIMAL_MARKERS
-                       and text[digits_end + 1] in "0123456789０１２３４５６７８９"))
-        if decimal or (start and _ascii_word_character(text[start - 1])):
+        if start and _ascii_word_character(text[start - 1]):
             continue
         position = digits_end
         while position < len(text) and text[position].isspace():
@@ -328,8 +326,8 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
     mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
     fixed = mentioned[0] if len(mentioned) == 1 else None
     mention_cells = [(start, end) for start, end, _ in mentions]
-    numbers = tuple(number for number in _numbers(capped)
-                    if not _overlaps(number.position, number.end, mention_cells))
+    numbers = () if refusal == "decimal_number" else tuple(
+        number for number in _numbers(capped) if not _overlaps(number.position, number.end, mention_cells))
     literals = _literal_words(capped, bot_tuple, mentions, numbers)
     return Extracted(capped, bot_tuple, numbers, mentioned, fixed, literals, refusal)
 

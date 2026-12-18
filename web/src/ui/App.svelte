@@ -9,6 +9,7 @@
   import { errorText, t } from "./i18n";
   import { chosen, forgetChosen, href, navigate, route, type Section } from "./route.svelte";
   import Scripts from "./Scripts.svelte";
+  import { latest } from "./latest";
   import SignIn from "./SignIn.svelte";
   import Triggers from "./Triggers.svelte";
 
@@ -39,6 +40,7 @@
   let accountMenu = $state<HTMLDetailsElement>();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = RETRY_FIRST_MS;
+  const statusOrder = latest();
 
   // A tab reopens on what was chosen there (`chosen`), and stays built, so a draft or a search survives looking elsewhere.
   let visited = $state<Record<string, boolean>>({});
@@ -79,7 +81,7 @@
 
   function onEvent(event: { topic: string; data: any }): void {
     if (event.topic === "log") log = [event.data, ...log].slice(0, 200);
-    else if (event.topic === "status") status = event.data;
+    else if (event.topic === "status") statusOrder.apply(() => (status = event.data));
     else if (event.topic === "account" && event.data.kind === "passkey_added") {
       notice = t("passkeyAdded");
       devicesRevision += 1;
@@ -166,8 +168,14 @@
   }
 
   async function refreshStatus(): Promise<void> {
-    const answer = await connection?.request("query", { what: "status" });
-    if (answer?.code === "ok") status = answer.data;
+    await statusOrder.request(
+      async () => await connection?.request("query", { what: "status" }),
+      (answer) => {
+        if (answer?.code !== "ok") return false;
+        status = answer.data;
+        return true;
+      },
+    );
   }
 
   async function afterSignIn(): Promise<void> {

@@ -66,7 +66,7 @@
       error = answer.messages?.[0] ?? refusalText(answer.code);
       return false;
     }
-    onchanged();
+    await onchanged();
     return true;
   }
 

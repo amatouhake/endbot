@@ -638,6 +638,17 @@ class CommandServiceTests(unittest.TestCase):
         waiting = {**status, "mining": {"state": "waiting", "continuous": True, "loopId": "l", "blockPosition": []}}
         self.assertIsNone(self.service.script_status(waiting)["mining"]["target"])
 
+    def test_status_exposes_running_and_ended_mining_job_ids(self) -> None:
+        status = {"name": "Alice", "identityId": "id", "connectionState": "online",
+                  "inputs": {"ended": {"mining": {"job": 6, "reason": "stopped"}}},
+                  "mining": {"state": "active", "job": 7}}
+        structured = self.service.script_status(status)
+        self.assertEqual(structured["running"]["mining"], 7)
+        self.assertEqual(structured["ended"]["mining"], {"job": 6, "reason": "stopped"})
+        waiting = {**status,
+                   "mining": {"state": "waiting", "continuous": True, "job": 7, "loopId": "l"}}
+        self.assertEqual(self.service.script_status(waiting)["running"]["mining"], 7)
+
     def test_status_prints_yaw_in_the_look_convention(self) -> None:
         self.service.execute(["Alice", "spawn"], object())
         self.world.rotation = {"dimension": "Overworld", "x": 1.0, "y": 64.0, "z": 2.0,

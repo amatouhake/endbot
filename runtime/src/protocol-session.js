@@ -291,10 +291,11 @@ export class BedrockSession extends EventEmitter {
   selectedHotbarSlot () { return this.hotbarSlot }
 
   miningStatus () {
-    const job = this.mining ? { ...this.mining, blockPosition: [...this.mining.blockPosition] } : null
-    if (!this.miningLoop) return job
-    return { ...job, state: job?.state === 'active' ? 'active' : 'waiting',
-      reason: job?.state === 'active' ? job.reason : 'waiting for a reachable block',
+    const current = this.mining ? { ...this.mining, blockPosition: [...this.mining.blockPosition] } : null
+    if (!this.miningLoop) return current
+    return { ...current, job: this.miningLoop.job,
+      state: current?.state === 'active' ? 'active' : 'waiting',
+      reason: current?.state === 'active' ? current.reason : 'waiting for a reachable block',
       continuous: true, loopId: this.miningLoop.id, blocksBroken: this.miningLoop.blocksBroken,
       ...(this.miningLoop.remainingTicks === undefined ? {} : { remainingTicks: this.miningLoop.remainingTicks }),
       ...(this.miningLoop.blockCount === undefined ? {} : { blockCount: this.miningLoop.blockCount }) }
@@ -313,7 +314,7 @@ export class BedrockSession extends EventEmitter {
     // `blocksBroken` counts completed targets for `status`. A `count` budget
     // ends the loop as soon as that many blocks are gone: waiting for the next
     // target costs nothing, unlike the wall-clock `for` tick budget.
-    this.miningLoop = { id: randomUUID(), leaseTicks: 0, blocksBroken: 0,
+    this.miningLoop = { id: randomUUID(), job: this.inputs.startMiningJob(), leaseTicks: 0, blocksBroken: 0,
       ...(durationTicks === undefined ? {} : { remainingTicks: durationTicks }),
       ...(blockCount === undefined ? {} : { blockCount }) }
   }
@@ -347,19 +348,28 @@ export class BedrockSession extends EventEmitter {
       throw new Error('The Bot changed dimension; retry the command')
     }
     if (!this.#miningInReach(blockPosition)) throw new Error('Target block is out of reach')
-    if (loopId === undefined) this.miningLoop = undefined
     if (this.mining?.state === 'active' && this.mining.blockRuntimeId === blockRuntimeId &&
-        this.mining.blockPosition.every((value, index) => value === blockPosition[index])) return
+        this.mining.blockPosition.every((value, index) => value === blockPosition[index])) {
+      if (loopId !== undefined) return
+      this.inputs.endMiningJob(this.mining.job, 'target changed', 'canceled')
+      this.miningLoop = undefined
+      this.mining.job = this.inputs.startMiningJob()
+      return
+    }
     this.stopMining('target changed', 'canceled', false, loopId !== undefined)
     this.#releaseItemUse()
     this.pendingInteraction = undefined
-    this.mining = { state: 'active', reason: 'waiting for BDS', blockPosition: [...blockPosition], blockRuntimeId,
+    const job = loopId === undefined ? this.inputs.startMiningJob() : this.miningLoop.job
+    this.mining = { job, state: 'active', reason: 'waiting for BDS', blockPosition: [...blockPosition], blockRuntimeId,
       blockName: typeof blockName === 'string' ? blockName : 'unknown', face, ticks: 0 }
     this.pendingBlockActions.push(createMiningAction('start_break', blockPosition, face))
   }
 
   stopMining (reason = 'stopped', state = 'canceled', discard = false, preserveLoop = false) {
     const looping = this.miningLoop !== undefined
+    const terminal = !looping || !preserveLoop
+    const activeJob = this.mining?.state === 'active' ? this.mining.job : undefined
+    const endedJob = terminal ? (activeJob ?? this.miningLoop?.job) : undefined
     // A loop that ends keeps its completed-block count (and its count limit)
     // on the finished job so `status` can report what it broke.
     const carried = looping && !preserveLoop ? {
@@ -378,8 +388,9 @@ export class BedrockSession extends EventEmitter {
     }
     if (looping && !preserveLoop && this.mining?.state !== 'active') {
       this.mining = { ...this.mining, blockPosition: this.mining?.blockPosition ?? [], state, reason,
-        ...(carried ?? {}) }
+        ...(endedJob === undefined ? {} : { job: endedJob }), ...(carried ?? {}) }
     }
+    if (endedJob !== undefined) this.inputs?.endMiningJob(endedJob, reason, state)
     if (discard) this.pendingBlockActions = []
   }
 

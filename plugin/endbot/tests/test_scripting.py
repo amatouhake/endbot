@@ -1359,26 +1359,73 @@ class LifecycleTests(unittest.TestCase):
     def test_a_new_chain_for_a_bot_replaces_the_starters_earlier_one(self):
         chain = Script("chain", "params {}", "builtin:1", "builtin", "Endbot", "shared")
         schema = [{"name": "bot", "type": "bot"}]
-        runners = iter([FakeRunner([], schema) for _ in range(3)])
-        self.host.process_factory = lambda *args: next(runners)
+        runners = []
 
-        def prepared(identity):
+        def factory(*args):
+            runners.append(FakeRunner([], schema))
+            return runners[-1]
+
+        self.host.process_factory = factory
+
+        def run_of(identity):
             deadline = time.monotonic() + 3
             run = next(run for run in self.host.active() if run.identity == identity)
             while not run.bot_pins and time.monotonic() < deadline:
                 time.sleep(0.01)
             return run
 
-        first = prepared(self.host.start(chain, {"bot": "Alice"}, self.source))
+        def request(run):
+            # The chain's first request (after its steps parsed) is when it takes the Bot.
+            runners[index[run.identity]].events.put({"type": "wait", "id": 2, "ticks": 0})
+            deadline = time.monotonic() + 3
+            while not run.claimed and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+        index = {}
+
+        def start(source):
+            identity = self.host.start(chain, {"bot": "Alice"}, source)
+            run = run_of(identity)
+            index[identity] = len(runners) - 1
+            return run
+
+        first = start(self.source)
+        request(first)
         # Another controller's chain for the same Bot is theirs: it keeps running.
-        other = prepared(self.host.start(chain, {"bot": "Alice"}, replace(self.source, player_id="someone")))
-        second = prepared(self.host.start(chain, {"bot": "Alice"}, self.source))
+        other = start(replace(self.source, player_id="someone"))
+        request(other)
+        second = start(self.source)
+        # Steps that never parse make no request, so they never stop the earlier chain.
+        time.sleep(0.1)
+        self.assertFalse(first.canceled.is_set())
+        request(second)
         self.assertTrue(first.canceled.wait(3))
         time.sleep(0.1)
         self.assertFalse(other.canceled.is_set())
         self.assertFalse(second.canceled.is_set())
         # An ordinary script never replaces anything.
         self.assertFalse(Script("chain", "params {}", "r1").one_run_per_bot)
+        self.host.cancel()
+
+    def test_a_chain_accepted_earlier_but_ready_later_does_not_replace_the_newer_one(self):
+        chain = Script("chain", "params {}", "builtin:1", "builtin", "Endbot", "shared")
+        schema = [{"name": "bot", "type": "bot"}]
+        late = FakeRunner([], schema)
+        held = late.events
+        late.events = queue.Queue()  # its declaration has not arrived yet
+        newer = FakeRunner([{"type": "wait", "id": 2, "ticks": 0}, {"type": "done"}], schema)
+        runners = iter([late, newer])
+        self.host.process_factory = lambda *args: next(runners)
+        stale = self.host.start(chain, {"bot": "Alice"}, self.source)
+        stale_run = next(run for run in self.host.active() if run.identity == stale)
+        self.host.start(chain, {"bot": "Alice"}, self.source)
+        deadline = time.monotonic() + 3
+        while len(self.host.active()) > 1 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # The newer chain claimed Alice and finished; the earlier one gets ready only now and is stopped.
+        late.events = held
+        late.events.put({"type": "wait", "id": 2, "ticks": 0})
+        self.assertTrue(stale_run.canceled.wait(3))
         self.host.cancel()
 
     def test_stale_mining_poll_cannot_disown_a_newer_runs_loop(self):

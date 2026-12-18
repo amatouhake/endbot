@@ -117,8 +117,11 @@ class ScriptRun:
     trigger: str | None = None
     event: dict | None = None
     on_end: object = None
-    # A one-run-per-Bot built-in (``chain``): its run for a Bot replaces the starter's earlier one.
+    # A one-run-per-Bot built-in (``chain``): its run for a Bot replaces the starter's earlier one once it makes
+    # its first request (after its steps parsed), ordered by when each run was accepted.
     one_per_bot: bool = False
+    sequence: int = 0
+    claimed: bool = False
 
 
 class ScriptService:
@@ -149,6 +152,9 @@ class ScriptService:
         # endbotd's trigger engine (BOT-022 step 5c); None elsewhere, where trigger commands are refused.
         self.triggers = None
         self._watch_owners: dict = {}  # owner key -> open watches across that controller's runs
+        self._accepted = 0  # increasing run acceptance number (one-run-per-Bot ordering)
+        # (controller, built-in, Bot identity) -> the newest accepted run that claimed that Bot.
+        self._claims: dict = {}
 
     def _enabled(self):
         if not self.config.enabled:
@@ -430,6 +436,7 @@ class ScriptService:
         with self._lock:
             self._reserve(source)
             identity = uuid4().hex[:12]
+            self._accepted += 1
             source = replace(source, kind="run", run_id=identity, group_guard=None)
             run = ScriptRun(
                 identity,
@@ -442,6 +449,7 @@ class ScriptService:
                 event=event,
                 on_end=on_end,
                 one_per_bot=script.one_run_per_bot,
+                sequence=self._accepted,
             )
             self._runs[identity] = run
             run.thread = threading.Thread(
@@ -479,22 +487,31 @@ class ScriptService:
             elif spec["type"] == "bot":
                 bot = next(bot for bot in bots if bot["name"] == result[name])
                 run.bot_pins[bot["name"].casefold()] = bot["identityId"]
-        if run.one_per_bot:
-            self._replace_earlier(run)
         return result
 
-    def _replace_earlier(self, run):
-        """Stop the starter's earlier runs of the same built-in for any of this run's Bots.
+    def _claim(self, run):
+        """Take this run's Bots from the starter's earlier runs of the same built-in, on its first request.
 
-        Only the same controller's runs: another controller's run is theirs to stop. The old run's cleanup
-        stops only the inputs it still owns, so whatever this run starts is never undone by it.
+        Claiming on the first request, not when the Bot is resolved, means text that does not parse never
+        stops the earlier run. Runs are ordered by acceptance: an earlier-accepted run that gets here after a
+        later one claimed the Bot (even one that has ended) is stopped itself. Only the same controller's runs:
+        another controller's run is theirs to stop. The old run's cleanup stops only the inputs it still owns,
+        so whatever this run starts is never undone by it.
         """
+        run.claimed = True
+        controller, name = self._controller(run.source), run.name.casefold()
         bots = set(run.bot_pins.values())
+        keys = [(controller, name, bot) for bot in bots]
         with self._lock:
+            if any(self._claims.get(key, 0) > run.sequence for key in keys):
+                run.canceled.set()
+                return
+            for key in keys:
+                self._claims[key] = run.sequence
             earlier = [other for other in self._runs.values()
-                       if other is not run and other.one_per_bot and not other.canceled.is_set()
-                       and other.name.casefold() == run.name.casefold()
-                       and self._controller(other.source) == self._controller(run.source)
+                       if other is not run and other.one_per_bot and other.sequence < run.sequence
+                       and not other.canceled.is_set() and other.name.casefold() == name
+                       and self._controller(other.source) == controller
                        and bots & set(other.bot_pins.values())]
         for other in earlier:
             other.canceled.set()
@@ -874,6 +891,9 @@ class ScriptService:
                 if type(event.get("id")) is not int or event["id"] != next_id:
                     raise LocalizedError("Invalid script runner request")
                 next_id += 1
+                if run.one_per_bot and not run.claimed:
+                    self._claim(run)
+                    self._alive(run)
                 payload = {}
                 if kind == "wait":
                     ticks = event.get("ticks")

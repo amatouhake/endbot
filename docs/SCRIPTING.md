@@ -284,7 +284,8 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - A `mine` step cannot yet tell its own mining from a newer `destroy` someone started on the same Bot: it waits for
   that one instead.
 - Each step is logged as it starts. A new `chain` you start for a Bot stops your earlier `chain` for that Bot, so the
-  latest instruction wins; to queue work, put the steps in one chain. A chain someone else started is not stopped.
+  latest instruction wins (steps that do not parse stop nothing); to queue work, put the steps in one chain. A chain
+  someone else started is not stopped.
   The new run still needs a free run slot (`controller-runs`).
 - Not checked in game yet; see [COMPATIBILITY.md](COMPATIBILITY.md).
 

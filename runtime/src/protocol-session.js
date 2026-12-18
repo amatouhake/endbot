@@ -11,6 +11,7 @@ import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-syn
 import { dropPlan } from './inventory-drops.js'
 import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
 import { checkCraft, fits, GRIDS, readRecipes, readSmeltingRecipes, recipesWith } from './crafting.js'
+import { loadBedrockProtocol } from './bedrock-protocol-loader.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
   addJumpInputFlags,
@@ -131,7 +132,7 @@ export class BedrockSession extends EventEmitter {
     const direct = transport === 'nethernet' && nethernetSignalling(this.options.nethernetSignalling) === 'direct'
     const directBase = direct ? directSignallingBase(this.options.serverHost, this.options.serverPort) : undefined
     this.chunkRadius = botChunkRadius(this.profile.chunkRadius ?? this.options.chunkRadius)
-    const protocolModule = await (this.options.protocolLoader?.() ?? import('bedrock-protocol'))
+    const protocolModule = await (this.options.protocolLoader?.() ?? loadBedrockProtocol())
     // Dynamic module loading cannot be aborted. Recheck ownership immediately
     // after it settles so a concurrent disconnect cannot create a late client.
     if (this.disconnecting) throw new Error('Bedrock session connection was canceled')

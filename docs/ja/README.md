@@ -1,4 +1,4 @@
-<!-- source: docs/README.md 7d38232f494225064baa33f2c716638d0bb628ae -->
+<!-- source: docs/README.md 509826463073f3c16ac492719327e085bf23aeae -->
 
 # Endbot プレイヤー向けガイド
 
@@ -9,7 +9,8 @@ Endbot は、Minecraft 統合版 (Bedrock) の公式サーバーに Bot を追�
 | 文書 | 内容 |
 | --- | --- |
 | [はじめての Endbot](GETTING_STARTED.md) | 5 分で最初の Bot を出し、いくつか試してみる |
-| [コマンド](COMMANDS.md) | `/bot`、`/botgroup`、`/botscript`、`/botweb` のすべての操作、メニュー、返事の意味 |
+| [コマンド](COMMANDS.md) | `/bot`、`/botask`、`/botgroup`、`/botscript`、`/botweb` のすべての操作、メニュー、返事の意味 |
+| [自然な言葉での指示](../ASK.md) | `/botask` にできることとできないこと、確認フォーム、オペレーターの設定、Google に送られるもの (英語) |
 | [グループ](GROUPS.md) | 何体もの Bot を 1 つの対象として操作する |
 | [スクリプトのチュートリアル](SCRIPTING_TUTORIAL.md) | 最初のスクリプトからイベントへの反応まで |
 | [スクリプトのリファレンス](SCRIPTING.md) | 書き方、Luau API、監視、トリガー、実行の寿命 |

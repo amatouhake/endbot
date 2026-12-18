@@ -139,6 +139,9 @@ class ServiceHarness(unittest.TestCase):
             ui={"language": "en"}, hotbar={"hotbar-sync-interval-ticks": 2},
             permissions=permissions if permissions is not None else {}, web=web if web is not None else {},
             scripting=getattr(self, "scripting", {}),
+            ask_enabled=getattr(self, "ask_enabled", False),
+            ask_confirm_below=getattr(self, "ask_confirm_below", 0.5),
+            ask_per_minute=getattr(self, "ask_per_minute", 6),
         )
         self.service = EndbotService(config, control=self.control,
                                      log=lambda level, message: self.logs.append((level, message)))

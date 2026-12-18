@@ -17,6 +17,7 @@ from endbot_core.commands import (
 from endbot_core.events import render
 from endbot_core.i18n import JA, Text, language_setting, localize_error, resolve_language, tr
 from endbot_core.script_forms import TEMPLATES
+from endbotd.ask_service import DECISION_LINES, PRECHECK_LINES, REFUSAL_LINES
 from plain_service import PlainCommandService
 from test_command_service import FakeControl, FakeWorld
 
@@ -58,6 +59,14 @@ INDIRECT_TEMPLATES = (
     *(topic.summary for topic in HELP_TOPICS.values()),
     *(detail for topic in HELP_TOPICS.values() for detail in topic.details),
     *MINING_REASONS.values(),
+    *PRECHECK_LINES.values(),
+    *REFUSAL_LINES.values(),
+    *DECISION_LINES.values(),
+    "Thinking...",
+    "the request could not be completed; try again later",
+    "could not read the Bot's surroundings",
+    "Which did you mean?",
+    "Running {command}",
 )
 
 # Bedrock's chat font lacks many symbols (arrows rendered as boxes). Japanese

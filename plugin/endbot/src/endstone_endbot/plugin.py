@@ -37,7 +37,7 @@ from endstone_endbot.inventory_sync import HotbarPublisher, sync_settings, unsup
 from endstone_endbot.link_adapter import PluginLink
 from endstone_endbot.world import EndstoneWorld, unsupported
 
-ROOTS = frozenset({"bot", "botgroup", "botscript", "botcontrollers", "botweb"})
+ROOTS = frozenset({"bot", "botask", "botgroup", "botscript", "botcontrollers", "botweb"})
 # Below endbotd's world-call deadline, so a stuck tick fails one call (docs/ENDBOTD.md P2).
 CALL_DEADLINE_SECONDS = 5.0
 
@@ -212,6 +212,11 @@ class EndbotPlugin(Plugin):
         "botweb": {
             "description": "Link this player to the Endbot web.",
             "usages": ["/botweb", "/botweb (link|unlink|status|help)<action: EndbotWebAction>"],
+            "permissions": ["endbot.command.control"],
+        },
+        "botask": {
+            "description": "Ask Bots in plain language.",
+            "usages": ["/botask", "/botask <sentence: message>"],
             "permissions": ["endbot.command.control"],
         },
         "botcontrollers": {

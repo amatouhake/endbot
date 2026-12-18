@@ -1,9 +1,9 @@
-<!-- source: docs/COMMANDS.md 14702855ef508e2e2c5f84dfc4a726b1393efff5 -->
+<!-- source: docs/COMMANDS.md 2c6f25207827aebd3fa614cc8991a9d83225ab64 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
 
-コントローラー権限を持つプレイヤーがゲーム内で入力したり押したりできるもの、つまり `/bot`、`/botgroup`、`/botscript`、`/botweb` の説明です。権限はサーバーのオペレーターが与えます ([コントローラーの登録](../OPERATIONS.md#granting-access))。ロールと、それぞれができることは [PERMISSIONS.md](../PERMISSIONS.md) にあります。
+コントローラー権限を持つプレイヤーがゲーム内で入力したり押したりできるもの、つまり `/bot`、`/botask`、`/botgroup`、`/botscript`、`/botweb` の説明です。権限はサーバーのオペレーターが与えます ([コントローラーの登録](../OPERATIONS.md#granting-access))。ロールと、それぞれができることは [PERMISSIONS.md](../PERMISSIONS.md) にあります。
 
 これらのコマンドの実装は [BOT_CONTROL.md](../BOT_CONTROL.md) にあります。実際のサーバーで確かめた範囲は[検証状況](../COMPATIBILITY.md#bot-operations)にあります。
 
@@ -40,6 +40,7 @@
   - [周囲の確認](#looking-around)
   - [エンティティと乗り物](#entities-and-vehicles)
 - [ほかの機能](#other-features)
+  - [自然な言葉での指示](#asking-in-plain-language)
   - [グループの共通メニューと結果](#shared-group-menus-and-results)
   - [スクリプトとトリガー](#scripts-and-triggers)
   - [ウェブとの連携](#linking-the-web)
@@ -1122,7 +1123,19 @@ Bot の近くに何があるかを調べます。どれも BDS を読むだけ�
 <a id="other-features"></a>
 ## ほかの機能
 
-グループ、スクリプト、ウェブです。それぞれに詳しいページがあります。
+自然な言葉での指示、グループ、スクリプト、ウェブです。それぞれに詳しいページがあります。
+
+<a id="asking-in-plain-language"></a>
+### 自然な言葉での指示
+
+`/botask <sentence>` は、日本語や英語の1文を、自分が操作できるオンラインの Bot 1体への、確認済みの `chain` 動作1つに変えます。オペレーターがこの機能とスクリプトを有効にしたサーバーで使えます。
+
+```text
+/botask Alice come here
+/botask Alice 来て
+```
+
+確信度が高いときは、対応する `/botscript run chain` コマンドを表示し、入力したときと同じように実行します。低いときは、考えられるコマンドと **キャンセル** を並べた確認フォームを開きます。対象の範囲、プライバシー、オペレーターの設定は [ASK.md](../ASK.md) (英語) にあります。
 
 <a id="shared-group-menus-and-results"></a>
 ### グループの共通メニューと結果

@@ -10,7 +10,8 @@ For anyone the server's operator has granted access. Nothing here needs access t
 | Document | What it is |
 | --- | --- |
 | [Getting started](GETTING_STARTED.md) | Your first Bot in five minutes, and a few things to try |
-| [Commands](COMMANDS.md) | `/bot`, `/botgroup`, `/botscript` and `/botweb`: every operation, the menus, and what the replies mean |
+| [Commands](COMMANDS.md) | `/bot`, `/botask`, `/botgroup`, `/botscript` and `/botweb`: every operation, the menus, and what the replies mean |
+| [Natural-language commands](ASK.md) | What `/botask` can and cannot do, its confirmation form, operator setup, and what is sent to Google |
 | [Groups](GROUPS.md) | Operating many Bots as one target |
 | [Scripting tutorial](SCRIPTING_TUTORIAL.md) | From a first script to reacting to events |
 | [Scripting reference](SCRIPTING.md) | Authoring, the Luau API, watches, triggers and run lifetime |

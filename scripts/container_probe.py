@@ -227,7 +227,7 @@ def exercise_containers(output: Path, console, control, wait, report, logtext):
          {"2": ["oak_log", 4]})
     case("furnace: input listed", "container furnace", "1: input: raw_iron x3, 2: fuel, 3: output",
          {"2": ["oak_log", 4]})
-    case("furnace: input is not overwritten", "put oak_log 4 into furnace", "Nothing moved: the container is full",
+    case("furnace: input is not overwritten", "put oak_log 4 into furnace", "Nothing moved: its slot is full or holds another item",
          {"2": ["oak_log", 4]})
     case("furnace: input survives the refusal", "container furnace", "1: input: raw_iron x3, 2: fuel, 3: output",
          {"2": ["oak_log", 4]})

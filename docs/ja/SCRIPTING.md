@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 68ebe1d183668f94c7cd9a60c39ac1a9f0f3e915 -->
+<!-- source: docs/SCRIPTING.md aa8f6b2476015cb197c6ae511aeea5e82ae142f8 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -990,7 +990,7 @@ b:put("all", {intoX = 10, intoY = 64, intoZ = -3})
 b:put("coal", {into = "furnace", fuel = true})
 ```
 
-- `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`refused`、`time`、`interrupted` (途中で終わった) のどれかになります。
+- `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`slot` (かまどや醸造台で、入れる先のスロットがいっぱいか、別のアイテムが入っている)、`refused`、`time`、`interrupted` (途中で終わった) のどれかになります。
 - 名前付きスロットの操作でも、`count` は動いたアイテムの個数です。かまど、溶鉱炉、燻製器、醸造台では `data.container` に `input` や `bottle 1` のようなスロット名が入り、`slots` には空のスロットも残ります。
 - かまど、溶鉱炉、燻製器では、精錬できるものは `input`、燃料だけのものは `fuel` へ入ります。強制するときは `fuel=true` です。`put` したアイテムがどちらにも使えなければ `code` は `refused`、理由はゲームのメッセージのまま返ります。醸造台では、ブレイズパウダーは `fuel`、ポーションやガラス瓶は空いている `bottle`、それ以外は `ingredient` です。
 - 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否)、または `blocked` や `out_of_reach` のようにコンテナを使えなかった理由です。

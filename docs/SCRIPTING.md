@@ -1122,8 +1122,8 @@ b:put("oak_log", {count = 8, into = "furnace", fuel = true})
 ```
 
 - `data` has `count` (how many moved), `asked`, `moved` (a list of `{item, count}`), `container`, `slots` (what the
-  container holds afterwards) and `reason` when something stayed: `missing`, `full`, `refused`, `time` or
-  `interrupted` (the visit ended early).
+  container holds afterwards) and `reason` when something stayed: `missing`, `full`, `slot` (a furnace or brewing stand
+  slot the item must go in is full or holds another item), `refused`, `time` or `interrupted` (the visit ended early).
 - Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
   the container could not be used, such as `blocked` or `out_of_reach`.
 - Furnaces, blast furnaces, smokers and brewing stands route what is put into them as [container commands](COMMANDS.md#containers)

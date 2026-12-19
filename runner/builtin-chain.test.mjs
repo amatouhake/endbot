@@ -510,6 +510,17 @@ test('give hands over exactly the amount, or nothing', async () => {
   assert.deepEqual(ops(fake.calls).at(-1), ['drop', { selector: 'minecraft:oak_log', count: 1 }]);
 });
 
+test('give drops nothing and does not teleport when the player target moves or is lost', async () => {
+  for (const reason of ['target moved', 'target lost']) {
+    const fake = fakeBot({ ends: { goto: reason } });
+    const run = startRun(source, { bot: 'Alice', steps: 'give oak_log 2' }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'error', reason);
+    assert.ok(end.message.includes(`step 1/1 (give oak_log 2): ${reason}`), end.message);
+    assert.deepEqual(fake.calls, [['goto', { target: 'me' }], ['wait', 'goto']], reason);
+  }
+});
+
 test('smelt and collect forms and Japanese aliases parse and run', async () => {
   for (const steps of [
     'smelt raw_iron 8 in furnace; collect from furnace',

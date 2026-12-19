@@ -203,6 +203,13 @@ class RuntimeKindTests(unittest.TestCase):
         self.kinds.finished("identity-1", "goto", 8, "stopped")
         self.empty(finished)
 
+    def test_player_target_goto_reasons_are_kept_as_detailed_outcomes(self):
+        for index, internal in enumerate(("target moved", "target lost"), start=10):
+            with self.subTest(internal=internal):
+                self.kinds.started("Miner", "identity-1", "goto", index)
+                self.kinds.finished("identity-1", "goto", index, internal)
+                self.assertEqual(self.kinds.outcome("identity-1", "goto", index), internal)
+
     def test_a_pre_stop_goto_cause_is_not_kept_as_the_runtime_confirmed_outcome(self):
         self.kinds.started("Miner", "identity-1", "goto", 7)
         self.kinds.finished("identity-1", "goto", 7, "control permission revoked")

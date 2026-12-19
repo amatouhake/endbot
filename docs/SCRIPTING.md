@@ -283,7 +283,7 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best` | `count` blocks |
 | `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block in reach (default `furnace`) | both are in; smelting is not waited for |
 | `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | Takes the output of the nearest such block in reach (default `furnace`) | taken |
-| `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer gives nothing | dropped |
+| `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer or failing to reach you gives nothing | dropped |
 | `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
 | `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
 | `walk <forward\|back\|left\|right> [seconds]` | `歩いて` | Walks that way (default 1 second, max 10) | the move ended |
@@ -525,8 +525,10 @@ local stopped = digging:stop()               -- {ok, code, reason, results}
 - `move`, `goto`, `jump`, `attack`, `use` and `interact` (any mode that keeps running, including `use` once with
   `hold`), `destroy` and `tp` return a job. On a Group the job covers every member that started one.
 - A `tp` job ends with `arrived` once the Bot has acknowledged the server teleport. A `goto` job ends with `arrived`
-  only after BDS confirms the Bot at the destination; pathing failures include `no_path`, `node_limit`,
-  `read timeout`, `too_far` and `stuck`.
+  only after BDS confirms the Bot at the destination. When the destination is a player, endbotd re-checks the
+  player's position before finishing; if the player moved farther than 2 blocks horizontally or 1 vertically, the
+  walk is retargeted, at most four times. Pathing failures include `no_path`, `node_limit`, `read timeout`,
+  `too_far` and `stuck`; a player target can also end with `target moved` or `target lost`.
 - A `destroy` job waits like `waitMining`.
 
 **Every wait** takes `{timeout = ticks}` (default 1200) and returns `ok`, `code`, `reason` and, for Bot and Group waits, one row per

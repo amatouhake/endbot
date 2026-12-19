@@ -5,6 +5,8 @@ GOTO_REASONS = {
     "no_path": "no safe walking path was found",
     "node_limit": "the walking path search grew too large",
     "read timeout": "the terrain could not be read in time",
+    "target moved": "the player kept moving away",
+    "target lost": "the player left or changed dimension",
     "stuck": "the Bot could not make progress",
     "timeout": "the walk timed out",
     "died": "canceled by death",

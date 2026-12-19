@@ -961,6 +961,8 @@ JA: dict[str, str] = {
     "no safe walking path was found": "安全に歩ける道が見つかりませんでした",
     "the walking path search grew too large": "歩行経路の探索が大きくなりすぎました",
     "the terrain could not be read in time": "地形を時間内に読み取れませんでした",
+    "the player kept moving away": "プレイヤーが動き続けて追いつけませんでした",
+    "the player left or changed dimension": "プレイヤーが退出したか、ディメンションを移りました",
     "the Bot could not make progress": "Bot は進めなくなりました",
     "the walk timed out": "歩行が時間切れになりました",
     "canceled by mining": "採掘で中止",

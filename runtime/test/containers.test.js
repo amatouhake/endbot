@@ -240,6 +240,10 @@ test('furnace put routes smeltable items, fuel and both to their slots', async (
   await forced.visit.run({ direction: 'put', selector: 'minecraft:oak_log', count: 5, fuel: true })
   assert.equal(forced.chest[1].count, 5)
   assert.equal(forced.chest[0].count, 0)
+  const input = world({ player: { 0: [4, 8] }, slots: containerLayout('lit_furnace') })
+  await input.visit.run({ direction: 'put', selector: 'minecraft:oak_log', count: 5, input: true })
+  assert.equal(input.chest[0].count, 5)
+  assert.equal(input.chest[1].count, 0)
 })
 
 test('putting an inventory slot routes the item it holds', async () => {
@@ -265,6 +269,25 @@ test('furnace put refuses what neither smelts nor burns before clicking', async 
     assert.equal(server.clicks, 0)
     assert.deepEqual(server.sent, [])
   }
+})
+
+test('forced input refuses what only burns in a blast furnace or smoker before clicking', async () => {
+  for (const kind of ['blast_furnace', 'smoker']) {
+    const server = world({ player: { 0: [4, 8] }, slots: containerLayout(kind) })
+    const moved = await server.visit.run({ direction: 'put', selector: 'minecraft:oak_log', count: 5 })
+    assert.equal(moved.movedCount, 5)
+    assert.equal(server.chest[1].count, 5, `${kind} routes a log that only burns to fuel`)
+
+    const forced = world({ player: { 0: [4, 8] }, slots: containerLayout(kind) })
+    await assert.rejects(forced.visit.run({ direction: 'put', selector: 'minecraft:oak_log', count: 5, input: true }),
+      { code: 'invalid_argument', message: 'The item does not smelt in this block' })
+    assert.equal(forced.clicks, 0)
+    assert.deepEqual(forced.sent, [])
+  }
+  const coal = world({ player: { 0: [5, 8] }, slots: containerLayout('furnace') })
+  await assert.rejects(coal.visit.run({ direction: 'put', selector: 'minecraft:coal', count: 5, input: true }),
+    { code: 'invalid_argument', message: 'The item does not smelt in this block' })
+  assert.equal(coal.clicks, 0)
 })
 
 test('a furnace slot holding another item is not overwritten and a part that fits moves', async () => {
@@ -362,6 +385,9 @@ test('fuel data and routing cover the decided cases', () => {
   assert.deepEqual(putRoute(furnace, 'minecraft:oak_log', 0, SMELTING), { slots: [0] })
   assert.deepEqual(putRoute(furnace, 'minecraft:coal', 0, SMELTING), { slots: [1] })
   assert.deepEqual(putRoute(furnace, 'minecraft:oak_log', 0, SMELTING, true), { slots: [1] })
+  assert.deepEqual(putRoute(furnace, 'minecraft:oak_log', 0, SMELTING, false, true), { slots: [0] })
+  assert.equal(putRoute(furnace, 'minecraft:coal', 0, SMELTING, false, true).error,
+    'The item does not smelt in this block')
   assert.equal(putRoute(furnace, 'minecraft:stone', 0, SMELTING).error,
     'The item neither smelts in this block nor burns as fuel')
   assert.deepEqual(putRoute(blast, 'minecraft:iron_ore', 0, SMELTING), { slots: [0] })
@@ -384,13 +410,20 @@ test('container layouts and moves are checked before anything is clicked', () =>
   for (const name of ['stone', 'crafter']) assert.equal(containerLayout(name), undefined)
   for (const move of [null, {}, { direction: 'take' }, { direction: 'take', selector: '0' },
     { direction: 'put', selector: 'stone' }, { direction: 'take', selector: 'all', count: 1 },
-    { direction: 'take', selector: '1', count: 0 }, { direction: 'take', selector: 'all', fuel: true }]) {
+    { direction: 'take', selector: '1', count: 0 }, { direction: 'take', selector: 'all', fuel: true },
+    { direction: 'take', selector: 'all', input: true }, { direction: 'put', selector: 'minecraft:coal', input: false },
+    { direction: 'put', selector: 'minecraft:coal', fuel: true, input: true }]) {
     assert.throws(() => checkMove(move))
   }
   checkMove({ direction: 'take', selector: '54', count: 5 })
   checkMove({ direction: 'put', selector: 'minecraft:coal', fuel: true })
+  checkMove({ direction: 'put', selector: 'minecraft:raw_iron', input: true })
   assert.throws(() => checkVisit('minecraft:furnace', { direction: 'put', selector: 'all' }), /put all/)
   assert.throws(() => checkVisit('minecraft:chest', { direction: 'put', selector: 'minecraft:coal', fuel: true }), /no fuel slot/)
+  assert.throws(() => checkVisit('minecraft:chest', { direction: 'put', selector: 'minecraft:raw_iron', input: true }),
+    /no input slot/)
+  assert.throws(() => checkVisit('minecraft:brewing_stand',
+    { direction: 'put', selector: 'minecraft:nether_wart', input: true }), /no input slot/)
   assert.throws(() => checkVisit('minecraft:furnace', { direction: 'put', selector: 'minecraft:stone', fuel: true }),
     /not a fuel/)
   assert.throws(() => checkVisit('minecraft:brewing_stand',

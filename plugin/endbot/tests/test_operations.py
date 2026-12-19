@@ -139,6 +139,7 @@ class OperationRoundTripTests(unittest.TestCase):
         for operation in (
             Operation("destroy", "Alice", {"type": "oak_log", "count": 5}),
             Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True}),
+            Operation("put", "Alice", {"selector": "raw_iron", "into": "furnace", "input": True}),
             Operation("destroy", "Alice", {"tool": "best", "enchantment": "silk_touch"}),
             Operation("hold", "Alice", {"block": "stone", "spare": 5, "enchantment": "fortune"}),
             Operation("tp", "#miners[2]", {"dimension": "nether", "x": 1, "y": "~", "z": -2.5}),
@@ -154,12 +155,19 @@ class OperationRoundTripTests(unittest.TestCase):
     def test_a_clause_boolean_is_only_true_or_absent(self):
         operation = Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True})
         self.assertEqual(operation.argv(), ["Alice", "put", "coal", "into", "furnace", "fuel"])
+        forced_input = Operation("put", "Alice", {"selector": "raw_iron", "into": "furnace", "input": True})
+        self.assertEqual(forced_input.argv(), ["Alice", "put", "raw_iron", "into", "furnace", "input"])
+        self.assertEqual(parse_operation(forced_input.argv()), forced_input)
         with_area = Operation("put", "Alice", {"selector": "coal", "into": "furnace", "fuel": True,
                                                "area": "within 4"})
         self.assertEqual(with_area.argv(), ["Alice", "put", "coal", "into", "furnace", "within", "4", "fuel"])
         self.assertEqual(parse_operation(with_area.argv()), with_area)
         with self.assertRaises(ValueError):
             Operation("put", "Alice", {"selector": "coal", "fuel": False}).argv()
+        with self.assertRaises(ValueError):
+            Operation("put", "Alice", {"selector": "coal", "input": False}).argv()
+        with self.assertRaisesRegex(ValueError, "only one"):
+            Operation("put", "Alice", {"selector": "coal", "fuel": True, "input": True}).argv()
 
     def test_only_canonical_text_reads_back(self):
         for argv in (

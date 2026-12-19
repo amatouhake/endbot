@@ -256,6 +256,8 @@ rename, delete, sharing and `owner` refuse with "built into Endbot; use Copy and
   "Not loaded: Endbot has a built-in script named …".
 - A stored script saved under that name before an update that added the built-in keeps winning. Delete it (or rename
   it) to use the built-in.
+- Built-ins are not counted against `max-script-bytes`; that limit still applies to player-written scripts and the
+  operator's script files. Built-in source size is bounded only by the runner's 65,536-byte hard cap.
 
 #### `chain`: run skills one after another
 
@@ -263,6 +265,12 @@ rename, delete, sharing and `owner` refuse with "built into Endbot; use Copy and
 
 ```text
 /botscript run chain Alice "come; hit zombie 3; mine oak_log 10; give oak_log 10"
+```
+
+A furnace keeps working after `smelt` ends, so wait for it explicitly before collecting:
+
+```text
+/botscript run chain Alice "smelt raw_iron 8; wait 80; collect"
 ```
 
 Separate steps with `;` or new lines (at most 16). Each step is a skill and its arguments:
@@ -273,6 +281,8 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `come` | `来て` `こっち来て` | Teleports to whoever started the run (`tp me`) | it arrived |
 | `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
 | `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best` | `count` blocks |
+| `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block in reach (default `furnace`) | both are in; smelting is not waited for |
+| `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | Takes the output of the nearest such block in reach (default `furnace`) | taken |
 | `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer gives nothing | dropped |
 | `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
 | `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
@@ -287,7 +297,20 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - Block and item types always mean a type (`mine once` mines a block called `once`, not the crosshair); a bare name
   gets `minecraft:`.
 - `walk` also accepts the directions `前` `後ろ` `左` `右`; `back` uses the move API's `backward`.
-- `drop` and `give` take one item type, so `all`, `stack`, numeric slots and armor slot names are refused.
+- `drop`, `give` and `smelt` take one item type, so `all`, `stack`, numeric slots and armor slot names are refused.
+- `smelt` checks the whole count before moving anything. One fuel type is chosen in this order: `coal` or `charcoal`
+  (8 items each), `coal_block` (80), `blaze_rod` (12), planks that burn (1.5), logs or wood that burn, including
+  stripped ones (1.5), `stick` (0.5) and `bamboo` (0.25); crimson and warped wood do not burn. The pieces needed
+  are rounded up. A log being smelted is not used as its own fuel. When the input slot already holds the same item,
+  fuel is planned for what is there plus what is added. When the fuel slot already holds enough, none is added. When
+  it holds some, only more of that same type can go on top, so the Bot tops it up with that type or fails before
+  moving anything.
+- If no single fuel type suffices, `smelt` moves nothing. A busy input, or a partial input or fuel move, fails the step;
+  items already moved stay where they are.
+- `collect` fails with "nothing to collect" when the output is empty. If a full inventory moves only part, the step
+  still succeeds and its log line names the reason.
+- Smelting progresses only while the furnace's chunk is loaded, meaning some player or Bot is near enough to keep it
+  loaded.
 - `wait` times are world times modulo 24000: morning 0, noon 6000, evening 12000 and night 13000.
   A wait for a time of day gives up after a full day if the time does not pass (the daylight cycle is off).
 - A step that is refused, stopped, replaced by another input or not done in time ends the chain with
@@ -1122,7 +1145,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:container()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
-| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, fuel: boolean, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, fuel: boolean, input: boolean, area: area |
 | `:craft()` | item: string | count: integer, with: string, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -1154,8 +1177,8 @@ b:put("oak_log", {count = 8, into = "furnace", fuel = true})
 - Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
   the container could not be used, such as `blocked` or `out_of_reach`.
 - Furnaces, blast furnaces, smokers and brewing stands route what is put into them as [container commands](COMMANDS.md#containers)
-  describe. `fuel = true` forces the fuel slot; it is a presence-only flag and cannot be `false`. `put("all")` is
-  refused in those containers.
+  describe. `fuel = true` forces the fuel slot and `input = true` the furnace input slot; they are presence-only
+  flags, cannot be `false`, and cannot be used together. `put("all")` is refused in those containers.
 - The Bot's running inputs end with the reason `container opened`.
 
 `craft` also answers when it is done:

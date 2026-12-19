@@ -201,7 +201,7 @@ class AreaWorld(FakeWorld):
     def resolve_area(self, identity_id, area):
         return areas.resolve_area(area, [0.5, 64.0, 0.5])
 
-    def reachable_block(self, identity_id, block_type, reach, area=None):
+    def reachable_block(self, identity_id, block_type, reach, area=None, container=False):
         self.reached.append((block_type, area))
         return [1, 64, 2]
 

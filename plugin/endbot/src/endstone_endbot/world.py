@@ -91,6 +91,16 @@ BLOCKS_RADIUS = 8
 BLOCKS_RANGE = areas.MAX_RADIUS
 DIMENSION_HEIGHTS = {"Overworld": (-64, 319), "Nether": (0, 127), "TheEnd": (0, 255)}
 WIRE_DIMENSIONS = {"Overworld": "overworld", "Nether": "nether", "TheEnd": "the_end"}
+
+# Burning changes the block id, not the container: a nearest-furnace search sees either form.
+FURNACE_TYPE_FORMS = {
+    "minecraft:furnace": ("minecraft:furnace", "minecraft:lit_furnace"),
+    "minecraft:lit_furnace": ("minecraft:furnace", "minecraft:lit_furnace"),
+    "minecraft:blast_furnace": ("minecraft:blast_furnace", "minecraft:lit_blast_furnace"),
+    "minecraft:lit_blast_furnace": ("minecraft:blast_furnace", "minecraft:lit_blast_furnace"),
+    "minecraft:smoker": ("minecraft:smoker", "minecraft:lit_smoker"),
+    "minecraft:lit_smoker": ("minecraft:smoker", "minecraft:lit_smoker"),
+}
 FACE_NAMES = ("down", "up", "north", "south", "west", "east")
 NEIGHBOURS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 # Per face (down, up, north, south, west, east): the axis it is normal to and the cell beyond it.
@@ -701,17 +711,20 @@ class EndstoneWorld:
         # Face numbering uses Y, Z, X order; parity is down/north/west versus up/south/east.
         return ((5, 4), (1, 0), (3, 2))[axis][0 if offsets[axis] > 0 else 1]
 
-    def reachable_block(self, identity_id: str, block_type: str, reach: float, area: dict | None = None) -> list[int]:
+    def reachable_block(self, identity_id: str, block_type: str, reach: float, area: dict | None = None,
+                        container: bool = False) -> list[int]:
         """The nearest block of a type the Bot can see and reach (any part of a facing side); x-ray never.
 
-        ``area`` (BOT-027) only narrows the candidates; reach and sight stay the same.
+        ``area`` (BOT-027) only narrows the candidates; reach and sight stay the same. ``container`` treats a lit
+        furnace, blast furnace or smoker as its unlit type (it is the same container); destroying keeps exact ids.
         """
         bot = self._bot(identity_id)
         self._known_block(block_type)
         location = bot.location
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX,
-                                self._area(area, location))
+                                self._area(area, location),
+                                FURNACE_TYPE_FORMS.get(block_type) if container else None)
         candidates.sort(key=lambda entry: math.dist(eye, (entry["x"] + 0.5, entry["y"] + 0.5, entry["z"] + 0.5)))
         for entry in candidates:
             # find_blocks already applied the one targeting rule (REACH); a shorter reach narrows it.
@@ -974,8 +987,10 @@ class EndstoneWorld:
                 radius = min(BLOCKS_RANGE, math.ceil(max(math.dist(feet, corner) for corner in corners) + 1))
         return self._find(location, block_type, radius, limit, area)
 
-    def _find(self, location, block_type: str, radius: int, limit: int, area: dict | None) -> list[dict]:
+    def _find(self, location, block_type: str, radius: int, limit: int, area: dict | None,
+              block_types: tuple[str, ...] | None = None) -> list[dict]:
         dimension = location.dimension
+        wanted = block_types or (block_type,)
         low, high = DIMENSION_HEIGHTS.get(dimension.name, (-64, 319))
         feet = self._coordinates(location)
         origin = [math.floor(value) for value in feet]
@@ -987,7 +1002,7 @@ class EndstoneWorld:
             x, y, z = origin[0] + dx, origin[1] + dy, origin[2] + dz
             if not low <= y <= high or not areas.contains(area, (x, y, z)):
                 continue
-            if str(dimension.get_block_at(x, y, z).type) != block_type:
+            if str(dimension.get_block_at(x, y, z).type) not in wanted:
                 continue
             distance = math.dist(feet, (x + 0.5, y + 0.5, z + 0.5))
             if distance <= radius and _exposed(dimension, x, y, z):

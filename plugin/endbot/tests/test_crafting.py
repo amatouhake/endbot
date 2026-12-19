@@ -32,7 +32,7 @@ class Control(FakeControl):
 class World(FakeWorld):
     block = "minecraft:crafting_table"
 
-    def reachable_block(self, identity_id, block_type, reach, area=None):
+    def reachable_block(self, identity_id, block_type, reach, area=None, container=False):
         self.found = (block_type, area)
         return [1, 2, 3]
 

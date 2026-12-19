@@ -7,12 +7,68 @@ import { startRun } from './host.mjs';
 
 const source = readFileSync(new URL('../core/src/endbot_core/builtin_scripts/chain.luau', import.meta.url), 'utf8');
 
+const qualified = name => (String(name).includes(':') ? String(name) : `minecraft:${name}`);
+const bare = name => String(name ?? '').replace(/^minecraft:/, '');
+const INTO = { intoX: 1, intoY: 64, intoZ: 2 };
+
+const furnaceSlots = ({ input = null, fuel = null, output = null } = {}) => [
+  { slot: '1', label: 'input', ...(input ?? {}) },
+  { slot: '2', label: 'fuel', ...(fuel ?? {}) },
+  { slot: '3', label: 'output', ...(output ?? {}) },
+];
+
 // A fake Bot: every continuing operation returns a job, and its wait ends with the reason `ends` gives.
-function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, eat = false } = {}) {
+// Furnaces are a small mutable model: `putLimits`/`putReasons` force partial puts, `take` forces a partial collect.
+function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, eat = false,
+  furnace = {}, putLimits = {}, putReasons = {}, take = {} } = {}) {
   const calls = [];
   const inventory = slots ?? [
     { slot: '1', name: 'minecraft:oak_log', count: 64 }, { slot: '2', name: 'minecraft:cobblestone', count: 64 },
   ];
+  const slotsInFurnace = furnaceSlots(furnace);
+  const containerData = kind => ({
+    container: { type: qualified(kind ?? 'furnace'), x: 1, y: 64, z: 2, size: 3 },
+    slots: slotsInFurnace,
+  });
+  const putAnswer = params => {
+    const label = params.fuel === true ? 'fuel' : 'input';
+    const slot = slotsInFurnace.find(row => row.label === label);
+    const item = qualified(params.selector);
+    const asked = params.count ?? 64;
+    let count = 0;
+    let reason = 'slot';
+    if (!slot.name || bare(slot.name) === bare(item)) {
+      count = Math.min(asked, putLimits[label] ?? asked);
+      reason = count < asked ? (putReasons[label] ?? 'slot') : undefined;
+    }
+    if (count > 0) {
+      slot.name = item;
+      slot.count = (slot.count ?? 0) + count;
+    }
+    if (count === 0) {
+      const text = reason === 'slot' ? 'its slot is full or holds another item' : 'the container is full';
+      return { ok: false, code: 'conflict', reason: `put failed: Nothing moved: ${text}` };
+    }
+    return { ok: true, code: 'ok', data: {
+      count, asked, moved: [{ item, count }], ...containerData(params.into), ...(reason ? { reason } : {}),
+    } };
+  };
+  const takeAnswer = params => {
+    const slot = slotsInFurnace.find(row => row.label === 'output');
+    if (!slot.name || !(slot.count > 0)) {
+      return { ok: false, code: 'not_found', reason: 'take failed: Nothing moved: there are no such items' };
+    }
+    const count = Math.min(slot.count, take.count ?? slot.count);
+    const item = slot.name;
+    slot.count -= count;
+    if (slot.count === 0) {
+      delete slot.name;
+      delete slot.count;
+    }
+    return { ok: true, code: 'ok', data: {
+      count, moved: [{ item, count }], ...containerData(params.from), ...(take.reason ? { reason: take.reason } : {}),
+    } };
+  };
   let nextId = 1;
   return {
     calls,
@@ -24,6 +80,11 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
           // By default the Bot holds plenty of whatever it is asked to drop.
           return { ok: true, code: 'ok', data: { name: 'Alice', slots: inventory } };
         }
+        if (event.operation === 'container') {
+          return { ok: true, code: 'ok', data: containerData(event.params.target) };
+        }
+        if (event.operation === 'put') return putAnswer(event.params);
+        if (event.operation === 'take') return takeAnswer(event.params);
         const kind = {
           tp: 'tp', attack: 'attack', destroy: 'mining', move: 'move', jump: 'jump', use: 'use',
         }[event.operation];
@@ -163,6 +224,15 @@ test('every step is checked before anything runs', async () => {
     ['stop; wait 601', /step 2: wait: seconds must be 1-600/],
     ['stop; wait someday', /step 2: wait: seconds must be 1-600/],
     ['stop; wait 1 extra', /step 2: wait <seconds\|morning\|noon\|evening\|night>/],
+    ['smelt', /step 1: smelt needs an item type/],
+    ['smelt all', /step 1: smelt needs one item type, not all/],
+    ['smelt stack', /step 1: smelt needs one item type, not stack/],
+    ['smelt offhand', /step 1: smelt needs one item type, not offhand/],
+    ['smelt 3', /step 1: smelt needs an item type/],
+    ['smelt raw_iron 0', /step 1: smelt: invalid count 0/],
+    ['smelt raw_iron 65', /step 1: smelt: invalid count 65/],
+    ['smelt raw_iron 8 furnace', /step 1: smelt <item> \[count\] \[in furnace\|blast_furnace\|smoker\]/],
+    ['collect furnace', /step 1: collect \[from furnace\|blast_furnace\|smoker\]/],
     [' ; ', /no steps/],
     [Array(17).fill('stop').join(';'), /at most 16 steps/],
   ]) {
@@ -373,6 +443,271 @@ test('give hands over exactly the amount, or nothing', async () => {
   assert.deepEqual(ops(fake.calls).at(-1), ['drop', { selector: 'minecraft:oak_log', count: 1 }]);
 });
 
+test('smelt and collect forms and Japanese aliases parse and run', async () => {
+  for (const steps of [
+    'smelt raw_iron 8 in furnace; collect from furnace',
+    '焼いて raw_iron 8; 取り出して',
+  ]) {
+    const fake = fakeBot({
+      slots: [
+        { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+      ],
+      furnace: { output: { name: 'minecraft:iron_ingot', count: 8 } },
+    });
+    const run = startRun(source, { bot: 'Alice', steps }, fake.options);
+    assert.equal((await run.done).type, 'done', steps);
+    assert.deepEqual(ops(fake.calls), [
+      ['inventory', {}], ['container', { target: 'furnace' }],
+      ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+      ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
+      ['take', { selector: 'all', from: 'furnace' }],
+    ], steps);
+  }
+});
+
+test('smelt keeps the resolved furnace coordinates for both puts', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).slice(2), [
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
+  ]);
+});
+
+test('smelt uses one coal for eight items and six planks for eight items', async () => {
+  for (const [fuel, amount] of [['coal', 1], ['oak_planks', 6]]) {
+    const fake = fakeBot({ slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: `minecraft:${fuel}`, count: amount },
+    ] });
+    const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+    assert.equal((await run.done).type, 'done', fuel);
+    assert.deepEqual(ops(fake.calls).at(-1), [
+      'put', { selector: `minecraft:${fuel}`, count: amount, ...INTO, fuel: true },
+    ]);
+  }
+});
+
+test('fuel is planned for the input already in the slot plus the new count', async () => {
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 2 },
+    ],
+    furnace: { input: { name: 'minecraft:raw_iron', count: 3 } },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).at(-1), [
+    'put', { selector: 'minecraft:coal', count: 2, ...INTO, fuel: true },
+  ]);
+});
+
+test('crimson planks do not burn, so later oak planks are chosen', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 8 },
+    { slot: '2', name: 'minecraft:crimson_planks', count: 6 },
+    { slot: '3', name: 'minecraft:oak_planks', count: 6 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).at(-1), [
+    'put', { selector: 'minecraft:oak_planks', count: 6, ...INTO, fuel: true },
+  ]);
+});
+
+test('a log is not used as its own fuel', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:oak_log', count: 64 }, { slot: '2', name: 'minecraft:birch_log', count: 6 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt oak_log 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).at(-1), [
+    'put', { selector: 'minecraft:birch_log', count: 6, ...INTO, fuel: true },
+  ]);
+});
+
+test('enough fuel already in the furnace means no fuel is put', async () => {
+  const fake = fakeBot({
+    slots: [{ slot: '1', name: 'minecraft:raw_iron', count: 8 }],
+    furnace: { fuel: { name: 'minecraft:coal', count: 1 } },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['container', { target: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+  ]);
+});
+
+test('fuel already in the slot is topped up with the same type only', async () => {
+  let fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 24 }, { slot: '2', name: 'minecraft:charcoal', count: 5 },
+      { slot: '3', name: 'minecraft:coal', count: 5 },
+    ],
+    furnace: { fuel: { name: 'minecraft:charcoal', count: 1 } },
+  });
+  let run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 24' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).at(-1), [
+    'put', { selector: 'minecraft:charcoal', count: 2, ...INTO, fuel: true },
+  ]);
+
+  fake = fakeBot({
+    slots: [{ slot: '1', name: 'minecraft:raw_iron', count: 24 }, { slot: '2', name: 'minecraft:coal', count: 5 }],
+    furnace: { fuel: { name: 'minecraft:charcoal', count: 1 } },
+  });
+  run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 24' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /the fuel slot holds charcoal; carry more of it/);
+  assert.deepEqual(ops(fake.calls), [['inventory', {}], ['container', { target: 'furnace' }]]);
+});
+
+test('smelt with no fuel moves nothing', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:cobblestone', count: 64 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /no fuel for 8 raw_iron \(coal, charcoal, planks, logs\.\.\.\)/);
+  assert.deepEqual(ops(fake.calls), [['inventory', {}], ['container', { target: 'furnace' }]]);
+});
+
+test('smelt holding fewer than the count moves nothing', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 3 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /has 3 raw_iron, not 8/);
+  assert.deepEqual(ops(fake.calls), [['inventory', {}]]);
+});
+
+test('a busy furnace names what is in its input', async () => {
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+    ],
+    furnace: { input: { name: 'minecraft:cobblestone', count: 2 } },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /the furnace is busy with cobblestone/);
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['container', { target: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+  ]);
+});
+
+test('a partial input put fails without putting fuel', async () => {
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+    ],
+    putLimits: { input: 5 },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /only 5 of 8 went in \(slot\)/);
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['container', { target: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+  ]);
+});
+
+test('a partial fuel put fails after the input is in', async () => {
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:oak_planks', count: 6 },
+    ],
+    putLimits: { fuel: 5 },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /input in, but fuel: slot/);
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['container', { target: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:oak_planks', count: 6, ...INTO, fuel: true }],
+  ]);
+});
+
+test('smelt count defaults when in names the block', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 1 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron in smoker' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['container', { target: 'smoker' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 1, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
+  ]);
+});
+
+test('smelt accepts a blast furnace', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8 in blast_furnace' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['container', { target: 'blast_furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
+  ]);
+});
+
+test('collect takes the output and logs it, including a partial move reason', async () => {
+  let fake = fakeBot({ furnace: { output: { name: 'minecraft:iron_ingot', count: 3 } } });
+  let run = startRun(source, { bot: 'Alice', steps: 'collect' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [['take', { selector: 'all', from: 'furnace' }]]);
+  assert.ok(run.events.some(event => event.type === 'log'
+    && (event.message ?? event.text) === 'collected iron_ingot x3'));
+
+  fake = fakeBot({
+    furnace: { output: { name: 'minecraft:iron_ingot', count: 3 } },
+    take: { count: 2, reason: 'full' },
+  });
+  run = startRun(source, { bot: 'Alice', steps: 'collect from smoker' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [['take', { selector: 'all', from: 'smoker' }]]);
+  assert.ok(run.events.some(event => event.type === 'log'
+    && (event.message ?? event.text) === 'collected iron_ingot x2 (full)'));
+});
+
+test('collect with nothing in the output fails without taking anything', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'collect' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /nothing to collect/);
+  assert.deepEqual(ops(fake.calls), [['take', { selector: 'all', from: 'furnace' }]]);
+});
+
+test('unknown furnace kinds are refused while parsing, with the step number', async () => {
+  for (const [steps, message] of [
+    ['come; smelt raw_iron 8 in dropper', /step 2: smelt: unknown furnace kind dropper/],
+    ['come; collect from dropper', /step 2: collect: unknown furnace kind dropper/],
+  ]) {
+    const fake = fakeBot();
+    const run = startRun(source, { bot: 'Alice', steps }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'error');
+    assert.match(end.message, message);
+    assert.deepEqual(fake.calls, []);
+  }
+});
+
 test('an endless hit as the last step keeps the run until the attack is stopped', async () => {
   const fake = fakeBot({ ends: { attack: 'stopped' } });
   const run = startRun(source, { bot: 'Alice', steps: 'come; hit' }, fake.options);
@@ -380,6 +715,6 @@ test('an endless hit as the last step keeps the run until the attack is stopped'
   assert.deepEqual(ops(fake.calls), [['tp', { target: 'me' }], ['attack', { target: '@nearest', mode: 'continuous' }]]);
 });
 
-test('the built-in source fits the default script size limit with room to spare', () => {
-  assert.ok(Buffer.byteLength(source) < 16384);
+test('the built-in source fits half the hard source cap with room to spare', () => {
+  assert.ok(Buffer.byteLength(source) < 32768);
 });

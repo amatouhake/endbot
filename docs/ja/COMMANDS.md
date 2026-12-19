@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md 2c6f25207827aebd3fa614cc8991a9d83225ab64 -->
+<!-- source: docs/COMMANDS.md 04a58b0090b4f0f08f21681dd2e2a30f80396c88 -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -684,7 +684,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 ```text
 /bot <name> container [<container>]
 /bot <name> take <item|slot|all> [count] [from <container>]
-/bot <name> put <item|slot> [count] [into <container>] [fuel]
+/bot <name> put <item|slot> [count] [into <container>] [fuel|input]
 /bot <name> put all [into <container>]
 ```
 
@@ -716,7 +716,7 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - 1 つのコマンドで、コンテナを開き、アイテムを動かし、閉じます。Bot は歩きません。コンテナは 6 ブロック以内にあり、ほかのブロックに隠れていない必要があります。
 - 使えるのは、チェスト (ラージチェスト、トラップチェスト、銅のチェストも)、エンダーチェスト、樽、シュルカーボックス、ホッパー、ディスペンサー、ドロッパー、かまど、溶鉱炉、燻製器、醸造台です。かまど、溶鉱炉、燻製器は、燃えている状態 (`lit_furnace`、`lit_blast_furnace`、`lit_smoker`) でも同じように使えます。
 - かまど、溶鉱炉、燻製器のスロットは、表示の順に `1=input`、`2=fuel`、`3=output` です。醸造台は `1=ingredient`、`2..4=bottle 1..3`、`5=fuel` です。空のスロットも名前付きで表示されます。
-- そのブロックで精錬できるアイテムは `input` へ、燃料にしかならないアイテムは `fuel` へ入ります。原木のように両方に使えるものは `input` が優先です。最後に `fuel` を付けると燃料スロットに入れます。どちらにも使えないアイテムは拒否されます。精錬できるかどうかは BDS が送るレシピで決まります。
+- そのブロックで精錬できるアイテムは `input` へ、燃料にしかならないアイテムは `fuel` へ入ります。原木のように両方に使えるものは `input` が優先です。最後に `input` を付けると入力スロットに固定し、そのブロックで精錬できないアイテムは拒否されます。`fuel` を付けると燃料スロットに固定します。両方は同時に付けられません。範囲を付けるときもキーワードは末尾です。どちらにも使えないアイテムは拒否されます。精錬できるかどうかは BDS が送るレシピで決まります。
 - 醸造台では、ブレイズパウダーは `fuel` へ、ポーションとガラス瓶は空いている `bottle` へ 1 つずつ、それ以外は `ingredient` へ入ります。`fuel` を付けたときはブレイズパウダーだけです。
 - アイテムを入れるとき、違うアイテムが入っているスロットは上書きしません。入りきらなかったときも、一部だけ動いたときと同じように理由を付けて成功になります。
 - `take all` は、かまど、溶鉱炉、燻製器では `output` だけ、醸造台では 3 つの `bottle` だけを取り出します。`take <item>` はそのアイテムが入っているスロットから取り出し、`take <slot>` には `container` が表示した番号を使います。
@@ -1329,7 +1329,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice container [<x> <y> <z> | <block type> [within <area>] [except <area>]]
 /bot Alice take <item|slot> [count] [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
-/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]] [fuel]
+/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]] [fuel|input]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice craft <item> [count] [with <item>] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop

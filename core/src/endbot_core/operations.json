@@ -1030,6 +1030,10 @@
             "type": "boolean",
             "clause": "fuel"
           },
+          "input": {
+            "type": "boolean",
+            "clause": "input"
+          },
           "area": {
             "type": "area"
           }

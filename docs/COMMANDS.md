@@ -740,7 +740,7 @@ See what is in a chest, take items out and put items in.
 ```text
 /bot <name> container [<container>]
 /bot <name> take <item|slot|all> [count] [from <container>]
-/bot <name> put <item|slot|all> [count] [into <container>] [fuel]
+/bot <name> put <item|slot|all> [count] [into <container>] [fuel|input]
 ```
 
 `<container>` is one of:
@@ -778,8 +778,9 @@ Example:
   while the slots are empty.
 - Putting into a furnace, blast furnace or smoker routes the item: something that smelts in that block goes to
   `input`, something that only burns goes to `fuel`, and something that does both (such as a log) goes to `input`.
-  The trailing keyword `fuel` forces the fuel slot, as in `put oak_log 8 into furnace fuel`; with an area it stays at
-  the end (`put coal into furnace within 4 fuel`). Something that neither smelts there nor burns is refused.
+  The trailing keyword `input` forces the input slot and refuses an item that does not smelt there; `fuel` forces the
+  fuel slot, as in `put oak_log 8 into furnace fuel`; the two are not used together. With an area the keyword stays
+  at the end (`put coal into furnace within 4 fuel`). Something that neither smelts there nor burns is refused.
 - Putting into a brewing stand routes blaze powder to `fuel`; potions, splash potions, lingering potions and glass
   bottles to the first empty bottle slots, one each; and anything else to `ingredient`. `fuel` is valid there only for
   blaze powder. A slot that already holds a different item is not overwritten; what fits moves and the reply names why
@@ -1489,7 +1490,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice container [<x> <y> <z> | <block type> [within <area>] [except <area>]]
 /bot Alice take <item|slot> [count] [from <x> <y> <z> | from <block type> [within <area>]]
 /bot Alice take all [from <x> <y> <z> | from <block type> [within <area>]]
-/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]] [fuel]
+/bot Alice put <item|1-36> [count] [into <x> <y> <z> | into <block type> [within <area>]] [fuel|input]
 /bot Alice put all [into <x> <y> <z> | into <block type> [within <area>]]
 /bot Alice craft <item> [count] [with <item>] [at <x> <y> <z> | at crafting_table [within <area>]]
 /bot Alice stop

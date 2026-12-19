@@ -461,14 +461,15 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         "put",
         "put items into a container",
         ("put <item> [count] [into <container>]", "put <slot> [count] [into <container>]",
-         "put all [into <container>]", "put <item> [count] [into <container>] fuel"),
+         "put all [into <container>]", "put <item> [count] [into <container>] fuel",
+         "put <item> [count] [into <container>] input"),
         (
             "<container> is <x> <y> <z> or <block type> [within <area>]; without it, what the Bot looks at.",
             "Slots are 1-36, as for inventory. all includes the hotbar; armor and the offhand stay.",
             "The reply says what really moved; putting nothing is an error.",
             (
-                "Furnaces, blast furnaces, smokers and brewing stands route items by slot; fuel is the last word "
-                "and forces the fuel slot."
+                "Furnaces, blast furnaces, smokers and brewing stands route items by slot; in a furnace, blast "
+                "furnace or smoker, fuel or input is the last word and forces that slot."
             ),
         ),
     ),
@@ -953,7 +954,7 @@ def _targeted_action(name: str, operation: str, remaining: list[str]) -> BotComm
 CONTAINER_USAGE = "Use container [<x> <y> <z>|<block type> [within <area>] [except <area>]]"
 CONTAINER_MOVE_USAGES = {
     "take": "Use take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]]",
-    "put": "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel]",
+    "put": "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel|input]",
 }
 CONTAINER_WORDS = {"take": "from", "put": "into"}
 # The last slot of each side: a double chest, or the main inventory. The same limit as the runtime's.
@@ -976,13 +977,14 @@ def _container_target(tokens: list[str], area: dict | None, usage: str) -> dict[
 
 def _container_command(name: str, operation: str, remaining: list[str]) -> BotCommand:
     """`container [target]`, `take <what> [count] [from target]` and `put <what> [count] [into target]`."""
-    fuel = operation == "put" and bool(remaining) and remaining[-1].lower() == "fuel"
-    area, tokens = _take_area(remaining[:-1] if fuel else remaining)
+    route = operation == "put" and bool(remaining) and remaining[-1].lower() in {"fuel", "input"}
+    forced = remaining[-1].lower() if route else None
+    area, tokens = _take_area(remaining[:-1] if route else remaining)
     if operation == "container":
         return BotCommand(operation, name, _container_target(tokens, area, CONTAINER_USAGE))
     usage, word = CONTAINER_MOVE_USAGES[operation], CONTAINER_WORDS[operation]
     words = [token.lower() for token in tokens]
-    if "fuel" in words:
+    if "fuel" in words or "input" in words:
         raise CommandSyntaxError(usage)
     split = words.index(word) if word in words else len(words)
     what, where = words[:split], tokens[split + 1:]
@@ -998,7 +1000,7 @@ def _container_command(name: str, operation: str, remaining: list[str]) -> BotCo
         if not re.fullmatch(r"minecraft:[a-z0-9_./-]+", selector):
             raise CommandSyntaxError("Invalid item identifier")
     parameters = {**_container_target(where, area, usage), "selector": selector,
-                  **({"fuel": True} if fuel else {})}
+                  **({forced: True} if forced else {})}
     if len(what) == 2:
         if selector == "all":
             raise CommandSyntaxError("all does not accept a count")
@@ -2320,7 +2322,8 @@ class BotCommandService:
         if command.operation != "container":
             move = {"move": {"direction": command.operation, "selector": parameters["selector"],
                              **({"count": parameters["count"]} if "count" in parameters else {}),
-                             **({"fuel": True} if parameters.get("fuel") else {})}}
+                             **({"fuel": True} if parameters.get("fuel") else {}),
+                             **({"input": True} if parameters.get("input") else {})}}
         result = control.request("container", name=command.name, **clicked, blockName=block, **move)
         found, name, short = result["container"], result["name"], block.removeprefix("minecraft:")
         data = {"name": name, "slots": found["slots"],

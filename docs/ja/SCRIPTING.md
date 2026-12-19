@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md d637c1ac28eefdd4a17cda1eb4ba31db5f717bff -->
+<!-- source: docs/SCRIPTING.md 64dbbe9f31b9de5ea64b741eec9996b069cab3e2 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -270,7 +270,7 @@ Endbot にはあらかじめ入っているスクリプトがあります。一�
 - ブロックとアイテムの種類は必ず種類として扱います（`mine once` は照準先ではなく `once` という種類のブロックを掘ります）。名前空間のない名前には `minecraft:` が付きます。
 - `walk` は向きに `前` `後ろ` `左` `右` も使えます。`back` は移動の操作の `backward` になります。
 - `drop`、`give`、`smelt` が受け取るのは 1 種類のアイテムだけです。`all`、`stack`、スロット番号、防具のスロット名は断ります。
-- `smelt` は何かを動かす前に必要な数をすべて持っているか確かめます。燃料は 1 種類だけ、次の順で選びます。`coal` か `charcoal`（1 個で 8 個分）、`coal_block`（80）、`blaze_rod`（12）、各種 planks（1.5）、樹皮を剥いだものを含む各種 log または wood（1.5）、`stick`（0.5）、`bamboo`（0.25）。必要な個数は切り上げです。精錬する原木と同じ種類は燃料に使いません。燃料スロットに十分あれば足しません。少し入っているときは同じ種類しか重ねられないので、その種類で足りない分を足すか、何も動かさずに失敗します。
+- `smelt` は何かを動かす前に必要な数をすべて持っているか確かめます。燃料は 1 種類だけ、次の順で選びます。`coal` か `charcoal`（1 個で 8 個分）、`coal_block`（80）、`blaze_rod`（12）、燃える種類の planks（1.5）、樹皮を剥いだものを含む、燃える種類の log または wood（1.5）、`stick`（0.5）、`bamboo`（0.25）。クリムゾンとワープドの木材は燃料になりません。必要な個数は切り上げです。精錬する原木と同じ種類は燃料に使いません。入力スロットにすでに同じアイテムがあるときは、そこにある数と新たに入れる数を合わせて燃料を計画します。燃料スロットに十分あれば足しません。少し入っているときは同じ種類しか重ねられないので、その種類で足りない分を足すか、何も動かさずに失敗します。
 - どの 1 種類でも足りなければ、`smelt` は何も動かしません。入力スロットがふさがっているときや、入力か燃料が一部しか入らなかったときは失敗します。すでに動いたものはそのまま残ります。
 - `collect` は出力が空なら「nothing to collect」で失敗します。インベントリがいっぱいで一部しか移らなくても成功し、ログ行に理由を出します。
 - 精錬が進むのはかまどのチャンクが読み込まれている間だけです。プレイヤーかボットが近くにいて読み込まれている必要があります。
@@ -997,7 +997,7 @@ runtime に届かないと、後片付けができないことがあります。
 | `:container()` | x: coordinate, y: coordinate, z: coordinate | なし |
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
-| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, area: area, fuel: boolean |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, fuel: boolean, input: boolean, area: area |
 | `:craft()` | item: string | count: integer, with: string, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | なし | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -1024,7 +1024,7 @@ b:put("coal", {into = "furnace", fuel = true})
 
 - `data` には、`count` (動いた個数)、`asked`、`moved` (`{item, count}` の一覧)、`container`、`slots` (操作後のコンテナの中身) があります。残ったものがあれば `reason` が `missing`、`full`、`slot` (かまどや醸造台で、入れる先のスロットがいっぱいか、別のアイテムが入っている)、`refused`、`time`、`interrupted` (途中で終わった) のどれかになります。
 - 名前付きスロットの操作でも、`count` は動いたアイテムの個数です。かまど、溶鉱炉、燻製器、醸造台では `data.container` に `input` や `bottle 1` のようなスロット名が入り、`slots` には空のスロットも残ります。
-- かまど、溶鉱炉、燻製器では、精錬できるものは `input`、燃料だけのものは `fuel` へ入ります。強制するときは `fuel=true` です。`put` したアイテムがどちらにも使えなければ `code` は `refused`、理由はゲームのメッセージのまま返ります。醸造台では、ブレイズパウダーは `fuel`、ポーションやガラス瓶は空いている `bottle`、それ以外は `ingredient` です。
+- かまど、溶鉱炉、燻製器では、精錬できるものは `input`、燃料だけのものは `fuel` へ入ります。燃料スロットに固定するときは `fuel = true`、これらの入力スロットに固定するときは `input = true` です。どちらも `true` だけを受け付けるフラグで、`false` や同時指定はできません。`put` したアイテムがどちらにも使えなければ `code` は `refused`、理由はゲームのメッセージのまま返ります。醸造台では、ブレイズパウダーは `fuel`、ポーションやガラス瓶は空いている `bottle`、それ以外は `ingredient` です。
 - 1 つも動かなければ `ok=false` です。`code` は `not_found` (該当するアイテムがない)、`timeout`、`conflict` (空きがない、または BDS が拒否)、または `blocked` や `out_of_reach` のようにコンテナを使えなかった理由です。
 - Bot が続けていた入力は、`container opened` という理由で終わります。
 

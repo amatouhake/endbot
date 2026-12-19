@@ -9,6 +9,8 @@ const source = readFileSync(new URL('../core/src/endbot_core/builtin_scripts/cha
 
 const qualified = name => (String(name).includes(':') ? String(name) : `minecraft:${name}`);
 const bare = name => String(name ?? '').replace(/^minecraft:/, '');
+const INTO = { intoX: 1, intoY: 64, intoZ: 2 };
+
 const furnaceSlots = ({ input = null, fuel = null, output = null } = {}) => [
   { slot: '1', label: 'input', ...(input ?? {}) },
   { slot: '2', label: 'fuel', ...(fuel ?? {}) },
@@ -456,11 +458,23 @@ test('smelt and collect forms and Japanese aliases parse and run', async () => {
     assert.equal((await run.done).type, 'done', steps);
     assert.deepEqual(ops(fake.calls), [
       ['inventory', {}], ['container', { target: 'furnace' }],
-      ['put', { selector: 'minecraft:raw_iron', count: 8, into: 'furnace' }],
-      ['put', { selector: 'minecraft:coal', count: 1, into: 'furnace', fuel: true }],
+      ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+      ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
       ['take', { selector: 'all', from: 'furnace' }],
     ], steps);
   }
+});
+
+test('smelt keeps the resolved furnace coordinates for both puts', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).slice(2), [
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
+  ]);
 });
 
 test('smelt uses one coal for eight items and six planks for eight items', async () => {
@@ -471,9 +485,36 @@ test('smelt uses one coal for eight items and six planks for eight items', async
     const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
     assert.equal((await run.done).type, 'done', fuel);
     assert.deepEqual(ops(fake.calls).at(-1), [
-      'put', { selector: `minecraft:${fuel}`, count: amount, into: 'furnace', fuel: true },
+      'put', { selector: `minecraft:${fuel}`, count: amount, ...INTO, fuel: true },
     ]);
   }
+});
+
+test('fuel is planned for the input already in the slot plus the new count', async () => {
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 2 },
+    ],
+    furnace: { input: { name: 'minecraft:raw_iron', count: 3 } },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).at(-1), [
+    'put', { selector: 'minecraft:coal', count: 2, ...INTO, fuel: true },
+  ]);
+});
+
+test('crimson planks do not burn, so later oak planks are chosen', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:raw_iron', count: 8 },
+    { slot: '2', name: 'minecraft:crimson_planks', count: 6 },
+    { slot: '3', name: 'minecraft:oak_planks', count: 6 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).at(-1), [
+    'put', { selector: 'minecraft:oak_planks', count: 6, ...INTO, fuel: true },
+  ]);
 });
 
 test('a log is not used as its own fuel', async () => {
@@ -483,7 +524,7 @@ test('a log is not used as its own fuel', async () => {
   const run = startRun(source, { bot: 'Alice', steps: 'smelt oak_log 8' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls).at(-1), [
-    'put', { selector: 'minecraft:birch_log', count: 6, into: 'furnace', fuel: true },
+    'put', { selector: 'minecraft:birch_log', count: 6, ...INTO, fuel: true },
   ]);
 });
 
@@ -496,7 +537,7 @@ test('enough fuel already in the furnace means no fuel is put', async () => {
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
     ['inventory', {}], ['container', { target: 'furnace' }],
-    ['put', { selector: 'minecraft:raw_iron', count: 8, into: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
   ]);
 });
 
@@ -511,7 +552,7 @@ test('fuel already in the slot is topped up with the same type only', async () =
   let run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 24' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls).at(-1), [
-    'put', { selector: 'minecraft:charcoal', count: 2, into: 'furnace', fuel: true },
+    'put', { selector: 'minecraft:charcoal', count: 2, ...INTO, fuel: true },
   ]);
 
   fake = fakeBot({
@@ -560,7 +601,7 @@ test('a busy furnace names what is in its input', async () => {
   assert.match(end.message, /the furnace is busy with cobblestone/);
   assert.deepEqual(ops(fake.calls), [
     ['inventory', {}], ['container', { target: 'furnace' }],
-    ['put', { selector: 'minecraft:raw_iron', count: 8, into: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
   ]);
 });
 
@@ -577,7 +618,7 @@ test('a partial input put fails without putting fuel', async () => {
   assert.match(end.message, /only 5 of 8 went in \(slot\)/);
   assert.deepEqual(ops(fake.calls), [
     ['inventory', {}], ['container', { target: 'furnace' }],
-    ['put', { selector: 'minecraft:raw_iron', count: 8, into: 'furnace' }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
   ]);
 });
 
@@ -594,8 +635,8 @@ test('a partial fuel put fails after the input is in', async () => {
   assert.match(end.message, /input in, but fuel: slot/);
   assert.deepEqual(ops(fake.calls), [
     ['inventory', {}], ['container', { target: 'furnace' }],
-    ['put', { selector: 'minecraft:raw_iron', count: 8, into: 'furnace' }],
-    ['put', { selector: 'minecraft:oak_planks', count: 6, into: 'furnace', fuel: true }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:oak_planks', count: 6, ...INTO, fuel: true }],
   ]);
 });
 
@@ -607,8 +648,8 @@ test('smelt count defaults when in names the block', async () => {
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
     ['inventory', {}], ['container', { target: 'smoker' }],
-    ['put', { selector: 'minecraft:raw_iron', count: 1, into: 'smoker' }],
-    ['put', { selector: 'minecraft:coal', count: 1, into: 'smoker', fuel: true }],
+    ['put', { selector: 'minecraft:raw_iron', count: 1, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
   ]);
 });
 
@@ -620,8 +661,8 @@ test('smelt accepts a blast furnace', async () => {
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
     ['inventory', {}], ['container', { target: 'blast_furnace' }],
-    ['put', { selector: 'minecraft:raw_iron', count: 8, into: 'blast_furnace' }],
-    ['put', { selector: 'minecraft:coal', count: 1, into: 'blast_furnace', fuel: true }],
+    ['put', { selector: 'minecraft:raw_iron', count: 8, ...INTO, input: true }],
+    ['put', { selector: 'minecraft:coal', count: 1, ...INTO, fuel: true }],
   ]);
 });
 

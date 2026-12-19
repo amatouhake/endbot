@@ -99,8 +99,8 @@ JA: dict[str, str] = {
         "container [<x> <y> <z>|<block type> [within <area>] [except <area>]] を使用してください",
     "Use take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]]":
         "take <item>|<slot>|all [count] [from <x> <y> <z>|<block type> [within <area>]] を使用してください",
-    "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel]":
-        "put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel] を使用してください",
+    "Use put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel|input]":
+        "put <item>|<slot>|all [count] [into <x> <y> <z>|<block type> [within <area>]] [fuel|input] を使用してください",
     "An area needs a container's block type": "範囲はコンテナの種類と一緒に指定してください",
     "{operation} slots are 1 to {last}": "{operation} のスロットは1から{last}です",
     "Invalid item identifier": "アイテムIDが正しくありません",
@@ -114,7 +114,9 @@ JA: dict[str, str] = {
     "The container did not open": "コンテナが開きませんでした",
     "put all is not meaningful in this container": "このコンテナに put all は使えません",
     "This container has no fuel slot": "このコンテナに燃料スロットはありません",
+    "This container has no input slot": "このコンテナに入力スロットはありません",
     "The item is not a fuel": "そのアイテムは燃料ではありません",
+    "The item does not smelt in this block": "そのアイテムはこのブロックで精錬できません",
     "The item neither smelts in this block nor burns as fuel": (
         "そのアイテムはこのブロックで精錬できず、燃料にもなりません"
     ),
@@ -122,9 +124,12 @@ JA: dict[str, str] = {
     "In a furnace, blast furnace or smoker, all is only output; in a brewing stand, only the bottles.":
         "かまど、溶鉱炉、燻製器では all は出力だけ、醸造台ではボトルだけです。",
     (
-        "Furnaces, blast furnaces, smokers and brewing stands route items by slot; fuel is the last word "
-        "and forces the fuel slot."
-    ): "かまど、溶鉱炉、燻製器、醸造台ではアイテムに合うスロットに入ります。末尾の fuel で燃料スロットに固定します。",
+        "Furnaces, blast furnaces, smokers and brewing stands route items by slot; in a furnace, blast "
+        "furnace or smoker, fuel or input is the last word and forces that slot."
+    ): (
+        "かまど、溶鉱炉、燻製器、醸造台ではアイテムに合うスロットに入ります。"
+        "かまど、溶鉱炉、燻製器では末尾の fuel か input でそのスロットに固定します。"
+    ),
     "{block} at {position}: {items}": "{position} の {block}: {items}",
     "{block} at {position} is empty": "{position} の {block} は空です",
     "Nothing moved: {reason}": "何も動きませんでした: {reason}",

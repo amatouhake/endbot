@@ -278,7 +278,7 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | Skill | Also | What it does | Ends when |
 | --- | --- | --- | --- |
 | `stop` | `止まって` `止まれ` `止めて` | Stops the bot's continuing inputs | at once |
-| `come` | `来て` `こっち来て` | Teleports to whoever started the run (`tp me`) | it arrived |
+| `come` | `来て` `こっち来て` | Walks to whoever started the run; teleports only when it cannot walk there (too far, no path, search too large, terrain read timeout) | it arrived |
 | `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
 | `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best` | `count` blocks |
 | `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block in reach (default `furnace`) | both are in; smelting is not waited for |

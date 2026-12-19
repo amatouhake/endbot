@@ -295,7 +295,9 @@ export class BotLifecycle extends EventEmitter {
   navigate (name, parameters = {}) {
     const { profile, state } = this.#requireOnline(name)
     if (parameters.mode === 'prepare') {
-      if (state.session.usingContainer) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
+      if (state.session.usingContainer || state.session.hasOpenWindow()) {
+        throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
+      }
       if (state.session.vehicleStatus?.()) throw new Error('Bot is riding a vehicle; navigation requires walking')
     }
     const current = state.inputs.navigate(parameters)

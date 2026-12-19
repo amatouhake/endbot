@@ -9,6 +9,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { BotLifecycle } from '../src/lifecycle.js'
+import { BedrockSession } from '../src/protocol-session.js'
 import { ProfileStore } from '../src/profile-store.js'
 
 class FakeSession extends EventEmitter {
@@ -21,6 +22,7 @@ class FakeSession extends EventEmitter {
   swap (a, b) { this.exchange = [a, b]; return { slotA: a, slotB: b } }
   hold (item) { this.requestedItem = item; return { found: true, sourceSlot: 14, selectedHotbarSlot: 1 } }
   interactBlock (interaction) { this.interactions.push(interaction) }
+  hasOpenWindow () { return this.openWindow !== undefined }
   drop (options) { this.drops.push(options); return { droppedSlots: 1, droppedCount: 5, drops: [{ slot: '12', item: 'minecraft:stone', count: 5 }] } }
   setChunkRadius (radius) { this.radius = radius; this.serverChunkRadius = undefined }
   startMining (target) { this.mining = { state: 'active', ...target } }
@@ -59,6 +61,38 @@ function fixture (options = {}) {
     ...options
   })
   return { lifecycle, sessions }
+}
+
+function protocolFixture (t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-lifecycle-protocol-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const client = new EventEmitter()
+  client.status = 4
+  client.entityId = 7n
+  client.queue = () => {}
+  client.close = () => queueMicrotask(() => client.emit('close'))
+  client.disconnect = () => queueMicrotask(() => client.emit('close'))
+  let session
+  const lifecycle = new BotLifecycle({
+    store: new ProfileStore(directory),
+    sessionFactory: profile => {
+      session = new BedrockSession(profile, {
+        protocolLoader: async () => ({ createClient: () => client }),
+        ownerPrivateKeyPath: path.join(directory, 'owner-private.pem'),
+        ownerPublicKeyPath: path.join(directory, 'owner-public.pem'),
+        localAuthIssuer: 'endbot-test',
+        localAuthAudience: 'endstone-test',
+        serverHost: 'localhost',
+        serverPort: 19132,
+        gameVersion: '1.26.70',
+        connectTimeoutMs: 1000
+      })
+      return session
+    },
+    reconnect: { initialDelayMs: 5, maximumDelayMs: 10, maximumAttempts: 2, sessionReplacementDelayMs: 0 }
+  })
+  t.after(() => lifecycle.close())
+  return { lifecycle, client, session: () => session }
 }
 
 const turn = () => new Promise(resolve => setImmediate(resolve))
@@ -1057,6 +1091,29 @@ test('a Bot queued for login connects with the profile as it is at its turn', as
   assert.equal(sessions.length, 2)
   assert.equal(sessions[1].profile.chunkRadius, 16)
   await lifecycle.close()
+})
+
+test('an interact-opened window blocks navigation prepare until it closes', async t => {
+  const { lifecycle, client, session } = protocolFixture(t)
+  await lifecycle.spawn('Alice')
+  await until(() => session()?.client === client)
+  client.emit('start_game', {
+    entity_id: -5n,
+    player_position: { x: 0.5, y: 65.62, z: 0.5 },
+    rotation: { x: 0, z: 0 }
+  })
+  client.emit('spawn')
+  await until(() => lifecycle.status('Alice').connectionState === 'online')
+
+  lifecycle.interact('Alice', { blockPosition: [1, 64, 2], blockRuntimeId: 5, face: 2 })
+  client.emit('container_open', { window_id: 3, window_type: 'container' })
+  assert.equal(session().hasOpenWindow(), true)
+  assert.throws(() => lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 100 }), error => error.code === 'busy')
+
+  client.emit('container_close', { window_id: 3 })
+  assert.equal(session().hasOpenWindow(), false)
+  const prepared = lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 100 })
+  assert.equal(prepared.current, true)
 })
 
 test('navigation control allocates a job, routes it and rejects unsafe preparation', async () => {

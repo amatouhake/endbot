@@ -1733,3 +1733,17 @@ test('authoritative teleport, dimension change and death end navigation with run
   client.emit('set_health', { health: 0 })
   assert.deepEqual(inputs.snapshot().ended.goto, { job, reason: 'died' })
 })
+
+test('a container window opening mid-walk ends navigation', async t => {
+  const { session, client, inputs } = await navigationSession(t)
+  const job = startNavigation(inputs)
+  assert.equal(inputs.snapshot().navigation.phase, 'walking')
+
+  client.emit('container_open', { window_id: 4, window_type: 'container' })
+  assert.equal(session.hasOpenWindow(), true)
+  assert.equal(inputs.snapshot().navigation, undefined)
+  assert.deepEqual(inputs.snapshot().ended.goto, { job, reason: 'container opened' })
+
+  client.emit('container_close', { window_id: 4 })
+  assert.equal(session.hasOpenWindow(), false)
+})

@@ -740,6 +740,8 @@ export class BedrockSession extends EventEmitter {
 
   get usingContainer () { return this.containerVisit !== undefined }
 
+  hasOpenWindow () { return this.openWindow !== undefined }
+
   // Open a container, move items when `move` asks for it, and close it: one visit, like a player's.
   async visitContainer ({ blockPosition, blockRuntimeId, face, blockName, move }) {
     if (this.containerVisit) throw Object.assign(new Error('Bot is using a container'), { code: 'busy' })
@@ -1104,7 +1106,10 @@ export class BedrockSession extends EventEmitter {
       }
     })
     // After the handlers above, so that a visit and the inventory cache see the same packets.
-    this.#onPacket('container_open', packet => { this.openWindow = packet })
+    this.#onPacket('container_open', packet => {
+      this.openWindow = packet
+      this.inputs?.endNavigation('container opened')
+    })
     this.#onPacket('container_close', packet => {
       if (this.openWindow?.window_id === packet.window_id) this.openWindow = undefined
     })

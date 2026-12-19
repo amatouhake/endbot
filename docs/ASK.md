@@ -31,6 +31,14 @@ Japanese sentences work too:
 /botask Alice りんごを2個渡して
 ```
 
+Romaji counters and intervals such as `5ko`, `3kai` and `2byou` are read as numbers:
+
+```text
+/botask Alice tsuchi wo 5ko hotte
+/botask Alice ushi wo 3kai nagutte
+/botask Alice 2byou oki ni 3kai nagutte
+```
+
 The answer is always one of the built-in chain skills:
 
 | Skill | What the Bot does |
@@ -43,6 +51,11 @@ The answer is always one of the built-in chain skills:
 
 Only Bots you may control and that are online are choices. Another player's private Bot is not offered or added
 to the Bot choices sent to the language service.
+
+If the sentence names no Bot but is otherwise clear, the confirmation form can offer one button per Bot, up to
+three. An uncertain `hit` or `give` request needs a Bot name because its entity or item choices come from one
+Bot's surroundings or inventory. With more than three Bots, an uncertain request refuses instead of offering only
+some of them. The refusal names up to three Bots you may control.
 
 `/botask` does not read intentions beyond that shape. It does not run several steps, answer questions, chat, use
 coordinates, choose players as targets, or write a custom script. If the sentence is outside the five skills, use
@@ -65,8 +78,13 @@ The confirmation threshold is `[ask] confirm-below` (default `0.8`). The confide
 reported confidence and choice probabilities. It is **not yet calibrated**: `0.8` is a conservative starting point,
 not a measured "80% correct" probability.
 
-Refusals and service failures are chat lines in your game language. If a script named `chain` was saved before Endbot shipped its built-in `chain`, that stored script keeps the name and `/botask` refuses every request until the operator renames it; players see only that `/botask` is unavailable, and the endbotd log line says `code=chain_shadowed`. Rate limits apply: one request at a time and, by
-default, six requests per player per minute.
+Refusals and service failures are chat lines in your game language. When a request is accepted for
+interpretation, the line quotes the sentence so you can tell which attempt failed; formatting codes and control
+characters are removed, and a long sentence is shortened to 60 characters. If a script named `chain` was saved
+before Endbot shipped its built-in `chain`, that stored script keeps the name and `/botask` refuses every request
+until the operator renames it; players see only that `/botask` is unavailable, and the endbotd log line says
+`code=chain_shadowed`. Rate limits apply: one request at a time and, by default, six requests per player per
+minute.
 
 ## Enabling it (operator)
 

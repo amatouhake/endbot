@@ -40,6 +40,20 @@ UNITS: tuple[tuple[str, Role, int], ...] = (
     ("min", "every", 1200),
     ("分", "every", 1200),
     ("sec", "every", 20),
+    ("byou", "every", 20),
+    ("byo", "every", 20),
+    ("fun", "every", 1200),
+    ("pun", "every", 1200),
+    ("kai", "count", 1),
+    ("ko", "count", 1),
+    ("hon", "count", 1),
+    ("pon", "count", 1),
+    ("bon", "count", 1),
+    ("hiki", "count", 1),
+    ("piki", "count", 1),
+    ("biki", "count", 1),
+    ("tai", "count", 1),
+    ("mai", "count", 1),
     ("回", "count", 1),
     ("個", "count", 1),
     ("本", "count", 1),
@@ -51,6 +65,7 @@ UNITS: tuple[tuple[str, Role, int], ...] = (
     ("t", "every", 1),
     ("s", "every", 20),
 )
+UNITS_LONGEST_FIRST = tuple(sorted(UNITS, key=lambda entry: len(entry[0]), reverse=True))
 INTERVAL_MARKERS = ("おきに", "ごとに", "every")
 
 MINE_CANDIDATES: tuple[tuple[str, str], ...] = (
@@ -186,6 +201,7 @@ class Candidates:
 @dataclass(frozen=True)
 class Refusal:
     reason: str
+    bot: str | None = None
 
 
 @dataclass(frozen=True)
@@ -214,7 +230,7 @@ def _ascii_word_character(character: str) -> bool:
 
 
 def _unit_at(text: str, position: int) -> tuple[str, Role, int, int] | None:
-    for unit, role, multiplier in UNITS:
+    for unit, role, multiplier in UNITS_LONGEST_FIRST:
         end = position + len(unit)
         if text[position:end].lower() != unit:
             continue
@@ -245,7 +261,8 @@ def _numbers(text: str) -> tuple[NumberMention, ...]:
         while position < len(text) and text[position].isspace():
             position += 1
         found = _unit_at(text, position)
-        if found is None and digits_end < len(text) and _ascii_word_character(text[digits_end]):
+        if (found is None and digits_end < len(text) and _ascii_word_character(text[digits_end])
+                and not text[digits_end].isalpha()):
             continue
         value = int(match.group(0).translate(FULL_WIDTH))
         number_start = start
@@ -597,26 +614,46 @@ def _number_roles(extracted: Extracted, first: Answers, read: Mapping[str, _Read
     return counts, everys
 
 
-def _target(extracted: Extracted, skill: str, candidates: Sequence[tuple[str, str]], second: Answers | None,
-            second_read: Mapping[str, _ReadAnswer], overrides: Mapping[str, str]) -> tuple[str | None, str | None]:
+BOT_TARGET_REFUSALS = frozenset({"no_items", "no_matching_item", "no_entities", "no_matching_entity"})
+
+
+def _target_problem(skill: str, candidates: Sequence[tuple[str, str]] | None) -> str:
+    if skill == "give":
+        if candidates is not None and not _usable_candidates(skill, candidates):
+            return "no_items"
+        return "no_matching_item"
+    if skill == "hit":
+        if candidates is not None and not _usable_candidates(skill, candidates):
+            return "no_entities"
+        return "no_matching_entity"
+    return "no_target"
+
+
+def _target(extracted: Extracted, skill: str, candidates: Sequence[tuple[str, str]] | None,
+            second: Answers | None, second_read: Mapping[str, _ReadAnswer],
+            overrides: Mapping[str, str]) -> tuple[str | None, str | None]:
+    direct_candidates = () if candidates is None else candidates
+    problem = _target_problem(skill, candidates)
     if second is None:
-        target = _target_literal(skill, candidates, extracted)
+        target = _target_literal(skill, direct_candidates, extracted)
         if target is None:
-            return None, "no_target"
+            return None, problem
     else:
         answer = second_read["target"]
         selected = _selected(answer, overrides)
         if selected == "other":
-            return None, "no_target"
+            return None, problem
         if skill == "hit" and selected == "any":
+            if problem == "no_entities":
+                return None, problem
             return None, None
         if selected not in second.questions.target_keys:
             raise _BadAnswer
         target = second.questions.target_keys[selected]
     if target is None:
-        return None, "no_target" if skill in {"mine", "give"} else None
+        return None, problem if skill in {"mine", "give"} else None
     if not _valid_type(target) or (skill == "give" and target.lower() in NOT_ITEMS):
-        return None, "no_target"
+        return None, problem
     return target, None
 
 
@@ -632,7 +669,7 @@ def _contributions(first: Answers, read: Mapping[str, _ReadAnswer], second: Answ
 
 def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _ReadAnswer],
                 second: Answers | None, second_read: Mapping[str, _ReadAnswer],
-                overrides: Mapping[str, str], candidates: Sequence[tuple[str, str]]) -> _Built:
+                overrides: Mapping[str, str], candidates: Sequence[tuple[str, str]] | None) -> _Built:
     def finish(outcome: Plan | Refusal) -> _Built:
         answers = dict(first_read)
         if second is not None:
@@ -688,7 +725,8 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
         count = 1 if count is None else count
     target, problem = _target(extracted, skill, candidates, second, second_read, overrides)
     if problem is not None:
-        return finish(Refusal(problem))
+        refusal_bot = bot if problem in BOT_TARGET_REFUSALS else None
+        return finish(Refusal(problem, refusal_bot))
     if skill == "hit":
         parts = ["hit"]
         if target is not None:
@@ -706,6 +744,52 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
     contributions = _contributions(first, first_read, second, second_read, overrides)
     confidence = min(contributions.values())
     return finish(Plan(bot, skill, target, count, every, " ".join(parts), confidence))
+
+
+def _ranked_bot_keys(answer: _ReadAnswer, bot_keys: Mapping[str, str]) -> tuple[str, ...]:
+    order = {key: index for index, key in enumerate(bot_keys)}
+    return tuple(sorted(bot_keys, key=lambda key: (-_option_probability(answer, key), order[key])))
+
+
+def _unnamed_bot_outcome(extracted: Extracted, first: Answers, first_read: Mapping[str, _ReadAnswer],
+                         second: Answers | None, second_read: Mapping[str, _ReadAnswer],
+                         candidates: Sequence[tuple[str, str]] | None, built: _Built) -> Candidates | Refusal:
+    """Bot choices for an unnamed request, or the refusal that must precede them."""
+    answer = first_read["bot"]
+    if answer.choice == "other":
+        if not isinstance(built.outcome, Refusal) or built.outcome.reason != "no_bot":
+            return built.outcome
+        if first_read["skill"].choice in {"hit", "give"}:
+            return Refusal("no_bot")
+    elif isinstance(built.outcome, Refusal):
+        return built.outcome
+
+    base = built.outcome if isinstance(built.outcome, Plan) else None
+    if base is None:
+        first_key = next(iter(first.questions.bot_keys), None)
+        if first_key is None:
+            raise _BadAnswer
+        probe = _build_plan(extracted, first, first_read, second, second_read, {"bot": first_key}, candidates)
+        if isinstance(probe.outcome, Refusal):
+            return probe.outcome
+        base = probe.outcome
+
+    if len(extracted.bots) > 3:
+        return Refusal("no_bot")
+    if base.skill in {"hit", "give"}:
+        return Candidates((base,), answer.confidence)
+
+    plans = []
+    first_refusal = None
+    for key in _ranked_bot_keys(answer, first.questions.bot_keys)[:3]:
+        variant = _build_plan(extracted, first, first_read, second, second_read, {"bot": key}, candidates)
+        if isinstance(variant.outcome, Plan):
+            plans.append(variant.outcome)
+        elif first_refusal is None:
+            first_refusal = variant.outcome
+    if not plans:
+        return first_refusal or Refusal("no_bot")
+    return Candidates(tuple(plans), answer.confidence)
 
 
 def _second_if_valid(extracted: Extracted, skill: str, value: object) -> tuple[Answers, dict[str, _ReadAnswer]] | None:
@@ -728,7 +812,7 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
     """
     if extracted.refusal is not None:
         return Refusal(extracted.refusal)
-    target_candidates = () if candidates is None else tuple(candidates)
+    target_candidates = None if candidates is None else tuple(candidates)
     try:
         first = _coerce_answers(first_answers, first_questions(extracted, extracted.bots))
         _check_first(extracted, first)
@@ -741,6 +825,12 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
             second_pair = _second_if_valid(extracted, skill_answer.choice, second_answers)
         second, second_read = second_pair if second_pair is not None else (None, {})
         built = _build_plan(extracted, first, first_read, second, second_read, {}, target_candidates)
+        if extracted.bot is None and "bot" in first_read:
+            bot_answer = first_read["bot"]
+            if bot_answer.choice == "other" or bot_answer.confidence < threshold:
+                return _unnamed_bot_outcome(
+                    extracted, first, first_read, second, second_read, target_candidates, built
+                )
     except (KeyError, TypeError, ValueError, _BadAnswer):
         return Refusal("bad_answer")
     if isinstance(built.outcome, Refusal):

@@ -9,7 +9,14 @@ from typing import ClassVar
 from endbot_core import ask
 from endbot_core.forms import ActionScreen
 from endbot_core.principal import Principal
-from endbotd.ask_service import DECISION_LINES, PRECHECK_LINES, REFUSAL_LINES, AskService, _command_argv
+from endbotd.ask_service import (
+    DECISION_LINES,
+    PRECHECK_LINES,
+    REFUSAL_LINES,
+    AskService,
+    _command_argv,
+    _quoted_sentence,
+)
 from endbotd.decisions import DecisionsError
 from test_endbotd_service import OWNER, ServiceHarness
 from test_link import ALICE, FakePlayer, wait_for
@@ -26,15 +33,20 @@ def choice(question: dict, selected: str, confidence: float, probabilities: dict
     return {"type": "choice", "choice": selected, "probabilities": values, "confidence": confidence}
 
 
+def quoted_chat(sentence: str, reason: str) -> str:
+    return f'Endbot: "{_quoted_sentence(sentence)}": {reason}'
+
+
 class FakeDecisions:
     def __init__(self, skill="come", confidence=0.94, alternatives=None, target_key=None, block=None,
-                 first_answers=None):
+                 first_answers=None, bot_choice=None):
         self.skill = skill
         self.confidence = confidence
         self.alternatives = alternatives or {}
         self.target_key = target_key
         self.block = block
         self.first_answers = first_answers
+        self.bot_choice = bot_choice
         self.calls = []
 
     def decide(self, input_text, questions):
@@ -57,7 +69,8 @@ class FakeDecisions:
             "skill": choice(questions["skill"], self.skill, self.confidence, self.alternatives),
         }
         if "bot" in questions:
-            answers["bot"] = choice(questions["bot"], next(iter(questions["bot"]["criteria"])), 0.93)
+            selected = self.bot_choice or next(iter(questions["bot"]["criteria"]))
+            answers["bot"] = choice(questions["bot"], selected, 0.93)
         for key in questions:
             if key.startswith("n"):
                 answers[key] = choice(questions[key], "count", 0.92)
@@ -111,6 +124,11 @@ class CandidateWorld:
 
 
 IDENTITY = "00000000-0000-4000-8000-000000000001"
+IDENTITY2 = "00000000-0000-4000-8000-000000000002"
+
+
+def bot_profile(name, identity=IDENTITY):
+    return {"name": name, "identityId": identity, "connectionState": "online"}
 
 
 class DirectHarness:
@@ -201,7 +219,7 @@ class AskServicePrecheckTests(unittest.TestCase):
         self.assertTrue(harness.service.submit("Alice come", harness.principal))
         self.assertTrue(harness.finish())
         self.assertEqual(harness.deliveries[0], ("player-1", ["Endbot: Thinking..."], None))
-        self.assertEqual(harness.last_chat(), f"Endbot: {PRECHECK_LINES['no_online_bot']}")
+        self.assertEqual(harness.last_chat(), quoted_chat("Alice come", PRECHECK_LINES["no_online_bot"]))
         self.assertEqual(len(harness.deliveries), 2)
         self.assertEqual(harness.decisions.calls, [])
         self.assertEqual(harness.runs, [])
@@ -218,7 +236,7 @@ class AskServicePrecheckTests(unittest.TestCase):
         self.assertTrue(harness.service.submit("Alice come", harness.principal))
         self.assertTrue(harness.finish())
         self.assertEqual(harness.deliveries[0], ("player-1", ["Endbot: Thinking..."], None))
-        self.assertEqual(harness.last_chat(), f"Endbot: {PRECHECK_LINES['bot_list_unavailable']}")
+        self.assertEqual(harness.last_chat(), quoted_chat("Alice come", PRECHECK_LINES["bot_list_unavailable"]))
         self.assertEqual(len(harness.deliveries), 2)
         self.assertEqual(harness.decisions.calls, [])
         self.assertEqual(harness.runs, [])
@@ -305,6 +323,7 @@ class AskServiceOutcomeTests(unittest.TestCase):
         self.assertEqual(lines, [])
         self.assertIsInstance(view, ActionScreen)
         self.assertEqual(view.title, "Which did you mean?")
+        self.assertEqual(view.content, '"Alice come"')
         self.assertEqual(len(view.items), 3)
         first, second, cancel = view.items
         self.assertEqual(first.text, '/botscript run chain Alice "come"')
@@ -317,30 +336,75 @@ class AskServiceOutcomeTests(unittest.TestCase):
         self.assertTrue(harness.finish())
         self.assertIn("outcome=candidates", harness.logs[-1][1])
 
+    def test_an_unnamed_request_opens_one_button_per_bot(self):
+        bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
+        harness = self.harness(bots=bots, decisions=FakeDecisions(bot_choice="other"))
+        self.assertTrue(harness.service.submit("come", harness.principal))
+        self.assertTrue(wait_for(lambda: len(harness.deliveries) == 2, timeout=2))
+        _to, lines, view = harness.deliveries[1]
+        self.assertEqual(lines, [])
+        self.assertIsInstance(view, ActionScreen)
+        self.assertEqual(view.content, '"come"')
+        self.assertEqual([item.text for item in view.items], [
+            '/botscript run chain Alice "come"',
+            '/botscript run chain Bob "come"',
+            "Cancel",
+        ])
+        self.assertEqual(len(harness.decisions.calls), 1)
+
+    def test_unnamed_hit_and_give_with_other_refuse_with_bot_names_without_world_reads(self):
+        bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
+        for skill in ("hit", "give"):
+            with self.subTest(skill=skill):
+                decisions = FakeDecisions(skill=skill, bot_choice="other")
+                harness = self.harness(bots=bots, decisions=decisions)
+                sentence = f"{skill} something"
+                self.assertTrue(harness.service.submit(sentence, harness.principal))
+                self.assertTrue(harness.finish())
+                reason = REFUSAL_LINES["no_bot"].format(bots="Alice, Bob")
+                self.assertEqual(harness.last_chat(), quoted_chat(sentence, reason))
+                self.assertEqual((harness.control.calls, harness.world.inventory_calls), ([], []))
+                self.assertEqual(len(decisions.calls), 1)
+
+    def test_quoted_sentences_are_sanitized_and_capped(self):
+        self.assertEqual(_quoted_sentence("§cred\nnext\x07"), "rednext")
+        self.assertEqual(_quoted_sentence("x" * 61), "x" * 57 + "...")
+        self.assertEqual(len(_quoted_sentence("x" * 100)), 60)
+
+    def test_a_japanese_refusal_quotes_the_sentence_with_corner_brackets(self):
+        harness = self.harness(decisions=FakeDecisions(first_answers={}))
+        harness.principal = Principal("player", name="Owner", player_id="player-1", language="ja")
+        self.assertTrue(harness.service.submit("Alice come", harness.principal))
+        self.assertTrue(harness.finish())
+        self.assertEqual(harness.last_chat(), "Endbot: 「Alice come」: 回答を読み取れませんでした")
+
     def test_every_interpreter_refusal_reason_has_its_player_line(self):
         for reason, template in REFUSAL_LINES.items():
             with self.subTest(reason=reason):
                 harness = self.harness()
-                harness.service._interpret = lambda *_args, reason=reason: ask.Refusal(reason)
+                bot = "Alice" if "{bot}" in template else None
+                harness.service._interpret = lambda *_args, reason=reason, bot=bot: ask.Refusal(reason, bot=bot)
                 self.assertTrue(harness.service.submit("Alice come", harness.principal))
                 self.assertTrue(harness.finish())
-                self.assertEqual(harness.last_chat(), f"Endbot: {template}")
+                player_reason = template.format(bot="Alice", bots="Alice")
+                self.assertEqual(harness.last_chat(), quoted_chat("Alice come", player_reason))
                 self.assertEqual(harness.runs, [])
                 self.assertIn(f"code={reason} ", harness.logs[-1][1])
 
     def test_an_extraction_refusal_never_calls_the_api(self):
         harness = self.harness()
-        self.assertTrue(harness.service.submit("x" * 201, harness.principal))
+        sentence = "x" * 201
+        self.assertTrue(harness.service.submit(sentence, harness.principal))
         self.assertTrue(harness.finish())
         self.assertEqual(harness.decisions.calls, [])
-        self.assertEqual(harness.last_chat(), f"Endbot: {REFUSAL_LINES['too_long']}")
+        self.assertEqual(harness.last_chat(), quoted_chat(sentence, REFUSAL_LINES["too_long"]))
         self.assertIn("code=too_long ", harness.logs[-1][1])
 
     def test_a_malformed_decisions_answer_is_the_bad_answer_refusal(self):
         harness = self.harness(decisions=FakeDecisions(first_answers={}))
         self.assertTrue(harness.service.submit("Alice come", harness.principal))
         self.assertTrue(harness.finish())
-        self.assertEqual(harness.last_chat(), f"Endbot: {REFUSAL_LINES['bad_answer']}")
+        self.assertEqual(harness.last_chat(), quoted_chat("Alice come", REFUSAL_LINES["bad_answer"]))
         self.assertIn("code=bad_answer ", harness.logs[-1][1])
 
     def test_every_decisions_error_code_has_its_player_line(self):
@@ -358,7 +422,7 @@ class AskServiceOutcomeTests(unittest.TestCase):
                 harness = self.harness(decisions=FailingDecisions(code))
                 self.assertTrue(harness.service.submit("Alice come", harness.principal))
                 self.assertTrue(harness.finish())
-                self.assertEqual(harness.last_chat(), f"Endbot: {template}")
+                self.assertEqual(harness.last_chat(), quoted_chat("Alice come", template))
                 self.assertEqual(harness.runs, [])
                 self.assertIn(f"outcome=error skill=- confidence=0.00 code={code}", harness.logs[-1][1])
 
@@ -368,7 +432,7 @@ class AskServiceOutcomeTests(unittest.TestCase):
         harness.control.entities = [{"runtimeId": 1, "type": "minecraft:zombie"}]
         self.assertTrue(harness.service.submit("Alice hit", harness.principal))
         self.assertTrue(harness.finish())
-        self.assertEqual(harness.last_chat(), "Endbot: could not read the Bot's surroundings")
+        self.assertEqual(harness.last_chat(), quoted_chat("Alice hit", "could not read the Bot's surroundings"))
         self.assertEqual(harness.runs, [])
 
 
@@ -377,6 +441,50 @@ class AskServiceCandidateTests(unittest.TestCase):
         harness = DirectHarness(**kwargs)
         self.addCleanup(harness.close)
         return harness
+
+    def test_empty_inventory_and_surroundings_have_their_own_refusals(self):
+        cases = (
+            ("give", REFUSAL_LINES["no_items"].format(bot="Alice")),
+            ("hit", REFUSAL_LINES["no_entities"].format(bot="Alice")),
+        )
+        for skill, reason in cases:
+            with self.subTest(skill=skill):
+                harness = self.harness(decisions=FakeDecisions(skill=skill))
+                sentence = f"Alice {skill} something"
+                self.assertTrue(harness.service.submit(sentence, harness.principal))
+                self.assertTrue(harness.finish())
+                self.assertEqual(harness.last_chat(), quoted_chat(sentence, reason))
+                self.assertEqual(len(harness.decisions.calls), 1)
+
+    def test_target_other_has_the_matching_item_or_entity_refusal(self):
+        cases = (
+            ("give", REFUSAL_LINES["no_matching_item"].format(bot="Alice")),
+            ("hit", REFUSAL_LINES["no_matching_entity"].format(bot="Alice")),
+        )
+        for skill, reason in cases:
+            with self.subTest(skill=skill):
+                harness = self.harness(decisions=FakeDecisions(skill=skill, target_key="other"))
+                harness.world.slots = [{"name": "minecraft:apple"}]
+                harness.control.entities = [{"runtimeId": 1, "type": "minecraft:zombie"}]
+                sentence = f"Alice {skill} something"
+                self.assertTrue(harness.service.submit(sentence, harness.principal))
+                self.assertTrue(harness.finish())
+                self.assertEqual(harness.last_chat(), quoted_chat(sentence, reason))
+                self.assertEqual(len(harness.decisions.calls), 2)
+
+    def test_unnamed_mine_still_resolves_its_target_before_offering_bots(self):
+        bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
+        decisions = FakeDecisions(skill="mine", bot_choice="other")
+        harness = self.harness(bots=bots, decisions=decisions)
+        self.assertTrue(harness.service.submit("mine something", harness.principal))
+        self.assertTrue(wait_for(lambda: len(harness.deliveries) == 2, timeout=2))
+        view = harness.deliveries[1][2]
+        self.assertIsInstance(view, ActionScreen)
+        self.assertEqual(len(decisions.calls), 2)
+        self.assertEqual([item.text for item in view.items[:2]], [
+            f'/botscript run chain Alice "mine {ask.MINE_CANDIDATES[0][0]}"',
+            f'/botscript run chain Bob "mine {ask.MINE_CANDIDATES[0][0]}"',
+        ])
 
     def test_hit_collects_deduplicated_valid_nearby_types_without_entity_details(self):
         harness = self.harness(decisions=FakeDecisions(skill="hit"))
@@ -430,7 +538,7 @@ class AskServiceCandidateTests(unittest.TestCase):
         self.assertTrue(harness.finish())
         self.assertEqual(harness.world.inventory_calls, [])
         self.assertEqual(harness.runs, [])
-        self.assertEqual(harness.last_chat(), "Endbot: could not read the Bot's surroundings")
+        self.assertEqual(harness.last_chat(), quoted_chat("Alice give", "could not read the Bot's surroundings"))
 
     def test_mine_uses_the_fixed_block_list_without_world_or_runtime_reads(self):
         harness = self.harness(decisions=FakeDecisions(skill="mine"))
@@ -527,6 +635,7 @@ class EndbotAskLinkTests(ServiceHarness):
         view = self.views[0][1]
         self.assertIsInstance(view, ActionScreen)
         self.assertEqual(view.title, "Which did you mean?")
+        self.assertEqual(view.content, '"Alice come"')
         self.assertEqual([item.text for item in view.items], [
             '/botscript run chain Alice "come"',
             '/botscript run chain Alice "stop"',

@@ -17,7 +17,7 @@ from endbot_core.commands import (
 from endbot_core.events import render
 from endbot_core.i18n import JA, Text, language_setting, localize_error, resolve_language, tr
 from endbot_core.script_forms import TEMPLATES
-from endbotd.ask_service import DECISION_LINES, PRECHECK_LINES, REFUSAL_LINES
+from endbotd.ask_service import DECISION_LINES, PRECHECK_LINES, QUOTED_LINE, QUOTED_SENTENCE, REFUSAL_LINES
 from plain_service import PlainCommandService
 from test_command_service import FakeControl, FakeWorld
 
@@ -66,12 +66,15 @@ INDIRECT_TEMPLATES = (
     "the request could not be completed; try again later",
     "could not read the Bot's surroundings",
     "Which did you mean?",
+    QUOTED_LINE,
+    QUOTED_SENTENCE,
     "Running {command}",
 )
 
 # Bedrock's chat font lacks many symbols (arrows rendered as boxes). Japanese
-# text keeps to kana, kanji, ASCII and the ideographic comma and full stop.
-ALLOWED_RANGES = ((0x20, 0x7E), (0x3001, 0x3002), (0x3041, 0x309F), (0x30A0, 0x30FF), (0x4E00, 0x9FFF))
+# text keeps to kana, kanji, ASCII, corner brackets and the ideographic comma and full stop.
+ALLOWED_RANGES = ((0x20, 0x7E), (0x3001, 0x3002), (0x300C, 0x300D), (0x3041, 0x309F), (0x30A0, 0x30FF),
+                  (0x4E00, 0x9FFF))
 
 
 def _placeholders(text: str) -> set[str]:

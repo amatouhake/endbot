@@ -101,7 +101,9 @@ class ExtractionTests(unittest.TestCase):
     def test_every_digit_run_is_either_read_or_refused(self):
         # A digit that silently disappears can turn a counted attack into an endless one.
         for sentence in ("Alice,3回殴って", "Alice zombieを．5秒おきに殴って", "Alice hit zombie every .5 seconds",
-                         "Alice hit 3,5 times", "Alice 20 tick おきに 100 回殴って", "Alice mine 1.0 stone"):
+                         "Alice hit 3,5 times", "Alice 20 tick おきに 100 回殴って", "Alice mine 1.0 stone",
+                         "Alice tsuchi wo 5ko hotte", "Alice ushi wo 3kai naguttte",
+                         "Alice 2byou oki ni 3kai nagutte", "Alice mine 10blocks of stone"):
             with self.subTest(sentence=sentence):
                 extracted = ask.extract(sentence, ["Alice"])
                 digits = sum(character.isdigit() for character in sentence)
@@ -142,6 +144,33 @@ class ExtractionTests(unittest.TestCase):
                 extracted = ask.extract(sentence, ["Alice"])
                 self.assertEqual([(number.role, number.scaled_value) for number in extracted.numbers],
                                  [("count", 3), ("every", ticks)])
+
+    def test_romaji_units_are_extracted_and_a_longer_unit_wins(self):
+        cases = (
+            ("kai", "count", 1), ("ko", "count", 1), ("hon", "count", 1), ("pon", "count", 1),
+            ("bon", "count", 1), ("hiki", "count", 1), ("piki", "count", 1), ("biki", "count", 1),
+            ("tai", "count", 1), ("mai", "count", 1), ("byou", "every", 20), ("byo", "every", 20),
+            ("fun", "every", 1200), ("pun", "every", 1200),
+        )
+        for unit, role, multiplier in cases:
+            with self.subTest(unit=unit):
+                extracted = ask.extract(f"Alice 2{unit} hotte", ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                                  for number in extracted.numbers], [(2, unit, role, multiplier)])
+        extracted = ask.extract("Alice tsuchi wo 5ko hotte", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(5, "ko", "count")])
+        extracted = ask.extract("Alice 2byou oki ni hotte", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                          for number in extracted.numbers], [(2, "byou", "every", 20)])
+
+    def test_a_digit_run_starting_a_word_is_a_bare_number_before_ascii_letters(self):
+        extracted = ask.extract("Alice mine 10blocks of stone", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(10, None, None)])
+        for sentence in ("Bot2 come", "a1b come"):
+            with self.subTest(sentence=sentence):
+                self.assertEqual(ask.extract(sentence, ["Alice", "Bot2"]).numbers, ())
 
 
 class QuestionShapeTests(unittest.TestCase):
@@ -366,13 +395,14 @@ class RefusalTests(unittest.TestCase):
             target_questions = ask.target_questions(skill, target[0], extracted)
             self.assertIsNotNone(target_questions)
             second = target_response(target_questions, target[1])
-        return ask.interpret(extracted, first, second, threshold=0.5)
+        return ask.interpret(extracted, first, second, threshold=0.5,
+                             candidates=target[0] if target is not None else ())
 
     def test_scope_skill_bot_and_target_refusals_are_stable_keys(self):
         cases = (
             ("what time is it", ["Alice"], "stop", {"scope": 0.2}, "out_of_scope"),
             ("Alice please dance", ["Alice"], "other", {}, "no_skill"),
-            ("come here", ["Alice", "Bob"], "come", {"bot": "other"}, "no_bot"),
+            ("come here", ["Alice", "Bob", "Cara", "Dan"], "come", {"bot": "other"}, "no_bot"),
         )
         for sentence, bots, skill, kwargs, reason in cases:
             with self.subTest(reason=reason):
@@ -393,10 +423,27 @@ class RefusalTests(unittest.TestCase):
         self.assertIsInstance(result, ask.Refusal)
         self.assertEqual(result.reason, "ambiguous_count")
 
-    def test_target_other_is_no_target(self):
-        result = self.interpreted("Alice 何かを殴って", ["Alice"], "hit", target=([], "other"))
-        self.assertIsInstance(result, ask.Refusal)
-        self.assertEqual(result.reason, "no_target")
+    def test_empty_hit_and_give_candidate_sets_say_what_is_missing(self):
+        cases = (
+            ("Alice 何かを殴って", "hit", "no_entities"),
+            ("Alice りんごちょうだい", "give", "no_items"),
+        )
+        for sentence, skill, reason in cases:
+            with self.subTest(skill=skill):
+                result = self.interpreted(sentence, ["Alice"], skill)
+                self.assertEqual(result, ask.Refusal(reason, bot="Alice"))
+
+    def test_unmatched_targets_split_the_reason_by_skill(self):
+        cases = (
+            ("hit", (("minecraft:zombie", "Zombie"),), "no_matching_entity", "Alice"),
+            ("give", (("minecraft:bread", "Bread"),), "no_matching_item", "Alice"),
+            ("mine", (("stone", "Stone"),), "no_target", None),
+        )
+        for skill, candidates, reason, bot in cases:
+            with self.subTest(skill=skill):
+                result = self.interpreted(f"Alice {skill} something", ["Alice"], skill,
+                                          target=(list(candidates), "other"))
+                self.assertEqual(result, ask.Refusal(reason, bot=bot))
 
     def test_a_negative_count_is_not_reinterpreted_as_positive(self):
         result = self.interpreted("Alice hit zombie -5 times", ["Alice"], "hit")
@@ -435,6 +482,47 @@ class RefusalTests(unittest.TestCase):
 
 
 class CandidateAndSafetyTests(unittest.TestCase):
+    def test_an_unnamed_come_or_stop_offers_each_bot_when_the_model_answers_other(self):
+        for sentence, skill in (("come", "come"), ("stop", "stop")):
+            with self.subTest(skill=skill):
+                bots = ["Alice", "Bob"]
+                extracted = ask.extract(sentence, bots)
+                questions = ask.first_questions(extracted, bots)
+                first = first_response(questions, skill, bot="other")
+                result = ask.interpret(extracted, first, None, threshold=0.5)
+                self.assertIsInstance(result, ask.Candidates)
+                self.assertEqual([plan.bot for plan in result.plans], bots)
+                self.assertEqual([plan.skill for plan in result.plans], [skill, skill])
+                self.assertEqual(result.confidence, 0.93)
+
+    def test_unnamed_bot_candidates_follow_probabilities_then_bot_order(self):
+        bots = ["Alice", "Bob", "Cara"]
+        extracted = ask.extract("come", bots)
+        questions = ask.first_questions(extracted, bots)
+        first = first_response(questions, "come", bot="other")
+        first["answers"]["bot"]["probabilities"] = {"b01": 0.4, "b02": 0.5, "b03": 0.4, "other": 0.93}
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([plan.bot for plan in result.plans], ["Bob", "Alice", "Cara"])
+
+    def test_unnamed_hit_and_give_with_other_still_need_a_named_bot(self):
+        for skill in ("hit", "give"):
+            with self.subTest(skill=skill):
+                bots = ["Alice", "Bob"]
+                extracted = ask.extract(f"{skill} something", bots)
+                questions = ask.first_questions(extracted, bots)
+                first = first_response(questions, skill, bot="other")
+                result = ask.interpret(extracted, first, None, threshold=0.5, candidates=())
+                self.assertEqual(result, ask.Refusal("no_bot"))
+
+    def test_an_unnamed_choice_with_more_than_three_bots_is_refused(self):
+        bots = ["Alice", "Bob", "Cara", "Dan"]
+        extracted = ask.extract("come", bots)
+        questions = ask.first_questions(extracted, bots)
+        first = first_response(questions, "come", bot="other")
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertEqual(result, ask.Refusal("no_bot"))
+
     def test_low_confidence_returns_the_best_and_two_bot_alternatives(self):
         extracted = ask.extract("come here", ["A", "B", "C"])
         questions = ask.first_questions(extracted, ["A", "B", "C"])

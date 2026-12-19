@@ -6,8 +6,8 @@ map a template to a translation with the same ``{placeholders}``.
 
 Only text shown to players is translated. Command keywords and syntax
 (``move``, ``for <ticks>``...), the server console and logs stay English.
-Translations must use glyphs the Bedrock chat font has: kana, kanji, ASCII
-and the ideographic comma/full stop. Symbols such as arrows render as boxes.
+Translations must use glyphs the Bedrock chat font has: kana, kanji, ASCII,
+corner brackets and the ideographic comma/full stop. Symbols such as arrows render as boxes.
 """
 
 from __future__ import annotations
@@ -1590,8 +1590,12 @@ JA.update({
     "I could not find a stop, come, hit, mine or give action; use /botscript run chain or plain /bot commands":
         "stop、come、hit、mine、give の動作を見つけられませんでした。"
         "/botscript run chain か、通常の /bot コマンドを使ってください",
-    "I could not tell which Bot you mean": "どの Bot かわかりませんでした",
-    "I could not tell what the target is": "対象がわかりませんでした",
+    "which Bot? Name one: {bots}": "どの Bot ですか? 名前を指定してください: {bots}",
+    "{bot} has nothing to give": "{bot} は渡せるアイテムを持っていません",
+    "{bot} has no item like that": "{bot} はそのようなアイテムを持っていません",
+    "nothing {bot} can hit is nearby": "近くに {bot} が殴れるものはありません",
+    "nothing like that is near {bot}": "そのようなものは {bot} の近くにありません",
+    "I could not tell which block to mine": "どのブロックを掘るかわかりませんでした",
     "the sentence has more than one count": "文に個数が2つ以上あります",
     "the sentence has more than one interval": "文に間隔が2つ以上あります",
     "an interval needs a hit count": "間隔には hit の回数が必要です",
@@ -1611,6 +1615,8 @@ JA.update({
     "the request could not be completed; try again later": "要求を完了できませんでした。後で試してください",
     "could not read the Bot's surroundings": "Bot の周囲を読み取れませんでした",
     "Which did you mean?": "どれのことですか?",
+    "\"{sentence}\": {reason}": "「{sentence}」: {reason}",
+    "\"{sentence}\"": "「{sentence}」",
     "Running {command}": "{command} を実行します",
 })
 CATALOGS: dict[str, dict[str, str]] = {"ja": JA}

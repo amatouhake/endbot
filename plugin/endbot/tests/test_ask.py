@@ -343,6 +343,7 @@ class ExtractionTests(unittest.TestCase):
             ("second", 40),
             ("minutes", 2400),
             ("minute", 2400),
+            ("mins", 2400),
             ("min", 2400),
             ("分", 2400),
         )
@@ -352,6 +353,33 @@ class ExtractionTests(unittest.TestCase):
                 extracted = ask.extract(sentence, ["Alice"])
                 self.assertEqual([(number.role, number.scaled_value) for number in extracted.numbers],
                                  [("count", 3), ("every", ticks)])
+
+    def test_half_minutes_are_extracted_as_whole_seconds_covering_the_half_suffix(self):
+        cases = (
+            ("Alice 1分半待って", "1分半", 90, "分"),
+            ("Alice ippun han matte", "ippun han", 90, "pun"),
+            ("Alice ippunhan matte", "ippunhan", 90, "pun"),
+        )
+        for sentence, surface, value, unit in cases:
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertIsNone(extracted.refusal)
+                self.assertEqual(len(extracted.numbers), 1)
+                number = extracted.numbers[0]
+                self.assertEqual((number.value, number.unit, number.role, number.multiplier, number.half),
+                                 (value, unit, "every", 20, True))
+                self.assertEqual(sentence[number.position:number.end], surface)
+
+    def test_half_seconds_are_an_extraction_invalid_number_without_truncation(self):
+        for sentence, surface in (("Alice 5秒半待って", "5秒半"), ("Alice gobyou han matte", "gobyou han")):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual(extracted.refusal, "invalid_number")
+                self.assertEqual(len(extracted.numbers), 1)
+                number = extracted.numbers[0]
+                self.assertEqual((number.value, number.multiplier, number.half), (5, 20, True))
+                self.assertEqual(sentence[number.position:number.end], surface)
+                self.assertEqual(ask.interpret(extracted, {}, {}, threshold=0.5), ask.Refusal("invalid_number"))
 
     def test_romaji_units_are_extracted_and_a_longer_unit_wins(self):
         cases = (
@@ -686,6 +714,7 @@ class SuccessfulInterpretationTests(unittest.TestCase):
             ("Alice 前に5秒歩いて", "forward", None, "walk forward 5"),
             ("Alice mae ni 5byou aruite", "forward", None, "walk forward 5"),
             ("Alice walk back 2 seconds", "back", None, "walk back 2"),
+            ("Alice walk forward 3 secs", "forward", None, "walk forward 3"),
             ("Alice walk left", "left", None, "walk left"),
             ("Alice walk right 10s", "right", None, "walk right 10"),
             ("Alice walk forward 5", "forward", {"n1": "every"}, "walk forward 5"),
@@ -728,8 +757,11 @@ class SuccessfulInterpretationTests(unittest.TestCase):
         cases = (
             ("Alice 30秒待って", "wait 30"),
             ("Alice 2分待って", "wait 120"),
+            ("Alice 1分半待って", "wait 90"),
+            ("Alice ippun han matte", "wait 90"),
             ("Alice 2fun matte", "wait 120"),
             ("Alice wait 5 seconds", "wait 5"),
+            ("Alice wait 5 mins", "wait 300"),
             ("Alice wait 10 minutes", "wait 600"),
         )
         for sentence, step in cases:
@@ -1173,6 +1205,71 @@ class CandidateAndSafetyTests(unittest.TestCase):
                 self.assertIsNotNone(ask.target_questions(skill, candidates, extracted))
         repeated = ask.extract("Alice hit zombie zombie", ["Alice"])
         self.assertIsNone(ask.target_questions("hit", (("zombie", "Zombie"),), repeated))
+
+    def test_multi_word_inventory_literals_resolve_the_longest_item_name(self):
+        apples = (("minecraft:apple", "Apple"), ("minecraft:golden_apple", "Golden Apple"))
+        for skill in ("drop", "hold", "give"):
+            sentence = f"Alice {skill} a golden apple"
+            with self.subTest(skill=skill):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertIsNone(ask.target_questions(skill, apples, extracted))
+                questions = ask.first_questions(extracted, ["Alice"])
+                first = first_response(questions, skill)
+                plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=apples)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.target, plan.step),
+                                 ("minecraft:golden_apple", f"{skill} minecraft:golden_apple"))
+
+    def test_a_single_word_inventory_literal_still_matches_the_short_item_name(self):
+        apples = (("minecraft:apple", "Apple"), ("minecraft:golden_apple", "Golden Apple"))
+        extracted = ask.extract("Alice drop an apple", ["Alice"])
+        self.assertIsNone(ask.target_questions("drop", apples, extracted))
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "drop")
+        plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=apples)
+        self.assertIsInstance(plan, ask.Plan)
+        self.assertEqual((plan.target, plan.step), ("minecraft:apple", "drop minecraft:apple"))
+
+    def test_multi_word_inventory_literals_are_joined(self):
+        cases = (
+            ("oak log", "minecraft:oak_log", "Oak Log"),
+            ("raw iron", "minecraft:raw_iron", "Raw Iron"),
+        )
+        for spoken, type_id, description in cases:
+            with self.subTest(type_id=type_id):
+                candidates = ((type_id, description),)
+                extracted = ask.extract(f"Alice drop the {spoken}", ["Alice"])
+                self.assertIsNone(ask.target_questions("drop", candidates, extracted))
+                questions = ask.first_questions(extracted, ["Alice"])
+                first = first_response(questions, "drop")
+                plan = ask.interpret(extracted, first, None, threshold=0.5, candidates=candidates)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.target, plan.step), (type_id, f"drop {type_id}"))
+
+    def test_a_longer_unavailable_item_name_does_not_fall_back_to_its_shortened_form(self):
+        candidates = (("minecraft:apple", "Apple"),)
+        extracted = ask.extract("Alice drop a golden apple", ["Alice"])
+        target_questions = ask.target_questions("drop", candidates, extracted)
+        self.assertIsNotNone(target_questions)
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "drop")
+        second = target_response(target_questions, "other")
+        refusal = ask.interpret(extracted, first, second, threshold=0.5, candidates=candidates)
+        self.assertIsInstance(refusal, ask.Refusal)
+        self.assertEqual(refusal.reason, "no_matching_item")
+
+    def test_a_partial_longer_item_phrase_does_not_resolve_directly(self):
+        candidates = (("minecraft:golden_apple", "Golden Apple"),)
+        extracted = ask.extract("Alice drop golden apple pie", ["Alice"])
+        self.assertIsNotNone(ask.target_questions("drop", candidates, extracted))
+
+    def test_overlapping_multi_word_literal_matches_do_not_skip_the_target_question(self):
+        candidates = (("minecraft:golden_apple", "Golden Apple"), ("minecraft:apple_pie", "Apple Pie"))
+        extracted = ask.extract("Alice drop golden apple pie", ["Alice"])
+        target_questions = ask.target_questions("drop", candidates, extracted)
+        self.assertIsNotNone(target_questions)
+        self.assertIn("minecraft:golden_apple", target_questions.target_keys.values())
+        self.assertIn("minecraft:apple_pie", target_questions.target_keys.values())
 
     def test_literal_candidate_matches_ignore_only_the_minecraft_namespace(self):
         for word, candidate in (("zombie", "minecraft:zombie"), ("minecraft:zombie", "zombie")):

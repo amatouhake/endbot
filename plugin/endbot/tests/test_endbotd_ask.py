@@ -576,6 +576,22 @@ class AskServiceCandidateTests(unittest.TestCase):
                 self.assertEqual(list(target["criteria"].values())[:2], ["minecraft:apple", "minecraft:stone"])
                 self.assertEqual(harness.runs[0][0], ["run", "chain", f'Alice "{skill} minecraft:apple"'])
 
+    def test_multi_word_inventory_literals_resolve_without_a_target_decision(self):
+        for skill in ("give", "hold", "drop"):
+            with self.subTest(skill=skill):
+                harness = self.harness(decisions=FakeDecisions(skill=skill))
+                harness.world.slots = [
+                    {"name": "minecraft:apple"},
+                    {"name": "minecraft:golden_apple"},
+                ]
+                self.assertTrue(harness.service.submit(f"Alice {skill} a golden apple", harness.principal))
+                self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+                self.assertEqual(len(harness.decisions.calls), 1)
+                self.assertEqual(
+                    harness.runs[0][0],
+                    ["run", "chain", f'Alice "{skill} minecraft:golden_apple"'],
+                )
+
     def test_walk_and_wait_use_second_round_questions_without_world_reads(self):
         cases = (
             ("walk", "Alice walk", {"direction": "back"}, "direction", "walk back"),

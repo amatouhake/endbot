@@ -41,6 +41,7 @@ from endbotd import __version__
 from endbotd.ask_service import AskService
 from endbotd.authority import Authority
 from endbotd.config import EndbotdConfig
+from endbotd.goto import GotoManager
 from endbotd.journal import RunJournal
 from endbotd.occurrences import DEFAULT_MAX_WATCHED_BLOCKS, MAX_WATCHED_BLOCKS, OccurrenceHub
 from endbotd.runtime_kinds import RuntimeKinds
@@ -204,6 +205,13 @@ class EndbotService:
         )
         # Every job a command starts is recorded there, for the job.finished event kind.
         self.commands.jobs = self.runtime_kinds
+        # Composite navigation orchestration uses the unwrapped control client: script ownership is recorded
+        # only by the public prepare call that came through OwnedInputs, never by the manager's internal modes.
+        self.goto = GotoManager(
+            self._runtime_control, world, jobs=self.runtime_kinds,
+            publish=lambda event: self.runner.publish(event), log=self._log,
+        )
+        self.commands.goto = self.goto
         try:
             scripts = ScriptStore(stores / "scripts.json", script_config, load_builtins())
         except (ValueError, OSError, KeyError) as error:
@@ -430,8 +438,9 @@ class EndbotService:
             self.web_link.stop()
         if self.web_server is not None:
             self.web_server.stop()
-        # Cleanup (stopping scripts, Group work and mining) still reaches the runtime.
+        # Cleanup (stopping scripts, Group work, mining and navigation) still reaches the runtime.
         self.runner.close(timeout=CLOSE_SECONDS)
+        self.goto.close()
         # A clean stop leaves only runs whose input cleanup did not finish for the next start.
         self.journal.write([run for run in self._journal_runs() if run["channels"]], final=True)
         self.link.stop()

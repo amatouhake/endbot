@@ -8,7 +8,7 @@ is the baseline: no occurrence. After that, a Bot that becomes ``online`` raises
 profile) raises ``bot.offline``, with the new state (or ``removed``) as reason.
 
 ``job.finished`` covers every job a Bot keeps doing after its command returns:
-``move``, ``jump``, ``attack``, ``use``, ``interact``, ``tp`` and ``mining``.
+``move``, ``jump``, ``attack``, ``use``, ``interact``, ``tp``, ``goto`` and ``mining``.
 A mining job reports its own end as a ``job.ended`` Event, which becomes the
 occurrence. The others end inside the runtime, which also has no push channel,
 so the command service tells this monitor about each start (``started``) and
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable
 
 from endbot_core.control import RuntimeControlError, bot_profiles
@@ -44,6 +45,8 @@ JOB_KIND = "job.finished"
 COMMANDED_ENDS = frozenset({"stopped", "replaced", "mining started", "container opened"})
 # job.ended names the operation; both mining operations are one mining job to a script.
 JOB_KINDS = {"destroy": "mining", "destroy continuous": "mining"}
+# Reasons only endbotd's navigation orchestrator knows and only after the runtime accepted that finish.
+DETAILED_GOTO_REASONS = frozenset({"arrived", "no_path", "node_limit", "too_far", "read timeout", "stuck"})
 
 
 class RuntimeKinds:
@@ -67,6 +70,9 @@ class RuntimeKinds:
         # (identityId, job kind) -> (Bot name, job id, when it was last known to be running). One job per Bot and
         # kind: a newer one replaces it in the runtime too.
         self._jobs: dict[tuple[str, str], tuple[str, int, float]] = {}
+        # (identityId, job kind, job id) -> endbotd's detailed finish reason. Runtime status remains the
+        # end witness; this only annotates reasons its smaller finish vocabulary cannot represent.
+        self._outcomes = OrderedDict()
 
     def start(self) -> RuntimeKinds:
         self._thread = threading.Thread(target=self._loop, name="endbotd-runtime-kinds", daemon=True)
@@ -171,6 +177,9 @@ class RuntimeKinds:
         if isinstance(identity, str) and identity and type(job) is int:
             with self._lock:
                 self._jobs[(identity, kind)] = (name, job, time.perf_counter())
+                # Runtime job numbering can restart with the runtime process; a new job must never inherit
+                # the detailed outcome of an old job that happened to reuse its id.
+                self._outcomes.pop((identity, kind, job), None)
 
     def superseding(self, name: str, kind: str, status) -> None:
         """Before a command that takes the channel of a recorded job: read how that job stands, so one that has
@@ -190,14 +199,30 @@ class RuntimeKinds:
             pass  # The command that follows reports what is wrong with the Bot.
 
     def finished(self, identity: str, kind: str, job: int, reason: str) -> None:
-        """endbotd ended this job itself. Called before it stops the job in the runtime, so the stop is not
-        taken for a command's. A job that is no longer the recorded one has reported its own end."""
+        """endbotd ended this job itself. Stops are recorded before their runtime request so they are not
+        taken for a command's; navigation finishes are recorded after the runtime accepts them. A job that
+        is no longer the recorded one raises no duplicate occurrence, though its runtime-confirmed detail
+        can still be kept for a later wait."""
         with self._lock:
+            if kind == "goto" and reason in DETAILED_GOTO_REASONS:
+                # The caller records this only after the runtime accepted that exact finish. The monitor may
+                # already have observed the same runtime end and removed the active-job entry in a race, but
+                # the detail is still needed by a later job:wait.
+                key = (identity, kind, job)
+                self._outcomes[key] = reason
+                self._outcomes.move_to_end(key)
+                while len(self._outcomes) > 1024:
+                    self._outcomes.popitem(last=False)
             entry = self._jobs.get((identity, kind))
             if entry is None or entry[1] != job:
                 return
             del self._jobs[(identity, kind)]
         self._raise(entry[0], kind, reason, entry[2])
+
+    def outcome(self, identity: str, kind: str, job: int) -> str | None:
+        """endbotd's detailed finish reason for one runtime-confirmed ended job, when it has one."""
+        with self._lock:
+            return self._outcomes.get((identity, kind, job))
 
     def finish(self, name: str, kind: str, reason: str) -> None:
         """A job that is not sampled here (mining) ended in a way its job.ended Event does not report."""
@@ -255,6 +280,7 @@ class RuntimeKinds:
                 return "arrived"
             return None if online else "disconnected"
         running = (inputs.get("movementJob") if kind == "move"
+                   else (inputs.get("navigation") or {}).get("job") if kind == "goto"
                    else ((inputs.get("actions") or {}).get(kind) or {}).get("job"))
         if running == job:
             return None
@@ -270,7 +296,10 @@ class RuntimeKinds:
                 del self._jobs[key]
 
     def _raise(self, name: str, kind: str, reason: str, since: float | None) -> None:
-        if reason in COMMANDED_ENDS:
+        # ``stopped`` and ``replaced`` are commanded ends for every job. For goto, the interaction-matrix causes
+        # are real terminal outcomes (and the starter is not necessarily the controller who mined or opened the
+        # container); older primitive-input policy still treats them as effects of the command that caused them.
+        if reason in {"stopped", "replaced"} or (kind != "goto" and reason in COMMANDED_ENDS):
             return
         item = {"kind": JOB_KIND, "bot": name, "job": kind, "reason": reason}
         if since is not None:

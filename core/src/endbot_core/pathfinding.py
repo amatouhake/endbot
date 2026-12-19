@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import heapq
+import math
 from dataclasses import dataclass
 from itertools import count
 
@@ -17,6 +18,30 @@ STEP_UP_COST = 10
 DROP_COST = 2
 
 _HORIZONTAL = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+# Authoritative positions can land one or a few floating-point ulps below an exact block top. Treat only
+# that noise as the top; genuinely lower fractional positions (slabs, farmland or a fall) keep their lower cell.
+BLOCK_TOP_EPSILON = 1e-6
+
+
+def standing_cell(feet) -> list[int]:
+    """The integer lower-body cell for an authoritative feet position.
+
+    Horizontal coordinates use ordinary cell containment (``floor``). The vertical coordinate uses
+    ``floor(y + BLOCK_TOP_EPSILON)`` so a position infinitesimally below an exact block top still names
+    the cell above that block, while a real fractional feet height names the cell the feet are in.
+    """
+    if not isinstance(feet, (list, tuple)) or len(feet) != 3:
+        raise ValueError("feet must be three coordinates")
+    if any(isinstance(value, bool) for value in feet):
+        raise ValueError("feet must be numeric coordinates")
+    try:
+        x, y, z = (float(value) for value in feet)
+    except (TypeError, ValueError):
+        raise ValueError("feet must be numeric coordinates") from None
+    if not all(math.isfinite(value) for value in (x, y, z)):
+        raise ValueError("feet must be finite coordinates")
+    return [math.floor(x), math.floor(y + BLOCK_TOP_EPSILON), math.floor(z)]
 
 
 @dataclass(frozen=True)
@@ -201,6 +226,7 @@ def simplify(path: tuple[tuple[int, int, int], ...]) -> tuple[tuple[int, int, in
 
 
 __all__ = [
+    "BLOCK_TOP_EPSILON",
     "HAZARD",
     "LIQUID",
     "OPEN",
@@ -210,4 +236,5 @@ __all__ = [
     "Terrain",
     "find_path",
     "simplify",
+    "standing_cell",
 ]

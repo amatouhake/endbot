@@ -155,7 +155,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(actions["Stop everything"], forms.Run((("Alice", "stop"),)))
         self.assertEqual(
             [item.text for item in at(screen, "Movement...").items],
-            ["Move...", "Jump...", "Sprint / sneak...", "Back to Bot"],
+            ["Move...", "Go to...", "Jump...", "Sprint / sneak...", "Back to Bot"],
         )
         self.assertEqual(actions["Reconnect"], forms.Run((("Alice", "reconnect"),)))
         confirm = actions["Despawn..."].screen
@@ -313,6 +313,9 @@ class ScreenTests(unittest.TestCase):
             (("Movement...", "Move..."), (0, ""), ("Alice", "move", "forward")),
             (("Movement...", "Move..."), (1, " 40 "), ("Alice", "move", "backward", "for", "40")),
             (("Movement...", "Move..."), (4, ""), ("Alice", "move", "stop")),
+            (("Movement...", "Go to..."), (0, ""), ("Alice", "goto", "Steve")),
+            (("Movement...", "Go to..."), (1, ""), ("Alice", "goto", "'Some Name'")),
+            (("Movement...", "Go to..."), (2, " 10 ~ -3 "), ("Alice", "goto", "10", "~", "-3")),
             (("Movement...", "Jump...", "continuous..."), ("", ""), ("Alice", "jump", "continuous")),
             (("Movement...", "Jump...", "continuous..."), ("100", ""), ("Alice", "jump", "continuous", "for", "100")),
             (("Movement...", "Jump...", "continuous..."), ("", "3"), ("Alice", "jump", "continuous", "count", "3")),

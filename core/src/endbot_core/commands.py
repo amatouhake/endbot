@@ -351,6 +351,17 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("move forward|backward|left|right|stop", "move forward|backward|left|right for <ticks>"),
         ("Movement acts as held input; stop halts it. for stops it after that many ticks.",),
     ),
+    "goto": HelpTopic(
+        "goto",
+        "walk to a player or fixed coordinates",
+        ("goto <player>", "goto <x> <y> <z>"),
+        (
+            "The destination is fixed when the command is accepted; goto does not follow a moving player.",
+            "~ coordinates are relative to the command source.",
+            "Walking is limited to 64 blocks horizontally and 24 vertically; stop or another movement cancels it.",
+            "A riding, sneaking or container-using Bot must leave that state first.",
+        ),
+    ),
     "look": HelpTopic(
         "look",
         "turn a Bot's head",
@@ -696,7 +707,7 @@ def _with_area(command: BotCommand, area: dict) -> BotCommand:
 
 HELP_PAGES: tuple[tuple[str, ...], ...] = (
     ("spawn", "resume", "reconnect", "despawn", "status", "teleport"),
-    ("move", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
+    ("move", "goto", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
     ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put", "craft",
      "radius", "rename", "forget", "visibility", "owner"),
     ("entities", "entity", "target", "block", "blocks", "dismount"),
@@ -1409,6 +1420,14 @@ def parse_command(arguments: list[str]) -> BotCommand:
         return BotCommand(operation, name, {"visibility": remaining[0].lower()})
     if operation == "tp":
         return _teleport(name, remaining)
+    if operation == "goto":
+        if len(remaining) == 1:
+            return BotCommand("goto", name, {"target": remaining[0]})
+        if len(remaining) == 3:
+            coordinates, unused = _position(remaining)
+            assert not unused
+            return BotCommand("goto", name, coordinates)
+        raise CommandSyntaxError("Use goto <player> or goto <x> <y> <z>")
     if operation == "move" and remaining and remaining[0].lower() in {"forward", "backward", "left", "right", "stop"}:
         direction = remaining[0].lower()
         if len(remaining) == 1:
@@ -2073,6 +2092,10 @@ class BotCommandService:
                             self.jobs.finished(identity, channel, job, cause)
                         if channel == "move":
                             self.control.request("move", name=name, direction="stop")
+                        elif channel == "goto":
+                            self.control.request(
+                                "navigate", name=name, expectedIdentityId=identity, mode="stop", job=job,
+                            )
                         else:
                             self.control.request("action", name=name, action=channel, mode="stop")
                     notices.append(Event(source, "job.ended", {"bot": name, "job": channel, "reason": reason(cause),
@@ -2788,6 +2811,34 @@ class BotCommandService:
                 if self.jobs is not None:
                     self.jobs.started(status["name"], status["identityId"], "tp", arrived + 1)
             return say("teleported to {location}", status["name"], location=location)
+        if command.operation == "goto":
+            if self.world is None:
+                raise ValueError("Bot is not present in the world")
+            manager = getattr(self, "goto", None)
+            if manager is None:
+                raise LocalizedError("goto is unavailable because endbotd navigation orchestration is not running")
+            status = control.request("status", name=command.name)
+            if self.jobs is not None:
+                self.jobs.superseding(status["name"], "goto", lambda: status)
+            capabilities = control.request("capabilities")
+            if capabilities.get("navigation") is not True:
+                raise LocalizedError("goto requires the matching updated Endbot runtime")
+            resolved = self.world.resolve_goto(status["identityId"], command.parameters, sender)
+            result = control.request(
+                "navigate", name=command.name, expectedIdentityId=status["identityId"],
+                mode="prepare", timeoutTicks=3600,
+            )
+            job = self.input_job(result, "goto")
+            if result.get("current") is not True or type(job) is not int:
+                raise RuntimeError("navigation preparation was not acknowledged")
+            started.update(name=result["name"], identityId=result["identityId"],
+                           job={"kind": "goto", "id": job})
+            if self.jobs is not None:
+                self.jobs.started(result["name"], result["identityId"], "goto", job)
+            self._own_input(result["identityId"], "goto", result["name"], job, sender)
+            manager.start(name=result["name"], identity=result["identityId"], job=job,
+                          resolved=resolved, source=as_job(sender))
+            return say("walking; see status for the result", result["name"])
         if command.operation == "radius":
             result = control.request("radius", name=command.name, **command.parameters)
             data = {"name": result["name"], "chunkRadius": result["chunkRadius"],
@@ -3346,10 +3397,12 @@ class BotCommandService:
 
     @staticmethod
     def input_job(status, channel):
-        """The id of the job ``channel`` (move or an action) is running in a runtime status, or None."""
+        """The id of the job ``channel`` (goto, move or an action) is running in a runtime status, or None."""
         inputs = status.get("inputs") or {}
         if channel == "move":
             return inputs.get("movementJob")
+        if channel == "goto":
+            return (inputs.get("navigation") or {}).get("job")
         return ((inputs.get("actions") or {}).get(channel) or {}).get("job")
 
     @staticmethod

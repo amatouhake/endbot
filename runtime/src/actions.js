@@ -13,7 +13,7 @@ const ACTIONS = new Set(['jump', 'attack', 'use', 'interact'])
 const TARGETED_ACTIONS = new Set(['attack', 'interact'])
 const DIRECTIONS = new Set(['forward', 'backward', 'left', 'right'])
 // Every continuing-input channel, in the order core/src/endbot_core/operations.json lists them.
-export const INPUT_CHANNELS = ['move', 'jump', 'attack', 'use', 'interact', 'sprint', 'sneak', 'mine']
+export const INPUT_CHANNELS = ['goto', 'move', 'jump', 'attack', 'use', 'interact', 'sprint', 'sneak', 'mine']
 export const CONTROLLER_LEASE_TICKS = 200
 
 // One controller lease for the whole runtime. Heartbeats arm and renew it

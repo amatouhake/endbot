@@ -132,6 +132,67 @@ class OwnedInputRetryTests(unittest.TestCase):
         self.assertEqual(inputs.retry_stopping(), 2)
         self.assertEqual(inputs.owned("run1"), [])
 
+    def test_goto_cleanup_stops_only_its_recorded_navigation_job(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "goto", "name": "Alice", "loopId": 7},
+        ])
+        self.assertEqual(inputs.cleanup("run1"), [])
+        self.assertEqual(raw.calls[-1][:2], (
+            "navigate", {"name": "Alice", "expectedIdentityId": IDENTITY, "mode": "stop", "job": 7},
+        ))
+
+    def test_a_scripted_goto_prepare_owns_its_allocated_navigation_job(self):
+        class PrepareControl(Control):
+            def request(self, method, **params):
+                result = super().request(method, **params)
+                if method == "navigate":
+                    result["inputs"] = {"navigation": {"job": 7, "phase": "preparing"}}
+                return result
+
+        inputs = OwnedInputs(PrepareControl())
+        with inputs.scope("run1", lambda: None):
+            inputs.request("navigate", name="Alice", mode="prepare", timeoutTicks=3600)
+        self.assertEqual(inputs.owned("run1"), [
+            {"identityId": IDENTITY, "channel": "goto", "name": "Alice", "loopId": 7},
+        ])
+
+    def test_an_unacknowledged_goto_prepare_is_not_owned_as_an_unconditional_stop(self):
+        class LostPrepare(Control):
+            def request(self, method, **params):
+                if method == "navigate":
+                    raise RuntimeControlError("unavailable", "the answer was lost")
+                return super().request(method, **params)
+
+        inputs = OwnedInputs(LostPrepare())
+        with inputs.scope("run1", lambda: None), self.assertRaises(RuntimeControlError):
+            inputs.request("navigate", name="Alice", mode="prepare", timeoutTicks=3600)
+        self.assertEqual(inputs.owned("run1"), [])
+
+    def test_cleanup_ends_goto_before_primitive_inputs(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": None},
+            {"identityId": IDENTITY, "channel": "jump", "name": "Alice", "loopId": None},
+            {"identityId": IDENTITY, "channel": "goto", "name": "Alice", "loopId": 7},
+        ])
+        self.assertEqual(inputs.cleanup("run1"), [])
+        self.assertEqual([method for method, _, _ in raw.calls], ["navigate", "move", "action"])
+
+    def test_directional_movement_disowns_goto_while_move_stop_does_not_own_movement(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "goto", "name": "Alice", "loopId": 7},
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": None},
+        ])
+        with inputs.scope("run2", lambda: None):
+            inputs.request("move", name="Alice", direction="forward")
+        self.assertEqual(inputs.owned("run1"), [])
+        self.assertEqual([item["channel"] for item in inputs.owned("run2")], ["move"])
+
     def test_retry_stopping_is_bounded_to_eight_entries(self):
         raw = Control()
         inputs = OwnedInputs(raw)

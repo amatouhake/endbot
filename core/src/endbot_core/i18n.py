@@ -535,6 +535,16 @@ JA: dict[str, str] = {
     "Movement acts as held input; stop halts it. for stops it after that many ticks.": (
         "移動は押しっぱなしの入力として続き、stop で止まります。for を付けるとその tick 数で止まります。"
     ),
+    "walk to a player or fixed coordinates": "プレイヤーか固定の座標まで歩く",
+    "The destination is fixed when the command is accepted; goto does not follow a moving player.": (
+        "行き先はコマンドを受け付けたときに決まります。動いているプレイヤーを追いかけ続けることはありません。"
+    ),
+    "Walking is limited to 64 blocks horizontally and 24 vertically; stop or another movement cancels it.": (
+        "水平に64ブロック、垂直に24ブロックまで歩けます。stop かほかの移動で中止できます。"
+    ),
+    "A riding, sneaking or container-using Bot must leave that state first.": (
+        "乗り物に乗っている、スニークしている、コンテナを使っている Bot は、先にその状態を終わらせてください。"
+    ),
     "turn a Bot's head": "Bot の向きを変える",
     "look at turns toward world coordinates.": "look at はワールド座標の方を向きます。",
     "make a Bot jump": "Bot をジャンプさせる",
@@ -821,6 +831,7 @@ JA: dict[str, str] = {
     "move accepts forward|backward|left|right [for <ticks>], or stop": (
         "move に使えるのは forward|backward|left|right [for <ticks>] か stop です"
     ),
+    "Use goto <player> or goto <x> <y> <z>": "goto <player> か goto <x> <y> <z> の形で指定してください",
     "Hotbar slot must be an integer from 1 to 9": "ホットバーのスロットは 1 から 9 の整数で指定してください",
     "Hotbar slot must be from 1 to 9": "ホットバーのスロットは 1 から 9 で指定してください",
     "radius accepts an integer from 2 to 32, or default": "radius に使えるのは 2 から 32 の整数か default です",
@@ -864,6 +875,7 @@ JA: dict[str, str] = {
     "at the world spawn": "ワールドのスポーン地点",
     "where it last was": "前回の場所",
     "teleported to {location}": "{location} にテレポートしました",
+    "walking; see status for the result": "歩いています。結果は status で確認できます",
     " for {ticks} ticks": " ({ticks} tick の間)",
     " until {blocks} blocks": " ({blocks} ブロックまで)",
     "destroy continuous started{duration}{count}; destroy stop to cancel": (
@@ -938,6 +950,18 @@ JA: dict[str, str] = {
     ),
     "duration elapsed": "指定の時間が終わりました",
     "block count reached": "指定のブロック数に達しました",
+    "arrived": "到着しました",
+    "the destination is too far to walk (at most 64 blocks horizontally and 24 vertically)": (
+        "行き先は歩いて行ける範囲を超えています (水平64ブロック、垂直24ブロックまで)"
+    ),
+    "no safe walking path was found": "安全に歩ける道が見つかりませんでした",
+    "the walking path search grew too large": "歩行経路の探索が大きくなりすぎました",
+    "the terrain could not be read in time": "地形を時間内に読み取れませんでした",
+    "the Bot could not make progress": "Bot は進めなくなりました",
+    "the walk timed out": "歩行が時間切れになりました",
+    "canceled by mining": "採掘で中止",
+    "canceled because a container opened": "コンテナが開かれたため中止",
+    "canceled because the Bot disconnected": "Bot が切断されたため中止",
     "ended": "終了",
     "{command} stopped: {reason}": "{command} が止まりました: {reason}",
     "destroy is waiting: no {block} it can break within 6 blocks; move the Bot closer":
@@ -969,6 +993,13 @@ JA: dict[str, str] = {
     "feet must be finite coordinates": "足元の座標は有限な数値である必要があります",
     "goto needs exactly one target or coordinates": "goto には target か coordinates のどちらか 1 つだけが必要です",
     "terrain reads are unavailable": "地形読み取りを利用できません",
+    "goto requires the matching updated Endbot runtime": "goto には対応する新しい Endbot runtime が必要です",
+    "goto is unavailable because endbotd navigation orchestration is not running": (
+        "endbotd の歩行経路制御が動いていないため goto を利用できません"
+    ),
+    "navigation preparation was not acknowledged": "歩行開始の準備を runtime が確認しませんでした",
+    "Bot is riding a vehicle; navigation requires walking": "Bot は乗車中です。歩行には降りる必要があります",
+    "Bot is sneaking; navigation requires walking": "Bot はスニーク中です。歩行にはスニークを止める必要があります",
     "Player {name} is not online": "プレイヤー {name} はオンラインではありません",
     "Player {name} is in another dimension": "プレイヤー {name} は別のディメンションにいます",
     "Endstone rejected the teleport": "Endstone がテレポートを拒否しました",
@@ -1010,6 +1041,7 @@ JA: dict[str, str] = {
     "Stop everything": "すべて止める (stop)",
     "Movement...": "移動...",
     "Move...": "歩く (move)...",
+    "Go to...": "行き先へ歩く (goto)...",
     "Jump...": "ジャンプ (jump)...",
     "Sprint / sneak...": "スプリント / スニーク...",
     "Look...": "向きを変える (look)...",
@@ -1091,6 +1123,7 @@ JA: dict[str, str] = {
     "coordinates below": "下の座標",
     "x y z (coordinates only; ~ is relative to you)": "x y z (座標のときだけ。~ は自分からの相対)",
     "Teleport": "テレポート",
+    "Go": "歩く",
     "Hotbar slot": "ホットバーのスロット",
     "Select": "選ぶ",
     "one item": "1 個",

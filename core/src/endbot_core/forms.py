@@ -299,6 +299,7 @@ def bot_screen(
                 category(
                     "movement",
                     Button(label("Move..."), Show(move_modal(name, lang))),
+                    Button(label("Go to..."), Show(goto_modal(name, tuple(p for p in players if p != name), lang))),
                     Button(label("Jump..."), Show(action_screen(name, "jump", lang))),
                     Button(label("Sprint / sneak..."), Show(flags_modal(name, lang))),
                 ),
@@ -799,6 +800,31 @@ def move_modal(name: str, lang: str = "en") -> ModalScreen:
         (Dropdown(tr(lang, "direction"), DIRECTIONS), TextInput(tr(lang, FOR_FIELD, ticks=TICKS), "", "")),
         build,
         tr(lang, "Run"),
+    )
+
+
+def goto_modal(name: str, players: tuple[str, ...], lang: str = "en") -> ModalScreen:
+    """``/bot <name> goto <player>`` or ``goto <x> <y> <z>``; the destination is fixed at acceptance."""
+    options = (*players, TELEPORT_COORDINATES)
+
+    def build(values):
+        destination_value, target = values
+        if isinstance(destination_value, bool) or not isinstance(destination_value, int | float) \
+                or destination_value != int(destination_value) or not 0 <= int(destination_value) < len(options):
+            raise FormResponseError("the form response was not understood")
+        index = int(destination_value)
+        if index == len(players):
+            return ((name, "goto", *_coordinates(_text(target))),)
+        return ((name, "goto", shlex.quote(players[index])),)
+
+    return ModalScreen(
+        f"{name}: goto",
+        (
+            Dropdown(tr(lang, "Destination"), (*players, tr(lang, TELEPORT_COORDINATES))),
+            TextInput(tr(lang, "x y z (coordinates only; ~ is relative to you)"), "~ ~ ~"),
+        ),
+        build,
+        tr(lang, "Go"),
     )
 
 

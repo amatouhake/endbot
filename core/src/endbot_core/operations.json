@@ -360,6 +360,44 @@
         "prefix": []
       }
     ],
+    "goto": [
+      {
+        "positional": [
+          [
+            "target",
+            {
+              "type": "player"
+            }
+          ]
+        ],
+        "options": {},
+        "prefix": []
+      },
+      {
+        "positional": [
+          [
+            "x",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "y",
+            {
+              "type": "coordinate"
+            }
+          ],
+          [
+            "z",
+            {
+              "type": "coordinate"
+            }
+          ]
+        ],
+        "options": {},
+        "prefix": []
+      }
+    ],
     "look": [
       {
         "positional": [
@@ -1284,6 +1322,7 @@
     "owner": "act.bot",
     "tp": "act.bot",
     "move": "act.bot",
+    "goto": "act.bot",
     "look": "act.bot",
     "swap": "act.bot",
     "hold": "act.bot",
@@ -1509,6 +1548,7 @@
             "use",
             "interact",
             "tp",
+            "goto",
             "mining"
           ]
         }
@@ -1599,6 +1639,7 @@
     }
   },
   "inputChannels": [
+    "goto",
     "move",
     "jump",
     "attack",

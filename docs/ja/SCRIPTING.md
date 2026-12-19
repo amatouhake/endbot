@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 64dbbe9f31b9de5ea64b741eec9996b069cab3e2 -->
+<!-- source: docs/SCRIPTING.md 34c31cc90ef47d83c216b7b569938c58798abac0 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -465,8 +465,8 @@ local digging = bot("Alice"):destroy("stone", {count = 64}).job
 local stopped = digging:stop()               -- {ok, code, reason, results}
 ```
 
-- `move`、`jump`、`attack`、`use`、`interact` (続くモードならどれでも。`hold` 付きの `use` once も含みます)、`destroy`、`tp` がジョブを返します。グループでは、ジョブを始めたすべてのメンバーを 1 つのジョブがまとめます。
-- `tp` のジョブは、Bot がサーバーのテレポートを確認応答すると `arrived` で終わります。
+- `move`、`goto`、`jump`、`attack`、`use`、`interact` (続くモードならどれでも。`hold` 付きの `use` once も含みます)、`destroy`、`tp` がジョブを返します。グループでは、ジョブを始めたすべてのメンバーを 1 つのジョブがまとめます。
+- `tp` のジョブは、Bot がサーバーのテレポートを確認応答すると `arrived` で終わります。`goto` のジョブは、BDS が行き先にいることを確認して初めて `arrived` で終わります。経路探索の失敗には `no_path`、`node_limit`、`read timeout`、`too_far`、`stuck` があります。
 - `destroy` のジョブは、`waitMining` と同じように待ちます。
 
 **どの待機も** `{timeout = ticks}` (既定は 1200) を取り、`ok`、`code`、`reason` を返します。Bot とグループの待機では、さらにメンバーごとに `name`、`identityId`、`ok`、`code`、`reason` を持つ 1 行を返します。
@@ -478,7 +478,7 @@ local stopped = digging:stop()               -- {ok, code, reason, results}
 | メンバーがオフライン | `ok=false, code="conflict", reason="offline"` |
 | メンバーがもう動いておらず、その終了が同じ種類の後のジョブで上書きされた | `ended` |
 
-**`job:stop`。** `job:stop()` はオプションを取らず、待機と同じ結果の形で、メンバーごとの 1 行を返します。状態の確認でこのジョブがまだ動いているメンバーには、その種類だけを止める普通の停止を送ります。移動には `move stop`、動作にはそれぞれ `jump stop`、`attack stop`、`use stop`、`interact stop`、破壊のジョブには `destroy stop` です。
+**`job:stop`。** `job:stop()` はオプションを取らず、待機と同じ結果の形で、メンバーごとの 1 行を返します。状態の確認でこのジョブがまだ動いているメンバーには、その種類だけを止める普通の停止を送ります。移動には `move stop`、動作にはそれぞれ `jump stop`、`attack stop`、`use stop`、`interact stop`、破壊のジョブには `destroy stop` です。`goto` のジョブは、そのジョブ id だけを対象にするナビゲーション制御で止めます。
 
 Bot 全体を止める `stop` は使いません。停止が受け付けられると、その行は `ok=true, reason="stopped"` です。ジョブがすでに終わっているとき、その行は `ok=true` で、`reason` には記録された終了理由があればそれを、なければ `already ended` が入ります。同じ種類の別のジョブが動いているときは、何も止めず、その行は `ok=true, reason="replaced"` で、新しいジョブは動いたままです。オフラインのメンバーは `ok=false, code="conflict", reason="offline"` です。外側の `ok`、`code`、`reason` は、待機と同じように各行をまとめます。
 
@@ -535,7 +535,7 @@ if s.mining.active then log("still mining " .. s.mining.blocksBroken) end
 | `data.mining.blockCount` | 連続採掘の数の上限。無制限かジョブがなければ nil |
 | `data.mining.reason` | 動いている間は nil。それ以外は runtime の終了理由。ジョブがなければ nil |
 | `data.mining.target` | `state` が `active` の間は壊しているブロックの `{x, y, z, type}`、それ以外は nil |
-| `data.running` | 動いている入力ジョブの id を種類別に (`move`、`jump`、`attack`、`use`、`interact`)。何も動いていなければ nil |
+| `data.running` | 動いている入力ジョブの id を種類別に (`move`、`goto`、`jump`、`attack`、`use`、`interact`)。何も動いていなければ nil |
 | `data.ended` | 入力の種類ごとの最後の終了: `{job, reason}` |
 | `data.teleports` | runtime の起動後に Bot が確認応答した、サーバーのテレポートの数 |
 
@@ -733,7 +733,7 @@ local n = watch("world.time", {phase = "night"})   -- 夜になるたび
 | `world.time` | 省略可能な `phase`: `day`、`sunset`、`night`、`sunrise` のどれか |
 | `player.join`、`player.leave`、`player.chat` | 省略可能な `player` |
 | `bot.online`、`bot.offline`、`bot.died` | 省略可能な `bot` |
-| `job.finished` | 省略可能な `bot`、`job` (`move`、`jump`、`attack`、`use`、`interact`、`tp`、`mining` のどれか) |
+| `job.finished` | 省略可能な `bot`、`job` (`move`、`jump`、`attack`、`use`、`interact`、`tp`、`goto`、`mining` のどれか) |
 | `server.started` | なし |
 
 - `watch(kind, filter)` は、返す前に、種類、すべてのフィルターの名前と値、必須のフィルター、種類の capability を `requires {}` と照らし合わせて確認します。間違いがあると、そのフィールドを示すメッセージで実行が止まります。
@@ -973,6 +973,8 @@ runtime に届かないと、後片付けができないことがあります。
 | `:tp()` | target: player | なし |
 | `:tp()` | x: coordinate, y: coordinate, z: coordinate | yaw: number, pitch: number, dimension: string, facing: player, facingX: coordinate, facingY: coordinate, facingZ: coordinate |
 | `:move()` | direction: forward / backward / left / right / stop | ticks: integer |
+| `:goto()` | target: player | なし |
+| `:goto()` | x: coordinate, y: coordinate, z: coordinate | なし |
 | `:look()` | yaw: number, pitch: number | なし |
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | なし |
 | `:look()` | target: player | なし |

@@ -254,6 +254,10 @@ class OperationParityTests(unittest.TestCase):
                 ),
             ],
             "move": [({"direction": "forward", "ticks": 20}, ["move", "forward", "for", "20"])],
+            "goto": [
+                ({"target": "Player"}, ["goto", "Player"]),
+                ({"x": 1, "y": "~", "z": 2}, ["goto", "1", "~", "2"]),
+            ],
             "look": [
                 ({"yaw": 90, "pitch": 0}, ["look", "90", "0"]),
                 ({"x": "~", "y": 64, "z": 1}, ["look", "at", "~", "64", "1"]),
@@ -344,7 +348,11 @@ class FakeControl:
         if method in {"list", "profiles"}:
             return [status]
         if method == "capabilities":
-            return {"identityPinnedRequests": True, "groupInputBatch": True}
+            return {"identityPinnedRequests": True, "groupInputBatch": True, "navigation": True}
+        if method == "navigate":
+            if params.get("mode") == "prepare":
+                status["inputs"] = {"navigation": {"job": 5, "phase": "preparing"}, "actions": {}}
+            return status
         if method == "groupInputBatch":
             return {
                 "results": [
@@ -1070,6 +1078,36 @@ class LifecycleTests(unittest.TestCase):
         ):
             via_luau = self.host._wait_job(run, {"target": "Alice", "job": {"kind": "tp", "ids": {identity: 3.0}}})
         self.assertEqual(via_luau["reason"], "arrived")
+        goto = {"kind": "goto", "ids": {identity: 7}}
+        with (
+            patch.object(self.raw, "request", side_effect=lambda method, **params: dict(status)),
+            patch.object(self.host, "_wait"),
+        ):
+            status["inputs"] = {"navigation": {"job": 7}, "actions": {}}
+            active = self.host._wait_job(run, {"target": "Alice", "job": goto, "timeout": 0})
+            status["inputs"] = {"ended": {"goto": {"job": 7, "reason": "no_path"}}, "actions": {}}
+            finished = self.host._wait_job(run, {"target": "Alice", "job": goto})
+        self.assertEqual((active["ok"], active["reason"]), (False, "timeout"))
+        self.assertEqual((finished["ok"], finished["reason"]), (True, "no_path"))
+        self.service.jobs = SimpleNamespace(
+            outcome=lambda bot, kind, job: "node_limit" if (bot, kind, job) == (identity, "goto", 7) else None,
+        )
+        with (
+            patch.object(self.raw, "request", side_effect=lambda method, **params: dict(status)),
+            patch.object(self.host, "_wait"),
+        ):
+            detailed = self.host._wait_job(run, {"target": "Alice", "job": goto})
+        self.assertEqual(detailed["reason"], "node_limit")
+        self.service.jobs = None
+        for terminal in ("arrived", "no_path", "too_far", "stuck", "timeout", "died", "disconnected",
+                         "dimension changed", "mining started", "container opened"):
+            with (
+                self.subTest(terminal=terminal),
+                patch.object(self.raw, "request", side_effect=lambda method, **params: dict(status)),
+                patch.object(self.host, "_wait"),
+            ):
+                status["inputs"] = {"ended": {"goto": {"job": 7, "reason": terminal}}, "actions": {}}
+                self.assertEqual(self.host._wait_job(run, {"target": "Alice", "job": goto})["reason"], terminal)
         for bad in (None, {"kind": "fly", "ids": {identity: 1}}, {"kind": "move", "ids": {}},
                     {"kind": "move", "ids": {identity: "7"}}, {"kind": "move", "ids": {identity: 7.5}},
                     {"kind": "move", "ids": {identity: True}}, {"kind": "mining", "ids": {}},
@@ -1262,6 +1300,42 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(ordered, 1)
         self.assertEqual(operations, ["status", "move"])
+
+    def test_goto_job_stop_cancels_only_that_navigation_job(self):
+        identity = self.raw.request("status", name="Alice")["identityId"]
+        status = {"name": "Alice", "identityId": identity, "connectionState": "online",
+                  "running": {"goto": 7}, "ended": {}}
+
+        def answer(run_, event, audit=True):
+            if event["operation"] == "status":
+                return {"result": {"ok": True, "data": dict(status)}}
+            raise AssertionError("goto stop must not use the public input stop")
+
+        self.raw.calls.clear()
+        with patch.object(self.host, "_operation", side_effect=answer):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "Alice", "job": {"kind": "goto", "ids": {identity: 7}}},
+            )
+        self.assertEqual((result["ok"], result["reason"]), (True, "stopped"))
+        self.assertEqual(self.raw.calls, [
+            ("navigate", {"name": "Alice", "expectedIdentityId": identity, "mode": "stop", "job": 7}),
+        ])
+
+        status["running"] = {}
+        status["ended"] = {"goto": {"job": 7, "reason": "no_path"}}
+        self.service.jobs = SimpleNamespace(
+            outcome=lambda bot, kind, job: "node_limit" if (bot, kind, job) == (identity, "goto", 7) else None,
+        )
+        self.raw.calls.clear()
+        with patch.object(self.host, "_operation", side_effect=answer):
+            ended = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "Alice", "job": {"kind": "goto", "ids": {identity: 7}}},
+            )
+        self.service.jobs = None
+        self.assertEqual((ended["ok"], ended["reason"]), (True, "node_limit"))
+        self.assertEqual(self.raw.calls, [])
 
     def test_job_stop_propagates_a_failed_status_read(self):
         identity = self.raw.request("status", name="Alice")["identityId"]

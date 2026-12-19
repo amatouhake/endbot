@@ -221,7 +221,14 @@ class _MemberControl:
 
     def request(self, operation, **parameters):
         self.authorize()
-        return self.control.request(operation, **parameters, expectedIdentityId=self.identity)
+        if "name" not in parameters:
+            return self.control.request(operation, **parameters)  # capabilities and other whole-runtime methods
+        pinned = parameters.get("expectedIdentityId", self.identity)
+        if pinned != self.identity:
+            raise RuntimeControlError("identity_changed", "Bot identity changed; group operation canceled")
+        if "expectedIdentityId" not in parameters:
+            parameters = {**parameters, "expectedIdentityId": self.identity}
+        return self.control.request(operation, **parameters)
 
 
 class _BatchReplyControl:

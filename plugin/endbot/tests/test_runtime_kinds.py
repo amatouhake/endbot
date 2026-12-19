@@ -191,6 +191,30 @@ class RuntimeKindTests(unittest.TestCase):
                                                "reason": "stopped"})
         self.empty(finished)
 
+    def test_endbotd_finished_goto_reports_its_exact_internal_reason(self):
+        finished = self.watch("job.finished", {"job": "goto"})
+        self.kinds.started("Miner", "identity-1", "goto", 7)
+        self.kinds.finished("identity-1", "goto", 7, "node_limit")
+        self.assertEqual(self.item(finished),
+                         {"kind": "job.finished", "bot": "Miner", "job": "goto", "reason": "node_limit"})
+        self.assertEqual(self.kinds.outcome("identity-1", "goto", 7), "node_limit")
+        self.assertIsNone(self.kinds.outcome("identity-1", "goto", 8))
+        self.kinds.started("Miner", "identity-1", "goto", 8)
+        self.kinds.finished("identity-1", "goto", 8, "stopped")
+        self.empty(finished)
+
+    def test_a_pre_stop_goto_cause_is_not_kept_as_the_runtime_confirmed_outcome(self):
+        self.kinds.started("Miner", "identity-1", "goto", 7)
+        self.kinds.finished("identity-1", "goto", 7, "control permission revoked")
+        self.assertIsNone(self.kinds.outcome("identity-1", "goto", 7))
+
+    def test_a_new_goto_reusing_an_old_runtime_job_id_does_not_inherit_its_detail(self):
+        self.kinds.started("Miner", "identity-1", "goto", 7)
+        self.kinds.finished("identity-1", "goto", 7, "node_limit")
+        self.assertEqual(self.kinds.outcome("identity-1", "goto", 7), "node_limit")
+        self.kinds.started("Miner", "identity-1", "goto", 7)
+        self.assertIsNone(self.kinds.outcome("identity-1", "goto", 7))
+
     def test_server_started_is_raised_once_per_boot_and_not_by_a_reconnect(self):
         started = self.watch("server.started")
         self.hub.link_changed("epoch-1", boot="boot-1")
@@ -235,6 +259,8 @@ class RuntimeKindTests(unittest.TestCase):
                          ("bot.online", {"bot": "Miner"}))
         self.assertEqual(validate_filter("job.finished", {"bot": "Miner", "job": "mining"}, ()),
                          ("job.finished", {"bot": "Miner", "job": "mining"}))
+        self.assertEqual(validate_filter("job.finished", {"job": "goto"}, ()),
+                         ("job.finished", {"job": "goto"}))
 
 
 if __name__ == "__main__":

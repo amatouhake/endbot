@@ -688,7 +688,7 @@ class ScriptService:
             # A later job of the same channel may have ended since; its reason is not this job's.
             return False, True, self._job_end_reason(status, kind, expected)
 
-        return self._wait_status(run, event, settle)
+        return self._wait_status(run, event, settle, members=set(ids))
 
     def _wait_mining(self, run, event):
         job = event.get("job")
@@ -716,9 +716,9 @@ class ScriptService:
                 return False, True, "ended"
             return False, ended.get("state") != "failed", ended.get("reason")
 
-        return self._wait_status(run, event, settle, "mining")
+        return self._wait_status(run, event, settle, "mining", members=set(ids) if ids is not None else None)
 
-    def _wait_status(self, run, event, settle, detail=None):
+    def _wait_status(self, run, event, settle, detail=None, members=None):
         """Poll the target's status until ``settle`` reports nothing pending, or the timeout.
 
         ``settle(status, expired)`` returns (pending, ok, reason) for one online member. The result is the common
@@ -748,7 +748,12 @@ class ScriptService:
             expired = time.monotonic() >= end
             for row in rows:
                 status = row.get("data") or {}
-                if not row["ok"]:
+                identity = status.get("identityId", row.get("identityId"))
+                unstarted = (members is not None and type(row.get("index")) is int
+                             and identity is not None and identity not in members)
+                if unstarted:
+                    reason, ok, code = "no job", True, "ok"
+                elif not row["ok"]:
                     reason, ok, code = row.get("reason") or "status failed", False, row.get("code") or "unavailable"
                 elif status.get("connectionState") != "online":
                     reason, ok, code = "offline", False, "conflict"
@@ -800,7 +805,11 @@ class ScriptService:
             for row in rows:
                 status = row.get("data") or {}
                 detail = {"mining": status.get("mining") or {}} if kind == "mining" else {}
-                if not row["ok"]:
+                identity = status.get("identityId", row.get("identityId"))
+                unstarted = type(row.get("index")) is int and identity is not None and identity not in ids
+                if unstarted:
+                    reason, ok, code = "no job", True, "ok"
+                elif not row["ok"]:
                     reason, ok, code = row.get("reason") or "status failed", False, row.get("code") or "unavailable"
                 elif status.get("connectionState") != "online":
                     reason, ok, code = "offline", False, "conflict"

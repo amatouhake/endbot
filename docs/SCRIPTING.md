@@ -539,6 +539,10 @@ member with `name`, `identityId`, `ok`, `code` and `reason`.
 | Member offline | `ok=false, code="conflict", reason="offline"` |
 | Member no longer running, and its end overwritten by a later job of the same kind | `ended` |
 
+For a job that came from a Group, only the members whose ids are in the job handle count. A member whose operation
+never started is listed as `ok=true, reason="no job"` and does not make a wait or stop fail, even when that member is
+offline now.
+
 **`job:stop`.** `job:stop()` takes no options and returns the same common shape with one row per member. For a member
 whose status still shows this job running, it sends only that kind's ordinary stop: `move stop` for movement,
 `jump stop`, `attack stop`, `use stop` or `interact stop` for that action, or `destroy stop` for a destroy job. A

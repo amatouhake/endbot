@@ -170,6 +170,59 @@ class OwnedInputRetryTests(unittest.TestCase):
             inputs.request("navigate", name="Alice", mode="prepare", timeoutTicks=3600)
         self.assertEqual(inputs.owned("run1"), [])
 
+    def test_move_cleanup_carries_the_job_it_owned(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": 3},
+        ])
+        self.assertEqual(inputs.cleanup("run1"), [])
+        self.assertEqual(raw.calls[-1][:2], (
+            "move", {"name": "Alice", "expectedIdentityId": IDENTITY, "direction": "stop", "job": 3},
+        ))
+
+    def test_a_conditional_move_cleanup_does_not_disown_goto(self):
+        raw = Control()
+        inputs = OwnedInputs(raw)
+        inputs.adopt("run1", [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": 3},
+        ])
+        inputs.adopt("run2", [
+            {"identityId": IDENTITY, "channel": "goto", "name": "Alice", "loopId": 7},
+        ])
+        self.assertEqual(inputs.cleanup("run1"), [])
+        self.assertEqual(inputs.owned("run2"), [
+            {"identityId": IDENTITY, "channel": "goto", "name": "Alice", "loopId": 7},
+        ])
+
+    def test_navigation_prepare_releases_the_move_it_replaced(self):
+        class MoveAndGotoControl(Control):
+            def request(self, method, **params):
+                result = super().request(method, **params)
+                if method == "move":
+                    result["inputs"] = {"movement": "forward", "movementJob": 3, "actions": {}}
+                elif method == "navigate":
+                    result["inputs"] = {
+                        "navigation": {"job": 7, "phase": "preparing"}, "movement": None, "actions": {},
+                        "ended": {"move": {"job": 3, "reason": "replaced"}},
+                    }
+                return result
+
+        raw = MoveAndGotoControl()
+        inputs = OwnedInputs(raw)
+        with inputs.scope("run1", lambda: None):
+            inputs.request("move", name="Alice", direction="forward")
+        self.assertEqual(inputs.owned("run1"), [
+            {"identityId": IDENTITY, "channel": "move", "name": "Alice", "loopId": 3},
+        ])
+
+        inputs.request("navigate", name="Alice", mode="prepare", timeoutTicks=3600)
+        self.assertEqual(inputs.owned("run1"), [])
+        self.assertEqual(inputs.cleanup("run1"), [])
+        self.assertFalse(any(
+            method == "move" and params.get("direction") == "stop" for method, params, _ in raw.calls
+        ))
+
     def test_cleanup_ends_goto_before_primitive_inputs(self):
         raw = Control()
         inputs = OwnedInputs(raw)

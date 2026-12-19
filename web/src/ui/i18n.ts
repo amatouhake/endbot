@@ -149,6 +149,7 @@ const english = {
   opsRecent: "Recent",
   opsCategories: "Categories",
   tpToMe: "To my position",
+  walkToMe: "Walk to me",
   moveStop: "Stop moving",
   interactTargetHint: "@nearest, @zombie or a block type",
   attackTargetHint: "@nearest or @zombie",
@@ -440,6 +441,7 @@ const japanese: Messages = {
   opsRecent: "最近",
   opsCategories: "カテゴリ",
   tpToMe: "自分の位置へ",
+  walkToMe: "自分まで歩く",
   moveStop: "移動をやめる",
   interactTargetHint: "@nearest、@zombie、またはブロックの種類",
   attackTargetHint: "@nearest または @zombie",
@@ -612,6 +614,7 @@ const OPERATION_WORDS: Record<string, string> = {
   status: "状態", inventory: "インベントリ", entities: "周囲のエンティティ", entity: "エンティティ", target: "視線の先",
   block: "ブロック", blocks: "周囲のブロック", resume: "起動", reconnect: "再接続", despawn: "ログアウト", forget: "完全に削除",
   visibility: "公開範囲", stop: "すべて停止", dismount: "降りる", spawn: "スポーン", rename: "名前を変更", tp: "テレポート",
+  goto: "歩いて行く",
   move: "移動", look: "視点", swap: "持ち替え", hold: "手に持つ", hotbar: "ホットバー", radius: "読み込み範囲", interact: "話しかける",
   destroy: "破壊", drop: "捨てる", container: "コンテナの中身", take: "取り出す", put: "入れる", craft: "クラフト", jump: "ジャンプ", attack: "攻撃", use: "使う", sprint: "走る", sneak: "しゃがむ",
 };

@@ -918,6 +918,9 @@ JA: dict[str, str] = {
     "applies when online": "オンライン時に反映",
     "chunk radius {radius} ({source}); {server}": "チャンク半径 {radius} ({source})、{server}",
     "move {direction} {ticks} ticks left": "move {direction} 残り {ticks} tick",
+    "goto {phase}": "goto {phase}",
+    "goto {phase} (waypoint {waypoint} of {waypoints})": "goto {phase} (経由地 {waypoint}/{waypoints})",
+    "last goto: {reason}": "前回の goto: {reason}",
     "{ticks} ticks left": "残り {ticks} tick",
     "{count} left": "残り {count} 回",
     "{done} blocks": "{done} ブロック",
@@ -937,6 +940,7 @@ JA: dict[str, str] = {
     # Mining end reasons and notices.
     "block broken or changed": "ブロックが壊れたか変わりました",
     "stopped": "停止",
+    "replaced": "置き換えられました",
     "replaced by a new target": "新しい対象に切り替え",
     "replaced by destroy continuous": "destroy continuous に切り替え",
     "canceled by teleport": "テレポートで中止",

@@ -1369,6 +1369,53 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((result["ok"], result["code"], result["reason"]), (False, "unauthorized", "not allowed"))
         self.assertEqual((result["results"][0]["ok"], result["results"][0]["reason"]), (False, "not allowed"))
 
+    def test_group_job_wait_counts_only_members_that_started(self):
+        def status(name, identity, connection="online", running=None, ended=None):
+            return {"name": name, "identityId": identity, "connectionState": connection,
+                    "running": running or {}, "ended": ended or {}}
+
+        rows = [
+            {"index": 1, "name": "Alice", "identityId": "a", "ok": True,
+             "data": status("Alice", "a", ended={"goto": {"job": 7, "reason": "arrived"}})},
+            {"index": 2, "name": "Bob", "identityId": "b", "ok": True,
+             "data": status("Bob", "b", connection="offline")},
+        ]
+        with patch.object(self.host, "_operation", return_value={"result": {"ok": True, "data": {"results": rows}}}):
+            result = self.host._wait_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "#miners", "job": {"kind": "goto", "ids": {"a": 7}}},
+            )
+        self.assertEqual((result["ok"], result["code"]), (True, "ok"))
+        self.assertEqual(
+            [(row["name"], row["ok"], row["code"], row["reason"]) for row in result["results"]],
+            [("Alice", True, "ok", "arrived"), ("Bob", True, "ok", "no job")],
+        )
+
+    def test_group_job_stop_counts_only_members_that_started(self):
+        def status(name, identity, connection="online", running=None):
+            return {"name": name, "identityId": identity, "connectionState": connection,
+                    "running": running or {}, "ended": {}}
+
+        rows = [
+            {"index": 1, "name": "Alice", "identityId": "a", "ok": True,
+             "data": status("Alice", "a", running={"goto": 7})},
+            {"index": 2, "name": "Bob", "identityId": "b", "ok": True,
+             "data": status("Bob", "b", connection="offline")},
+        ]
+        with patch.object(self.host, "_operation", return_value={"result": {"ok": True, "data": {"results": rows}}}):
+            result = self.host._stop_job(
+                ScriptRun("run", "test", self.source),
+                {"target": "#miners", "job": {"kind": "goto", "ids": {"a": 7}}},
+            )
+        self.assertEqual((result["ok"], result["code"]), (True, "ok"))
+        self.assertEqual(
+            [(row["name"], row["ok"], row["code"], row["reason"]) for row in result["results"]],
+            [("Alice", True, "ok", "stopped"), ("Bob", True, "ok", "no job")],
+        )
+        self.assertEqual(self.raw.calls, [
+            ("navigate", {"name": "Alice", "expectedIdentityId": "a", "mode": "stop", "job": 7}),
+        ])
+
     def test_group_job_stop_stops_only_the_matching_member_jobs(self):
         def status(name, identity, running=None, connection="online"):
             return {"name": name, "identityId": identity, "connectionState": connection,

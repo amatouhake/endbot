@@ -1692,6 +1692,39 @@ class GotoExecutorTests(unittest.TestCase):
         self.assertEqual(self.service.input_job(status, "goto"), 7)
         self.assertEqual(self.service.script_status(status)["running"]["goto"], 7)
 
+    def test_status_shows_a_running_goto_and_the_detailed_end_reason(self):
+        class Outcomes:
+            @staticmethod
+            def outcome(identity, kind, job):
+                return "node_limit"
+
+            @staticmethod
+            def superseding(name, kind, status):
+                return None
+
+            @staticmethod
+            def started(name, identity, kind, job):
+                return None
+
+        self.service.jobs = Outcomes()
+        self.assertTrue(self.service.execute(["Alice", "goto", "1", "64", "2"]).accepted)
+        running = self.service.execute(["Alice", "status"])
+        self.assertIn("goto preparing", running.message)
+        self.assertNotIn("waypoint", running.message)
+
+        inputs = self.control.bots["Alice"]["inputs"]
+        inputs["navigation"] = {"job": 7, "phase": "walking", "waypoint": 2, "waypoints": 5}
+        walking = self.service.execute(["Alice", "status"])
+        self.assertIn("goto walking (waypoint 2 of 5)", walking.message)
+        self.assertEqual(walking.data["running"]["goto"], 7)
+
+        inputs.pop("navigation")
+        inputs["ended"] = {"goto": {"job": 7, "reason": "no_path"}}
+        ended = self.service.execute(["Alice", "status"])
+        self.assertIn("last goto: node_limit (the walking path search grew too large)", ended.message)
+        self.assertNotIn("last goto: no_path", ended.message)
+        self.assertEqual(ended.data["ended"]["goto"], {"job": 7, "reason": "node_limit"})
+
     def test_revoking_permission_stops_only_the_owned_goto_job(self):
         steve = Principal("player", name="Steve", xuid="2535400000000001",
                           player_id="0000000a-0000-4000-8000-00000000000b")

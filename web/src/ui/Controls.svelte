@@ -26,7 +26,7 @@
   const SECTIONS: { key: SectionKey; operations: string[] }[] = [
     { key: "catMove", operations: ["jump", "sprint", "sneak"] },
     { key: "catLook", operations: ["look"] },
-    { key: "catTp", operations: ["tp"] },
+    { key: "catTp", operations: ["tp", "goto"] },
     { key: "catAct", operations: ["attack", "destroy", "use", "interact", "dismount"] },
     { key: "catInventory", operations: ["inventory", "hotbar", "hold", "swap", "drop", "container", "take", "put", "craft"] },
     { key: "catInfo", operations: ["status", "target", "block", "blocks", "entities", "entity"] },
@@ -306,6 +306,11 @@
       {#if active === "tp"}
         <div class="choices">
           <button disabled={busy} onclick={() => run("tp", { target: "me" })}>{t("tpToMe")}</button>
+        </div>
+      {/if}
+      {#if active === "goto"}
+        <div class="choices">
+          <button disabled={busy} onclick={() => run("goto", { target: "me" })}>{t("walkToMe")}</button>
         </div>
       {/if}
       {#if toggle}

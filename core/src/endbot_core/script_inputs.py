@@ -145,9 +145,9 @@ class OwnedInputs:
         channels = []
         if method == "move":
             channels = ["move"]
-            if not uncertain:
-                # Directional movement (and move stop) replaces navigation in the runtime. When the answer was
-                # lost, keep the goto record conservatively: a stale conditional stop is harmless, a leak is not.
+            if not uncertain and (params.get("direction") != "stop" or params.get("job") is None):
+                # Directional movement and an unconditional stop replace navigation in the runtime. A job-bearing
+                # stop can be stale, so keep the goto record conservatively: a later stale stop is harmless.
                 self._owners.pop((identity, "goto"), None)
         elif method == "action":
             channels = [params["action"]]
@@ -155,6 +155,8 @@ class OwnedInputs:
             channels = [params["flag"]]
         elif method == "navigate" and params.get("mode") in {"prepare", "stop", "finish"}:
             channels = ["goto"]
+            if params.get("mode") == "prepare" and not uncertain:
+                self._owners.pop((identity, "move"), None)
         elif method == "mine" and params.get("mode") != "continue":
             channels = ["mine"]
             if params.get("mode") != "stop" and not uncertain:
@@ -177,6 +179,7 @@ class OwnedInputs:
             owner = None
         if uncertain and owner is None:
             return  # An unacknowledged stop/one-shot cannot prove an earlier input ended.
+        inputs = result.get("inputs") or {}
         for channel in channels:
             if owner is None:
                 self._owners.pop((identity, channel), None)
@@ -184,8 +187,9 @@ class OwnedInputs:
                 self._owners[(identity, channel)] = (
                     owner,
                     result.get("name", params.get("name")),
-                    ((result.get("inputs") or {}).get("navigation") or {}).get("job")
-                    if channel == "goto" else (result.get("mining") or {}).get("loopId"),
+                    ((inputs.get("navigation") or {}).get("job") if channel == "goto"
+                     else inputs.get("movementJob") if channel == "move"
+                     else (result.get("mining") or {}).get("loopId")),
                 )
 
     @staticmethod
@@ -194,6 +198,8 @@ class OwnedInputs:
         method = "action"
         if channel == "move":
             method, params["direction"] = "move", "stop"
+            if entry[2] is not None:
+                params["job"] = entry[2]
         elif channel == "goto":
             method, params["mode"] = "navigate", "stop"
             if entry[2] is not None:

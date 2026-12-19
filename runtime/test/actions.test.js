@@ -620,6 +620,28 @@ test('navigation prepare is nonmoving and replaces a held directional input', ()
   assert.equal(inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true }).movement, undefined)
 })
 
+test('a job-bearing movement stop cannot end navigation after that movement was replaced', () => {
+  const inputs = new InputState()
+  inputs.setMovement('forward')
+  const movement = inputs.snapshot().movementJob
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const navigation = inputs.snapshot().navigation.job
+
+  assert.equal(inputs.setMovement('stop', undefined, 'stopped', movement), false)
+  const snapshot = inputs.snapshot()
+  assert.equal(snapshot.navigation.job, navigation)
+  assert.equal(snapshot.movement, null)
+
+  const newer = new InputState()
+  newer.setMovement('forward')
+  const first = newer.snapshot().movementJob
+  newer.setMovement('backward')
+  assert.equal(newer.setMovement('stop', undefined, 'stopped', first), false)
+  assert.equal(newer.snapshot().movement, 'backward')
+  assert.equal(newer.setMovement('stop', undefined, 'stopped', newer.snapshot().movementJob), true)
+  assert.equal(newer.snapshot().movement, null)
+})
+
 test('direct look does not end navigation and navigation steering wins the next tick', () => {
   const inputs = new InputState()
   inputs.setFlag('sprint', true)

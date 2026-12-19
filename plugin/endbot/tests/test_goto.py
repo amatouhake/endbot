@@ -225,8 +225,21 @@ class GotoManagerTests(unittest.TestCase):
     def test_a_player_destination_routes_beside_the_player_not_into_their_cell(self):
         harness = self.make(radius=1)
         harness.until(lambda: bool(harness.control.routes), "the player-radius route")
-        final = harness.control.routes[0][-1]
+        route = harness.control.routes[0]
+        final = route[-1]
         self.assertNotEqual(final, (4, 64, 0))
+        self.assertLessEqual(max(abs(final[0] - 4), abs(final[2] - 0)), 1)
+        self.assertEqual(final[1], 64)
+        self.assertTrue(all(not (x == 4 and z == 0 and abs(y - 64) <= 1) for x, y, z in route))
+
+    def test_a_bot_starting_in_the_players_cell_takes_one_step_to_a_neighbour(self):
+        harness = self.make(start=(4, 64, 0), goal=(4, 64, 0), radius=1)
+        harness.until(lambda: bool(harness.control.routes), "the player-radius route")
+        route = harness.control.routes[0]
+        self.assertEqual(len(route), 2)
+        self.assertEqual(route[0], (4, 64, 0))
+        final = route[-1]
+        self.assertNotEqual((final[0], final[2]), (4, 0))
         self.assertLessEqual(max(abs(final[0] - 4), abs(final[2] - 0)), 1)
         self.assertEqual(final[1], 64)
 

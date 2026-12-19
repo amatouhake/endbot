@@ -30,6 +30,7 @@ from endstone_endbot.terrain import (
     MAX_READ_BLOCKS,
     OPEN,
     SOLID,
+    TALL_SOLID,
     UNKNOWN,
     TerrainReader,
     classify,
@@ -114,13 +115,13 @@ class TerrainClassificationTests(unittest.TestCase):
             "minecraft:endbot_unknown_block": SOLID,
             "minecraft:oak_slab": SOLID,
             "minecraft:oak_stairs": SOLID,
-            "minecraft:oak_fence": SOLID,
-            "minecraft:cobblestone_wall": SOLID,
+            "minecraft:oak_fence": TALL_SOLID,
+            "minecraft:cobblestone_wall": TALL_SOLID,
             "minecraft:oak_door": SOLID,
             "minecraft:trapdoor": SOLID,
             "minecraft:oak_trapdoor": SOLID,
-            "minecraft:fence_gate": SOLID,
-            "minecraft:oak_fence_gate": SOLID,
+            "minecraft:fence_gate": TALL_SOLID,
+            "minecraft:oak_fence_gate": TALL_SOLID,
         }
         for block_type, expected in cases.items():
             with self.subTest(block_type=block_type):
@@ -359,11 +360,12 @@ class TerrainReadServiceTests(unittest.TestCase):
 
 class TerrainWireTests(unittest.TestCase):
     def test_a_snapshot_round_trips_through_zlib_base64(self):
-        snapshot = {"origin": (-5, -64, 9), "size": (2, 2, 1), "cells": bytes([OPEN, SOLID, HAZARD, UNKNOWN])}
+        snapshot = {"origin": (-5, -64, 9), "size": (5, 1, 1),
+                    "cells": bytes([OPEN, SOLID, HAZARD, UNKNOWN, TALL_SOLID])}
         wire = encode_snapshot(snapshot)
 
         self.assertEqual(wire["origin"], [-5, -64, 9])
-        self.assertEqual(wire["size"], [2, 2, 1])
+        self.assertEqual(wire["size"], [5, 1, 1])
         self.assertEqual(wire["encoding"], "zlib+base64")
         decoded = decode_snapshot(wire)
         self.assertEqual((decoded.origin, decoded.size, decoded.cells),

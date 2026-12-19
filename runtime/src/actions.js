@@ -337,16 +337,21 @@ export class InputState {
   }
 
   // `reason` is why a running movement job ends when this call stops it.
-  setMovement (direction, durationTicks = undefined, reason = 'stopped') {
+  setMovement (direction, durationTicks = undefined, reason = 'stopped', expectedJob = undefined) {
     if (durationTicks !== undefined && (direction === 'stop' || !validTicks(durationTicks))) {
       throw new Error('Movement duration requires a direction and an integer from 1 to 72000 ticks')
     }
     if (direction !== 'stop' && !DIRECTIONS.has(direction)) throw new Error(`Unsupported movement direction: ${direction}`)
+    if (expectedJob !== undefined && (direction !== 'stop' || !Number.isSafeInteger(expectedJob))) {
+      throw new Error('A movement job stop needs direction stop and an integer job')
+    }
+    if (expectedJob !== undefined && this.movementJob !== expectedJob) return false
     this.endNavigation(direction === 'stop' ? reason : 'replaced')
     if (this.movementJob !== undefined) this.#ended('move', this.movementJob, direction === 'stop' ? reason : 'replaced')
     this.movement = direction === 'stop' ? undefined : direction
     this.movementJob = this.movement ? ++this.actionSequence : undefined
     this.movementEndTick = this.movement && durationTicks !== undefined ? this.tick + 1 + durationTicks : undefined
+    return true
   }
 
   setLook (yaw, pitch) {

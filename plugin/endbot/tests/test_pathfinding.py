@@ -3,9 +3,10 @@
 import time
 import unittest
 
-from endbot_core.pathfinding import HAZARD, LIQUID, OPEN, SOLID, UNKNOWN, Terrain, find_path, simplify
+from endbot_core.pathfinding import HAZARD, LIQUID, OPEN, SOLID, TALL_SOLID, UNKNOWN, Terrain, find_path, simplify
 
-CHARS = {".": OPEN, "#": SOLID, "!": HAZARD, "~": LIQUID, "?": UNKNOWN}
+CHARS = {".": OPEN, "#": SOLID, "!": HAZARD, "~": LIQUID, "?": UNKNOWN,
+         "F": TALL_SOLID, "W": TALL_SOLID}
 HORIZONTAL = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 
@@ -95,6 +96,69 @@ class PathfindingTests(unittest.TestCase):
         self.assertEqual(result.status, "found")
         self.assertEqual(result.cost, 40)
         self.assertTrue(all(z == 2 for x, _, z in result.path if x == 2))
+
+    def test_a_one_block_fence_or_wall_is_a_detour_not_a_step_up(self):
+        for block in ("F", "W"):
+            with self.subTest(block=block):
+                terrain = build_terrain(
+                    """
+                    #####
+                    #####
+                    #####
+                    """,
+                    f"""
+                    .....
+                    ..{block}..
+                    .....
+                    """,
+                    """
+                    .....
+                    .....
+                    .....
+                    """,
+                    """
+                    .....
+                    .....
+                    .....
+                    """,
+                )
+                result = find_path(terrain, (0, 1, 1), (4, 1, 1))
+                self.assertEqual(result.status, "found")
+                self.assertEqual(result.cost, 30)
+                self.assertNotIn((2, 1, 1), result.path)
+                self.assertNotIn((2, 2, 1), result.path)
+
+    def test_a_full_fence_or_wall_line_has_no_path(self):
+        for block in ("F", "W"):
+            with self.subTest(block=block):
+                rows = "\n".join(f"..{block}.." for _ in range(3))
+                open_rows = "\n".join("....." for _ in range(3))
+                terrain = build_terrain(
+                    "\n".join("#####" for _ in range(3)), rows, open_rows, open_rows,
+                )
+                result = find_path(terrain, (0, 1, 1), (4, 1, 1))
+                self.assertEqual(result.status, "no_path")
+
+    def test_a_tall_solid_is_not_a_drop_landing(self):
+        terrain = build_terrain(
+            """
+            ####
+            """,
+            """
+            #F..
+            """,
+            """
+            #...
+            """,
+            """
+            ....
+            """,
+            """
+            ....
+            """,
+        )
+        result = find_path(terrain, (0, 3, 0), (3, 1, 0))
+        self.assertEqual(result.status, "no_path")
 
     def test_one_block_step_up(self):
         terrain = build_terrain(
@@ -286,6 +350,34 @@ class PathfindingTests(unittest.TestCase):
         self.assertEqual(result.status, "found")
         self.assertEqual(result.path[-1], (5, 1, 1))
         self.assertEqual(result.cost, 25)
+
+    def test_an_excluded_player_goal_steps_out_to_a_neighbour(self):
+        terrain = flat_terrain(5, 3)
+        result = find_path(terrain, (2, 1, 1), (2, 1, 1), goal_radius=1, exclude_goal=True)
+        self.assertEqual(result.status, "found")
+        self.assertEqual(len(result.path), 2)
+        final = result.path[-1]
+        self.assertNotEqual((final[0], final[2]), (2, 1))
+        self.assertLessEqual(max(abs(final[0] - 2), abs(final[2] - 1)), 1)
+        self.assertTrue(all(not (x == 2 and z == 1 and abs(y - 1) <= 1) for x, y, z in result.path[1:]))
+
+    def test_an_excluded_player_goal_is_not_a_way_through_to_the_far_side(self):
+        terrain = build_terrain(
+            """
+            ######
+            """,
+            """
+            ..#...
+            """,
+            """
+            ..#...
+            """,
+            """
+            ......
+            """,
+        )
+        result = find_path(terrain, (0, 1, 0), (3, 1, 0), goal_radius=1, exclude_goal=True)
+        self.assertEqual(result.status, "no_path")
 
     def test_start_one_block_too_high_is_corrected(self):
         terrain = flat_terrain(3, 1)

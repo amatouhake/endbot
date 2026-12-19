@@ -285,10 +285,11 @@ export class BotLifecycle extends EventEmitter {
     })
   }
 
-  move (name, direction, durationTicks) {
+  move (name, direction, durationTicks, job) {
     const { profile, state } = direction === 'stop' ? this.#requireOnline(name) : this.#requireIdle(name)
-    state.inputs.setMovement(direction, durationTicks)
-    state.session.applyInputs(state.inputs)
+    if (state.inputs.setMovement(direction, durationTicks, 'stopped', job) !== false) {
+      state.session.applyInputs(state.inputs)
+    }
     return this.#status(profile)
   }
 

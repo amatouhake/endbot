@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 34c31cc90ef47d83c216b7b569938c58798abac0 -->
+<!-- source: docs/SCRIPTING.md dd22e7bce90b706b2a0b9c1de15e7bc396e302cf -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -477,6 +477,8 @@ local stopped = digging:stop()               -- {ok, code, reason, results}
 | タイムアウト | `ok=false, code="timeout"`。ジョブは動き続けます |
 | メンバーがオフライン | `ok=false, code="conflict", reason="offline"` |
 | メンバーがもう動いておらず、その終了が同じ種類の後のジョブで上書きされた | `ended` |
+
+グループから返されたジョブでは、ジョブハンドルに id のあるメンバーだけが対象です。操作が始まらなかったメンバーは `ok=true, reason="no job"` として一覧に残り、そのメンバーが今オフラインでも、待機や停止を失敗にしません。
 
 **`job:stop`。** `job:stop()` はオプションを取らず、待機と同じ結果の形で、メンバーごとの 1 行を返します。状態の確認でこのジョブがまだ動いているメンバーには、その種類だけを止める普通の停止を送ります。移動には `move stop`、動作にはそれぞれ `jump stop`、`attack stop`、`use stop`、`interact stop`、破壊のジョブには `destroy stop` です。`goto` のジョブは、そのジョブ id だけを対象にするナビゲーション制御で止めます。
 

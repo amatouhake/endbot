@@ -12,7 +12,8 @@ from itertools import pairwise
 
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import Event, reason
-from endbot_core.pathfinding import SOLID, UNKNOWN, Terrain, find_path, simplify
+from endbot_core.goto_reasons import GOTO_REASONS
+from endbot_core.pathfinding import UNKNOWN, find_path, simplify
 from endbot_core.pathfinding import standing_cell as feet_cell
 from endbot_core.principal import Principal
 from endbot_core.terrain_wire import decode_snapshot
@@ -54,20 +55,6 @@ RUNTIME_FINISH_REASONS = {
     "stuck": "stuck",
 }
 
-FAILURE_REASONS = {
-    "too_far": "the destination is too far to walk (at most 64 blocks horizontally and 24 vertically)",
-    "no_path": "no safe walking path was found",
-    "node_limit": "the walking path search grew too large",
-    "read timeout": "the terrain could not be read in time",
-    "stuck": "the Bot could not make progress",
-    "timeout": "the walk timed out",
-    "died": "canceled by death",
-    "disconnected": "canceled because the Bot disconnected",
-    "dimension changed": "canceled by dimension change",
-    "controller timed out": "lost contact with the Endbot plugin",
-    "mining started": "canceled by mining",
-    "container opened": "canceled because a container opened",
-}
 # Only an explicit stop/replacement is already answered by the command that caused it. Mining and containers
 # end navigation as their own interaction causes, and the starter still receives the localized job end notice.
 SILENT_ENDS = frozenset({"stopped", "replaced"})
@@ -103,18 +90,6 @@ def _terrain_box(start, goal, dimension):
     # Feet can stand one above the highest block coordinate; the snapshot must also contain their head cell.
     max_y = min(max(start[1], goal[1]) + ABOVE_MARGIN, high + 2)
     return (min_x, min_y, min_z), (max_x - min_x + 1, max_y - min_y + 1, max_z - min_z + 1)
-
-
-def _planning_terrain(terrain, goal, goal_radius):
-    """Terrain for one search; a player destination's own cell is dynamically occupied."""
-    if goal_radius != 1:
-        return terrain
-    local = tuple(goal[axis] - terrain.origin[axis] for axis in range(3))
-    if not all(0 <= local[axis] < terrain.size[axis] for axis in range(3)):
-        return terrain
-    cells = bytearray(terrain.cells)
-    cells[(local[1] * terrain.size[2] + local[2]) * terrain.size[0] + local[0]] = SOLID
-    return Terrain(terrain.origin, terrain.size, bytes(cells))
 
 
 def _valid_route(waypoints, dimension) -> bool:
@@ -376,8 +351,8 @@ class GotoManager:
         operation.read_id = None
         operation.terrain_unknown = UNKNOWN in terrain.cells
         operation.planner = self._planner.submit(
-            find_path, _planning_terrain(terrain, operation.goal, operation.goal_radius),
-            operation.start, operation.goal, max_nodes=MAX_NODES, goal_radius=operation.goal_radius,
+            find_path, terrain, operation.start, operation.goal, max_nodes=MAX_NODES,
+            goal_radius=operation.goal_radius, exclude_goal=operation.goal_radius == 1,
         )
         operation.state = "planning"
 
@@ -601,7 +576,7 @@ class GotoManager:
         if terminal == "arrived":
             template, level = "arrived", "info"
         else:
-            template, level = FAILURE_REASONS.get(terminal, terminal), "warning"
+            template, level = GOTO_REASONS.get(terminal, terminal), "warning"
         try:
             self.publish(Event(operation.source, "job.ended", {
                 "bot": operation.name, "job": "goto", "reason": reason(template), "occurrence": False,

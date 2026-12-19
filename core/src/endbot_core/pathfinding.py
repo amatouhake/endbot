@@ -12,6 +12,7 @@ SOLID = 1
 HAZARD = 2
 LIQUID = 3
 UNKNOWN = 4
+TALL_SOLID = 5
 
 WALK_COST = 5
 STEP_UP_COST = 10
@@ -121,12 +122,13 @@ def _heuristic(x: int, z: int, goal_x: int, goal_z: int, goal_radius: int) -> in
 
 
 def find_path(terrain: Terrain, start: tuple[int, int, int], goal: tuple[int, int, int], *,
-              max_nodes: int = 20000, goal_radius: int = 0) -> PathResult:
+              max_nodes: int = 20000, goal_radius: int = 0, exclude_goal: bool = False) -> PathResult:
     """Find a minimum-cost walking path, or report why none was produced.
 
     Positions are standing cells: the lower body cell. If ``start`` is not
     standable, one cell below it is tried once for a feet position rounded up
-    from a fractional position.
+    from a fractional position. ``exclude_goal`` keeps the goal column itself
+    out of the route while ``goal_radius`` still accepts its neighbours.
     """
     start_x, start_y, start_z = start
     goal_x, goal_y, goal_z = goal
@@ -146,10 +148,14 @@ def find_path(terrain: Terrain, start: tuple[int, int, int], goal: tuple[int, in
 
     start_position = (start_x, start_y, start_z)
 
+    def excluded_goal_cell(position: tuple[int, int, int]) -> bool:
+        x, y, z = position
+        return exclude_goal and x == goal_x and z == goal_z and abs(y - goal_y) <= 1
+
     def is_goal(position: tuple[int, int, int]) -> bool:
         x, y, z = position
         return (max(abs(x - goal_x), abs(z - goal_z)) <= goal_radius
-                and abs(y - goal_y) <= 1)
+                and abs(y - goal_y) <= 1 and not excluded_goal_cell(position))
 
     def neighbors(position: tuple[int, int, int]):
         x, y, z = position
@@ -197,6 +203,8 @@ def find_path(terrain: Terrain, start: tuple[int, int, int], goal: tuple[int, in
             return PathResult("found", tuple(cells), position_cost, expanded)
 
         for neighbor, move_cost in neighbors(position):
+            if excluded_goal_cell(neighbor):
+                continue
             new_cost = position_cost + move_cost
             if new_cost >= costs.get(neighbor, 1 << 62):
                 continue
@@ -231,6 +239,7 @@ __all__ = [
     "LIQUID",
     "OPEN",
     "SOLID",
+    "TALL_SOLID",
     "UNKNOWN",
     "PathResult",
     "Terrain",

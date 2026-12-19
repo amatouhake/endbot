@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from endbot_core import areas, tools
 from endbot_core.control import RuntimeControlError, bot_profiles
+from endbot_core.goto_reasons import GOTO_REASONS
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
 from endbot_core.limits import BotLimits
 from endbot_core.link import error_from_wire
@@ -2703,7 +2704,7 @@ class BotCommandService:
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
             owned = self._owned(status["identityId"], sender)
-            summary = self._status_reply(status, observed, lang, owned)
+            summary = self._status_reply(status, observed, lang, owned, goto_reason=self._goto_end_reason(status))
             if reserved(status["name"]):
                 summary += "\n" + tr(lang, "{name} is a reserved name; rename this Bot", name=status["name"])
             return CommandResult(True, data={"menu": "bot", "name": status["name"], "status": status,
@@ -2729,10 +2730,13 @@ class BotCommandService:
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
             owned = self._owned(status["identityId"], sender)
-            data = self.script_status(status, observed)
+            goto_reason = self._goto_end_reason(status)
+            data = self.script_status(status, observed, goto_reason=goto_reason)
             if owned is not None:
                 data.update(owner=owned["owner"], visibility=owned["visibility"])
-            return CommandResult(True, (self._status_reply(status, observed, lang, owned),), data=data)
+            return CommandResult(
+                True, (self._status_reply(status, observed, lang, owned, goto_reason=goto_reason),), data=data,
+            )
         if command.operation == "spawn":
             existing = None
             try:
@@ -3263,9 +3267,21 @@ class BotCommandService:
         """A Bot's owner name, visibility and whether it is ``sender``'s; None while ownership is not kept."""
         return None if self.ownership is None else self.ownership.shown("bots", identity, sender)
 
+    def _goto_end_reason(self, status) -> object:
+        """The last goto end reason, refined by endbotd's detailed outcome record when it has one."""
+        end = ((status.get("inputs") or {}).get("ended") or {}).get("goto")
+        if not isinstance(end, dict):
+            return None
+        detailed = end.get("reason")
+        job = end.get("job")
+        outcome = getattr(self.jobs, "outcome", None)
+        if type(job) is int and outcome is not None:
+            detailed = outcome(status.get("identityId"), "goto", job) or detailed
+        return detailed
+
     @classmethod
     def _status_reply(cls, status: dict[str, object], observed: dict[str, object] | None, lang: str = "en",
-                      owned: dict | None = None) -> str:
+                      owned: dict | None = None, goto_reason: object = None) -> str:
         """The status reply line; the Bot menu form shows the same text."""
         fields = [
             tr(lang, str(status["connectionState"])),
@@ -3281,7 +3297,7 @@ class BotCommandService:
             fields.append(f"{ERROR}{tr(lang, 'error={error}', error=status['lastError'])}{RESET}")
         if "chunkRadius" in status:
             fields.append(cls._radius_summary(status, lang))
-        timed = cls._timed_inputs_summary(status.get("inputs") or {}, lang)
+        timed = cls._timed_inputs_summary(status.get("inputs") or {}, lang, goto_reason=goto_reason)
         if timed:
             fields.append(timed)
         if status.get("mining"):
@@ -3317,8 +3333,8 @@ class BotCommandService:
         )
 
     @staticmethod
-    def _timed_inputs_summary(inputs: dict[str, object], lang: str = "en") -> str | None:
-        """Every input that is running: movement, each action, sprint and sneak, with what is left of them."""
+    def _timed_inputs_summary(inputs: dict[str, object], lang: str = "en", goto_reason: object = None) -> str | None:
+        """Every input that is running: movement, navigation, each action, sprint and sneak."""
         parts = []
         if inputs.get("movementRemainingTicks") is not None:
             parts.append(
@@ -3331,6 +3347,19 @@ class BotCommandService:
             )
         elif inputs.get("movement"):
             parts.append(f"move {inputs['movement']}")
+        navigation = inputs.get("navigation") or {}
+        if navigation:
+            phase = str(navigation.get("phase") or "")
+            if navigation.get("waypoints") and navigation.get("waypoint") is not None:
+                parts.append(tr(
+                    lang,
+                    "goto {phase} (waypoint {waypoint} of {waypoints})",
+                    phase=phase,
+                    waypoint=navigation["waypoint"],
+                    waypoints=navigation["waypoints"],
+                ))
+            else:
+                parts.append(tr(lang, "goto {phase}", phase=phase))
         for action, state in (inputs.get("actions") or {}).items():
             target = state.get("target")
             words = [action]
@@ -3347,6 +3376,15 @@ class BotCommandService:
                 words.append(tr(lang, "{ticks} ticks left", ticks=state["remainingTicks"]))
             parts.append(" ".join(words))
         parts.extend(flag for flag in ("sprint", "sneak") if inputs.get(flag))
+        ended_goto = ((inputs.get("ended") or {}).get("goto") or {})
+        end_reason = goto_reason if goto_reason is not None else ended_goto.get("reason")
+        if end_reason:
+            template = GOTO_REASONS.get(str(end_reason), str(end_reason))
+            shown = str(end_reason)
+            localized = tr(lang, template)
+            if localized != shown:
+                shown = f"{shown} ({localized})"
+            parts.append(tr(lang, "last goto: {reason}", reason=shown))
         return tr(lang, "inputs: {inputs}", inputs=", ".join(parts)) if parts else None
 
     def _look_angles(self, control, identity_id: str, name: str, parameters: dict,
@@ -3406,7 +3444,7 @@ class BotCommandService:
         return ((inputs.get("actions") or {}).get(channel) or {}).get("job")
 
     @staticmethod
-    def script_status(status, observed=None):
+    def script_status(status, observed=None, goto_reason=None):
         """Stable script fields: runtime state and jobs, plus BDS observation when the Bot is in the world."""
         observed = observed or {}
         vitals = status.get("vitals") or {}
@@ -3418,6 +3456,9 @@ class BotCommandService:
         running = {channel: BotCommandService.input_job(status, channel) for channel in INPUT_JOBS}
         if active and mining.get("job") is not None:
             running["mining"] = mining["job"]
+        ended = dict(inputs.get("ended") or {})
+        if goto_reason is not None and isinstance(ended.get("goto"), dict):
+            ended["goto"] = {**ended["goto"], "reason": goto_reason}
         return {
             "name": status["name"], "identityId": status["identityId"],
             "connectionState": status["connectionState"],
@@ -3437,7 +3478,7 @@ class BotCommandService:
             # Running jobs by kind and the last end of each, for job:wait().
             "running": running,
             "teleports": inputs.get("teleports"),
-            "ended": dict(inputs.get("ended") or {}),
+            "ended": ended,
             "mining": {
                 "active": active,
                 "mode": ("continuous" if continuous else "once") if mining else None,

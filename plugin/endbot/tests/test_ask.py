@@ -195,6 +195,12 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(attached.bot, "Alice")
         self.assertEqual([(n.value, n.unit, n.role) for n in attached.numbers], [(5, "fun", "every")])
 
+    def test_a_longer_bot_name_that_starts_with_a_unit_keeps_the_name_and_drops_the_unit(self):
+        extracted = ask.extract("hit cow 3 times every 2 Byou Bot", ["Byou Bot", "Alice"])
+        self.assertEqual(extracted.bot, "Byou Bot")
+        self.assertEqual([(n.value, n.unit, n.role, n.multiplier) for n in extracted.numbers],
+                         [(3, "times", "count", 1), (2, None, None, 1)])
+
     def test_an_ambiguous_interval_unit_scales_only_as_an_interval(self):
         extracted = ask.extract("2 byou おきに 3kai hit cow", ["Byou"])
         questions = ask.first_questions(extracted, ["Byou"])

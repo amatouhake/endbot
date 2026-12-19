@@ -369,6 +369,10 @@ def _settle_unit_mentions(numbers: tuple[NumberMention, ...], mentions: Sequence
     for number in numbers:
         cell = (number.digit_span[1], number.end)
         overlapping = [mention for mention in mentions if _overlaps(mention[0], mention[1], [cell])]
+        if any(mention[0] < cell[0] or mention[1] > cell[1] for mention in overlapping):
+            # A longer Bot name only starts with the unit ("2 Byou Bot"): the name wins, the number is bare.
+            kept_numbers.append(replace(number, unit=None, role=None, multiplier=1, end=cell[0]))
+            continue
         if overlapping:
             unit_cells.append(cell)
             if not any(not _overlaps(other[0], other[1], [cell]) for other in mentions):

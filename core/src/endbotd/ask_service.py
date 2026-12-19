@@ -7,6 +7,7 @@ back through endbotd's ordered delivery callback. The sentence itself is never l
 
 from __future__ import annotations
 
+import re
 import shlex
 import threading
 import time
@@ -15,6 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 from endbot_core import ask
+from endbot_core.commands import strip_colors
 from endbot_core.forms import ActionScreen, Button, Run
 from endbot_core.i18n import tr
 from endbotd.decisions import DecisionsClient, DecisionsError
@@ -24,6 +26,10 @@ RATE_WINDOW_SECONDS = 60.0
 ENTITY_CANDIDATE_LIMIT = 64
 
 TARGET_SKILLS = {"hit", "mine", "give"}
+QUOTED_LINE = '"{sentence}": {reason}'
+QUOTED_SENTENCE = '"{sentence}"'
+MAX_QUOTED_SENTENCE = 60
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 PRECHECK_LINES = {
     "not_player": "/botask is available only to players",
@@ -46,8 +52,13 @@ REFUSAL_LINES = {
     "out_of_scope": "I can turn one sentence into one Bot action; use /botscript run chain or plain /bot commands",
     "no_skill": "I could not find a stop, come, hit, mine or give action; use /botscript run chain "
                 "or plain /bot commands",
-    "no_bot": "I could not tell which Bot you mean",
-    "no_target": "I could not tell what the target is",
+    "no_bot": "which Bot? Name one: {bots}",
+    "unknown_bot": "no online Bot you may control has that name; online: {bots}",
+    "no_items": "{bot} has nothing to give",
+    "no_matching_item": "{bot} has no item like that",
+    "no_entities": "nothing {bot} can hit is nearby",
+    "no_matching_entity": "nothing like that is near {bot}",
+    "no_target": "I could not tell which block to mine",
     "ambiguous_count": "the sentence has more than one count",
     "ambiguous_every": "the sentence has more than one interval",
     "every_without_count": "an interval needs a hit count",
@@ -71,6 +82,13 @@ def _safe_name(name) -> str:
     """A GamerTag made single-line for a log field; the sentence is never part of it."""
     text = str(name or "?")[:64]
     return "".join(character if ord(character) >= 0x20 else " " for character in text)
+
+
+def _quoted_sentence(sentence: str) -> str:
+    text = CONTROL_CHARACTERS.sub("", strip_colors(sentence))
+    if len(text) > MAX_QUOTED_SENTENCE:
+        return text[:MAX_QUOTED_SENTENCE - 3] + "..."
+    return text
 
 
 def _choice(response, key: str) -> str | None:
@@ -195,11 +213,19 @@ class AskService:
         self._chat(principal, PRECHECK_LINES[code])
         self._record(principal, started, "refusal", code=code)
 
+    def _worker_refusal(self, principal, started: float, sentence: str, code: str) -> None:
+        self._quoted_chat(principal, sentence, PRECHECK_LINES[code])
+        self._record(principal, started, "refusal", code=code)
+
     def _player_line(self, principal, template: str, **params) -> str:
         return f"Endbot: {tr(principal.language, template, **params)}"
 
     def _chat(self, principal, template: str, **params) -> None:
         self._deliver(principal.player_id or "console", [self._player_line(principal, template, **params)])
+
+    def _quoted_chat(self, principal, sentence: str, template: str, **params) -> None:
+        reason = tr(principal.language, template, **params)
+        self._chat(principal, QUOTED_LINE, sentence=_quoted_sentence(sentence), reason=reason)
 
     def _work(self, sentence: str, principal, started: float) -> None:
         key = str(principal.player_id)
@@ -207,14 +233,14 @@ class AskService:
             try:
                 bots = list(self._bots(principal))
             except Exception:  # noqa: BLE001 - any control failure is the same player-facing refusal
-                self._precheck_refusal(principal, started, "bot_list_unavailable")
+                self._worker_refusal(principal, started, sentence, "bot_list_unavailable")
                 return
             if not bots:
-                self._precheck_refusal(principal, started, "no_online_bot")
+                self._worker_refusal(principal, started, sentence, "no_online_bot")
                 return
             self._complete(sentence, principal, bots, started)
         except Exception as error:  # noqa: BLE001 - no worker exception may escape without a player answer
-            self._chat(principal, "the request could not be completed; try again later")
+            self._quoted_chat(principal, sentence, "the request could not be completed; try again later")
             self._record(principal, started, "error", code="internal", level="error", detail=type(error).__name__)
         finally:
             with self._lock:
@@ -224,11 +250,11 @@ class AskService:
         try:
             outcome = self._interpret(sentence, bots, principal)
         except DecisionsError as error:
-            self._chat(principal, DECISION_LINES.get(error.code, DECISION_LINES["unavailable"]))
+            self._quoted_chat(principal, sentence, DECISION_LINES.get(error.code, DECISION_LINES["unavailable"]))
             self._record(principal, started, "error", code=error.code)
             return
         except WorldReadError:
-            self._chat(principal, "could not read the Bot's surroundings")
+            self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
             self._record(principal, started, "refusal", code="surroundings")
             return
 
@@ -237,13 +263,13 @@ class AskService:
             try:
                 argv = _command_argv(text)
             except (ValueError, TypeError):
-                self._chat(principal, "the answer could not be read")
+                self._quoted_chat(principal, sentence, "the answer could not be read")
                 self._record(principal, started, "refusal", skill=outcome.skill,
                              confidence=outcome.confidence, code="bad_answer")
                 return
             self._chat(principal, "Running {command}", command=text)
             if not self._run(argv, principal):
-                self._chat(principal, "command service is unavailable")
+                self._quoted_chat(principal, sentence, "command service is unavailable")
                 self._record(principal, started, "error", skill=outcome.skill,
                              confidence=outcome.confidence, code="command_unavailable")
                 return
@@ -257,7 +283,8 @@ class AskService:
                 argv = tuple(_command_argv(text))
                 buttons.append(Button(text, Run((argv,), command="botscript")))
             buttons.append(Button(tr(principal.language, "Cancel"), Run((), command="botscript")))
-            screen = ActionScreen(tr(principal.language, "Which did you mean?"), "", tuple(buttons))
+            content = tr(principal.language, QUOTED_SENTENCE, sentence=_quoted_sentence(sentence))
+            screen = ActionScreen(tr(principal.language, "Which did you mean?"), content, tuple(buttons))
             self._deliver(principal.player_id, [], screen)
             first = outcome.plans[0]
             self._record(principal, started, "candidates", skill=first.skill, confidence=outcome.confidence,
@@ -265,7 +292,14 @@ class AskService:
             return
 
         template = REFUSAL_LINES.get(outcome.reason, REFUSAL_LINES["bad_answer"])
-        self._chat(principal, template)
+        names = [str(bot["name"]) for bot in bots]
+        self._quoted_chat(
+            principal,
+            sentence,
+            template,
+            bot=outcome.bot or "?",
+            bots=", ".join(names[:3]),
+        )
         self._record(principal, started, "refusal", code=outcome.reason)
 
     def _interpret(self, sentence: str, bots: list[dict], principal):
@@ -284,11 +318,14 @@ class AskService:
         if skill in TARGET_SKILLS:
             bot_name = extracted.bot
             if bot_name is None:
-                bot_name = first_questions.bot_keys.get(_choice(first, "bot"))
-            if bot_name is not None:
-                candidates = self._candidates(skill, bot_name, principal)
+                chosen = _choice(first, "bot")
+                if chosen == "unnamed" and len(first_questions.bot_keys) == 1:
+                    chosen = next(iter(first_questions.bot_keys))  # same rule as ask.interpret
+                bot_name = first_questions.bot_keys.get(chosen)
+            if skill == "mine" or bot_name is not None:
+                candidates = self._candidates(skill, bot_name or "", principal)
                 target_questions = ask.target_questions(skill, candidates, extracted)
-                if target_questions is not None:
+                if target_questions is not None and (skill != "hit" or candidates):
                     response = {"answers": self._decisions.decide(extracted.sentence, target_questions.questions)}
                     second = (target_questions, response)
         return ask.interpret(

@@ -101,7 +101,9 @@ class ExtractionTests(unittest.TestCase):
     def test_every_digit_run_is_either_read_or_refused(self):
         # A digit that silently disappears can turn a counted attack into an endless one.
         for sentence in ("Alice,3回殴って", "Alice zombieを．5秒おきに殴って", "Alice hit zombie every .5 seconds",
-                         "Alice hit 3,5 times", "Alice 20 tick おきに 100 回殴って", "Alice mine 1.0 stone"):
+                         "Alice hit 3,5 times", "Alice 20 tick おきに 100 回殴って", "Alice mine 1.0 stone",
+                         "Alice tsuchi wo 5ko hotte", "Alice ushi wo 3kai naguttte",
+                         "Alice 2byou oki ni 3kai nagutte", "Alice mine 10blocks of stone"):
             with self.subTest(sentence=sentence):
                 extracted = ask.extract(sentence, ["Alice"])
                 digits = sum(character.isdigit() for character in sentence)
@@ -143,6 +145,81 @@ class ExtractionTests(unittest.TestCase):
                 self.assertEqual([(number.role, number.scaled_value) for number in extracted.numbers],
                                  [("count", 3), ("every", ticks)])
 
+    def test_romaji_units_are_extracted_and_a_longer_unit_wins(self):
+        cases = (
+            ("kai", "count", 1), ("ko", "count", 1), ("hon", "count", 1), ("pon", "count", 1),
+            ("bon", "count", 1), ("hiki", "count", 1), ("piki", "count", 1), ("biki", "count", 1),
+            ("tai", "count", 1), ("mai", "count", 1), ("byou", "every", 20), ("byo", "every", 20),
+            ("fun", "every", 1200), ("pun", "every", 1200),
+        )
+        for unit, role, multiplier in cases:
+            with self.subTest(unit=unit):
+                extracted = ask.extract(f"Alice 2{unit} hotte", ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                                  for number in extracted.numbers], [(2, unit, role, multiplier)])
+        extracted = ask.extract("Alice tsuchi wo 5ko hotte", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(5, "ko", "count")])
+        extracted = ask.extract("Alice 2byou oki ni hotte", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                          for number in extracted.numbers], [(2, "byou", "every", 20)])
+
+    def test_a_digit_run_starting_a_word_is_a_bare_number_before_ascii_letters(self):
+        extracted = ask.extract("Alice mine 10blocks of stone", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(10, None, None)])
+        for sentence in ("Bot2 come", "a1b come"):
+            with self.subTest(sentence=sentence):
+                self.assertEqual(ask.extract(sentence, ["Alice", "Bot2"]).numbers, ())
+
+    def test_a_romaji_unit_spelled_like_the_named_bot_does_not_hide_the_count(self):
+        extracted = ask.extract("Kai zombie wo 3 kai nagutte", ["Kai"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(3, "kai", "count")])
+        self.assertEqual(extracted.mentioned_bots, ("Kai",))
+        self.assertEqual(extracted.bot, "Kai")
+
+    def test_a_unit_word_that_is_the_only_bot_name_leaves_bot_and_role_to_the_model(self):
+        for sentence, bots, unit, multiplier in (("mine dirt 5 Fun", ["Fun", "Alice"], "fun", 1200),
+                                                 ("mine dirt 5 ko", ["Ko", "Alice"], "ko", 1),
+                                                 ("2 byou おきに 3kai hit cow", ["Byou"], "byou", 20)):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, bots)
+                self.assertIsNone(extracted.bot)
+                self.assertEqual(extracted.mentioned_bots, ())
+                first = extracted.numbers[0]
+                self.assertEqual((first.value, first.unit, first.role, first.multiplier), (int(sentence.split()[0])
+                                 if sentence[0].isdigit() else 5, unit, None, multiplier))
+                self.assertIn("bot", ask.first_questions(extracted, bots).questions)
+        attached = ask.extract("Alice mine dirt 5fun", ["Fun", "Alice"])
+        self.assertEqual(attached.bot, "Alice")
+        self.assertEqual([(n.value, n.unit, n.role) for n in attached.numbers], [(5, "fun", "every")])
+
+    def test_a_longer_bot_name_that_starts_with_a_unit_keeps_the_name_and_drops_the_unit(self):
+        extracted = ask.extract("hit cow 3 times every 2 Byou Bot", ["Byou Bot", "Alice"])
+        self.assertEqual(extracted.bot, "Byou Bot")
+        self.assertEqual([(n.value, n.unit, n.role, n.multiplier) for n in extracted.numbers],
+                         [(3, "times", "count", 1), (2, None, None, 1)])
+
+    def test_an_ambiguous_interval_unit_scales_only_as_an_interval(self):
+        extracted = ask.extract("2 byou おきに 3kai hit cow", ["Byou"])
+        questions = ask.first_questions(extracted, ["Byou"])
+        key = next(key for key, index in questions.number_keys.items() if extracted.numbers[index].value == 2)
+        first = first_response(questions, "hit", bot="unnamed", numbers={key: "every"})
+        candidates = (("minecraft:cow", "minecraft:cow"),)
+        target = ask.target_questions("hit", candidates, extracted)
+        second = None if target is None else target_response(target, "t001")
+        result = ask.interpret(extracted, first, second, threshold=0.5, candidates=candidates)
+        self.assertIsInstance(result, ask.Plan)
+        self.assertEqual((result.bot, result.count, result.every), ("Byou", 3, 40))
+
+    def test_a_romaji_unit_spelled_like_another_bot_is_not_a_mention(self):
+        extracted = ask.extract("Alice tsuchi wo 5 ko hotte", ["Ko", "Alice"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(5, "ko", "count")])
+        self.assertEqual(extracted.mentioned_bots, ("Alice",))
+        self.assertEqual(extracted.bot, "Alice")
+
 
 class QuestionShapeTests(unittest.TestCase):
     def test_the_first_request_has_catch_alls_key_maps_and_only_the_sentence_as_input(self):
@@ -160,7 +237,11 @@ class QuestionShapeTests(unittest.TestCase):
             with self.subTest(skill=skill):
                 self.assertIn(japanese, questions.questions["skill"]["criteria"][skill])
         self.assertEqual(questions.bot_keys, {"b01": "Alice", "b02": "Bob"})
-        self.assertEqual(questions.questions["bot"]["criteria"]["other"], "None of the above.")
+        self.assertEqual(set(questions.questions["bot"]["criteria"]), {"b01", "b02", "other", "unnamed"})
+        self.assertEqual(questions.questions["bot"]["criteria"]["other"],
+                         "A Bot, player or person not in this list is named or meant.")
+        self.assertEqual(questions.questions["bot"]["criteria"]["unnamed"],
+                         "No Bot is named or meant; the request could go to any Bot.")
         self.assertEqual(set(questions.questions["n1"]["criteria"]), {"count", "every", "other"})
         instructions = questions.questions["n1"]["instructions"]
         self.assertIn("number 3", instructions)
@@ -366,13 +447,14 @@ class RefusalTests(unittest.TestCase):
             target_questions = ask.target_questions(skill, target[0], extracted)
             self.assertIsNotNone(target_questions)
             second = target_response(target_questions, target[1])
-        return ask.interpret(extracted, first, second, threshold=0.5)
+        return ask.interpret(extracted, first, second, threshold=0.5,
+                             candidates=target[0] if target is not None else ())
 
     def test_scope_skill_bot_and_target_refusals_are_stable_keys(self):
         cases = (
             ("what time is it", ["Alice"], "stop", {"scope": 0.2}, "out_of_scope"),
             ("Alice please dance", ["Alice"], "other", {}, "no_skill"),
-            ("come here", ["Alice", "Bob"], "come", {"bot": "other"}, "no_bot"),
+            ("come here", ["Alice", "Bob", "Cara", "Dan"], "come", {"bot": "unnamed"}, "no_bot"),
         )
         for sentence, bots, skill, kwargs, reason in cases:
             with self.subTest(reason=reason):
@@ -393,10 +475,27 @@ class RefusalTests(unittest.TestCase):
         self.assertIsInstance(result, ask.Refusal)
         self.assertEqual(result.reason, "ambiguous_count")
 
-    def test_target_other_is_no_target(self):
-        result = self.interpreted("Alice 何かを殴って", ["Alice"], "hit", target=([], "other"))
-        self.assertIsInstance(result, ask.Refusal)
-        self.assertEqual(result.reason, "no_target")
+    def test_empty_hit_and_give_candidate_sets_say_what_is_missing(self):
+        cases = (
+            ("Alice 何かを殴って", "hit", "no_entities"),
+            ("Alice りんごちょうだい", "give", "no_items"),
+        )
+        for sentence, skill, reason in cases:
+            with self.subTest(skill=skill):
+                result = self.interpreted(sentence, ["Alice"], skill)
+                self.assertEqual(result, ask.Refusal(reason, bot="Alice"))
+
+    def test_unmatched_targets_split_the_reason_by_skill(self):
+        cases = (
+            ("hit", (("minecraft:zombie", "Zombie"),), "no_matching_entity", "Alice"),
+            ("give", (("minecraft:bread", "Bread"),), "no_matching_item", "Alice"),
+            ("mine", (("stone", "Stone"),), "no_target", None),
+        )
+        for skill, candidates, reason, bot in cases:
+            with self.subTest(skill=skill):
+                result = self.interpreted(f"Alice {skill} something", ["Alice"], skill,
+                                          target=(list(candidates), "other"))
+                self.assertEqual(result, ask.Refusal(reason, bot=bot))
 
     def test_a_negative_count_is_not_reinterpreted_as_positive(self):
         result = self.interpreted("Alice hit zombie -5 times", ["Alice"], "hit")
@@ -435,6 +534,69 @@ class RefusalTests(unittest.TestCase):
 
 
 class CandidateAndSafetyTests(unittest.TestCase):
+    def test_an_unnamed_come_or_stop_offers_each_bot(self):
+        for sentence, skill in (("come", "come"), ("stop", "stop")):
+            with self.subTest(skill=skill):
+                bots = ["Alice", "Bob"]
+                extracted = ask.extract(sentence, bots)
+                questions = ask.first_questions(extracted, bots)
+                first = first_response(questions, skill, bot="unnamed")
+                result = ask.interpret(extracted, first, None, threshold=0.5)
+                self.assertIsInstance(result, ask.Candidates)
+                self.assertEqual([plan.bot for plan in result.plans], bots)
+                self.assertEqual([plan.skill for plan in result.plans], [skill, skill])
+                self.assertEqual(result.confidence, 0.93)
+
+    def test_unnamed_bot_candidates_follow_probabilities_then_bot_order(self):
+        bots = ["Alice", "Bob", "Cara"]
+        extracted = ask.extract("come", bots)
+        questions = ask.first_questions(extracted, bots)
+        first = first_response(questions, "come", bot="unnamed")
+        first["answers"]["bot"]["probabilities"] = {
+            "b01": 0.4,
+            "b02": 0.5,
+            "b03": 0.4,
+            "other": 0.01,
+            "unnamed": 0.93,
+        }
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([plan.bot for plan in result.plans], ["Bob", "Alice", "Cara"])
+
+    def test_unnamed_hit_and_give_still_need_a_named_bot(self):
+        for skill in ("hit", "give"):
+            with self.subTest(skill=skill):
+                bots = ["Alice", "Bob"]
+                extracted = ask.extract(f"{skill} something", bots)
+                questions = ask.first_questions(extracted, bots)
+                first = first_response(questions, skill, bot="unnamed")
+                result = ask.interpret(extracted, first, None, threshold=0.5, candidates=())
+                self.assertEqual(result, ask.Refusal("no_bot"))
+
+    def test_an_unnamed_choice_with_more_than_three_bots_is_refused(self):
+        bots = ["Alice", "Bob", "Cara", "Dan"]
+        extracted = ask.extract("come", bots)
+        questions = ask.first_questions(extracted, bots)
+        first = first_response(questions, "come", bot="unnamed")
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertEqual(result, ask.Refusal("no_bot"))
+
+    def test_other_means_an_unlisted_bot_was_named(self):
+        bots = ["Alice", "Bob"]
+        extracted = ask.extract("Goldie come here", bots)
+        questions = ask.first_questions(extracted, bots)
+        first = first_response(questions, "come", bot="other")
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertEqual(result, ask.Refusal("unknown_bot"))
+
+    def test_unnamed_with_exactly_one_bot_resolves_to_that_bot(self):
+        extracted = ask.extract("come", ["Alice"])
+        questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(questions, "come", bot="unnamed")
+        result = ask.interpret(extracted, first, None, threshold=0.5)
+        self.assertIsInstance(result, ask.Plan)
+        self.assertEqual((result.bot, result.step), ("Alice", "come"))
+
     def test_low_confidence_returns_the_best_and_two_bot_alternatives(self):
         extracted = ask.extract("come here", ["A", "B", "C"])
         questions = ask.first_questions(extracted, ["A", "B", "C"])
@@ -444,7 +606,7 @@ class CandidateAndSafetyTests(unittest.TestCase):
             "bot": {
                 "type": "choice",
                 "choice": "b01",
-                "probabilities": {"b01": 0.4, "b02": 0.35, "b03": 0.2, "other": 0.05},
+                "probabilities": {"b01": 0.4, "b02": 0.35, "b03": 0.2, "other": 0.05, "unnamed": 0.0},
                 "confidence": 0.4,
             },
         })
@@ -454,6 +616,39 @@ class CandidateAndSafetyTests(unittest.TestCase):
         self.assertEqual([plan.bot for plan in result.plans], ["A", "B", "C"])
         self.assertEqual([plan.step for plan in result.plans], ["come", "come", "come"])
         self.assertEqual(result.confidence, 0.4)
+
+    def test_catch_alls_do_not_use_up_bot_alternative_slots(self):
+        extracted = ask.extract("come here", ["Alice", "Bob", "Cara"])
+        questions = ask.first_questions(extracted, ["Alice", "Bob", "Cara"])
+        first = response({
+            "scope": noul(0.99),
+            "skill": choice(questions.questions["skill"], "come", 0.98),
+            "bot": {
+                "type": "choice",
+                "choice": "b01",
+                "probabilities": {"b01": 0.41, "unnamed": 0.29, "b02": 0.17, "b03": 0.12, "other": 0.01},
+                "confidence": 0.41,
+            },
+        })
+        result = ask.interpret(extracted, first, None, threshold=0.8)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([plan.bot for plan in result.plans], ["Alice", "Bob", "Cara"])
+
+    def test_a_low_confidence_listed_bot_does_not_hide_better_skill_alternatives(self):
+        bots = ["Alice", "Bob"]
+        extracted = ask.extract("come", bots)
+        questions = ask.first_questions(extracted, bots)
+        skill_answer = choice(questions.questions["skill"], "come", 0.5)
+        skill_answer["probabilities"] = {"stop": 0.38, "come": 0.5, "hit": 0.0, "mine": 0.0, "give": 0.0,
+                                         "other": 0.01}
+        bot_answer = choice(questions.questions["bot"], "b01", 0.72)
+        bot_answer["probabilities"] = {"b01": 0.72, "b02": 0.2, "other": 0.05, "unnamed": 0.03}
+        first = response({"scope": noul(0.99), "skill": skill_answer, "bot": bot_answer})
+        result = ask.interpret(extracted, first, None, threshold=0.8)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([(plan.bot, plan.step) for plan in result.plans],
+                         [("Alice", "come"), ("Alice", "stop")])
+        self.assertEqual(result.confidence, 0.5)
 
     def test_give_and_hit_never_offer_another_bot_with_the_first_bots_target(self):
         # Candidates came from the chosen Bot's inventory or surroundings; Bob may hold no apple.
@@ -466,7 +661,8 @@ class CandidateAndSafetyTests(unittest.TestCase):
                     "scope": noul(0.99),
                     "skill": choice(questions.questions["skill"], skill, 0.98),
                     "bot": {"type": "choice", "choice": "b01",
-                            "probabilities": {"b01": 0.5, "b02": 0.45, "other": 0.05}, "confidence": 0.5},
+                            "probabilities": {"b01": 0.5, "b02": 0.45, "other": 0.05, "unnamed": 0.0},
+                            "confidence": 0.5},
                 })
                 target = ask.target_questions(skill, candidates, extracted)
                 second = target_response(target, "t001")

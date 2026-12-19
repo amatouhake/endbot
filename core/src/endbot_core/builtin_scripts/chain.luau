@@ -242,9 +242,19 @@ function skills.hold(b, step)
     return r.ok, r.reason
 end
 
-function skills.drop(b, step)
-    local r = b:drop(step.name, {count = step.count or 1})
+-- drop gives what it has; a drop or give step that cannot hand over the whole amount drops nothing.
+local function dropExactly(b, step)
+    local count = step.count or 1
+    local inv = b:inventory()
+    if not inv.ok then return false, inv.reason end
+    local held = countHeld(inv, step.name)
+    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
+    local r = b:drop(step.name, {count = count})
     return r.ok, r.reason
+end
+
+function skills.drop(b, step)
+    return dropExactly(b, step)
 end
 
 function skills.eat(b)
@@ -287,17 +297,19 @@ function skills.wait(b, step)
     if start == nil then return false, why end
     local needed = (step.time - start) % DAY_TICKS
     if needed == 0 then return true end
-    local now, waited = start, 0
+    -- Sum the time between reads: world time may run ahead of a wait and wrap past the start.
+    local now, waited, passed = start, 0, 0
     while true do
-        local passed = (now - start) % DAY_TICKS
         if passed >= needed then return true end
-        -- With the daylight cycle off (or time set back) the time never comes; give up after a full day of waiting.
+        -- With the daylight cycle off the time never comes; give up after a day.
         if waited > DAY_TICKS + WAIT_SLICE then return false, "the time of day is not passing" end
         local slice = math.min(WAIT_SLICE, math.max(needed - passed, 20))
         wait(slice)
         waited += slice
+        local previous = now
         now, why = worldTime()
         if now == nil then return false, why end
+        passed += (now - previous) % DAY_TICKS
     end
 end
 
@@ -342,15 +354,7 @@ end
 function skills.give(b, step)
     local ok, why = skills.come(b)
     if not ok then return false, why end
-    local count = step.count or 1
-    -- drop gives what it has; a give step that cannot hand over the whole amount gives nothing.
-    local inv = b:inventory()
-    if not inv.ok then return false, inv.reason end
-    local held = countHeld(inv, step.name)
-    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
-    local r = b:drop(step.name, {count = count})
-    if not r.ok then return false, r.reason end
-    return true
+    return dropExactly(b, step)
 end
 
 local steps = parse(a.steps)

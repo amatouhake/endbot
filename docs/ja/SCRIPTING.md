@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 0fb7cec9a7e6323b589a9045e81904decd3b8253 -->
+<!-- source: docs/SCRIPTING.md b5202b71c0a8eff47c86ebdc5a9afee655d95f03 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -252,7 +252,7 @@ Endbot にはあらかじめ入っているスクリプトがあります。一�
 | `jump [count]` | `ジャンプ` `跳んで` | `count` 回跳ぶ（省略時 1 回、最大 64） | `count` 回跳んだとき |
 | `walk <forward\|back\|left\|right> [seconds]` | `歩いて` | その向きに歩く（省略時 1 秒、最大 10 秒） | 歩き終えたとき |
 | `hold <item>` | `持って` | そのアイテムを手に持つ | すぐ |
-| `drop <item> [count]` | `捨てて` | その場でアイテムをその数だけ落とす（省略時 1 個）。人のところへは来ない | 落としたとき |
+| `drop <item> [count]` | `捨てて` | その場でアイテムをその数だけ落とす（省略時 1 個）。人のところへは来ない。足りなければ何も落とさない | 落としたとき |
 | `eat` | `食べて` | 持っている最初の食べ物を持って食べる | 1 つ食べたとき。満腹なら失敗 |
 | `wait <seconds\|morning\|noon\|evening\|night>` | `待って` | 秒数（最大 600）か、その時刻まで待つ | その時刻になったとき |
 

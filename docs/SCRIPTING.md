@@ -278,7 +278,7 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
 | `walk <forward\|back\|left\|right> [seconds]` | `歩いて` | Walks that way (default 1 second, max 10) | the move ended |
 | `hold <item>` | `持って` | Holds the item | at once |
-| `drop <item> [count]` | `捨てて` | Drops that many where the bot stands (default 1), without coming first | dropped |
+| `drop <item> [count]` | `捨てて` | Drops that many where the bot stands (default 1), without coming first; holding fewer drops nothing | dropped |
 | `eat` | `食べて` | Holds the first food it carries and uses it until eaten | one was eaten, or it fails when full |
 | `wait <seconds\|morning\|noon\|evening\|night>` | `待って` | Waits seconds (max 600) or until that time | the time came |
 

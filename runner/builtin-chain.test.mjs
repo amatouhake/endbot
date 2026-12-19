@@ -55,7 +55,7 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
 
 const ops = calls => calls.filter(call => call[0] !== 'wait');
 
-function clockedRun(fake, start) {
+function clockedRun(fake, start, drift = 0) {
   let time = start;
   const waits = [];
   let timeReads = 0;
@@ -65,7 +65,7 @@ function clockedRun(fake, start) {
     options: {
       ...fake.options,
       onWait(event) {
-        time = (time + event.ticks) % 24000;
+        time = (time + event.ticks + drift) % 24000;
         waits.push(event.ticks);
       },
       onWorldTime() {
@@ -113,7 +113,7 @@ test('new skill forms and Japanese aliases parse and run', async () => {
   const clock = clockedRun(fake, 0);
   const steps = [
     '見て', 'こっち見て', 'ジャンプ', '跳んで 2', '歩いて 前 2', 'walk back', 'walk 左', 'walk 右',
-    '持って bread', '捨てて oak_log 2', '食べて', '待って 1',
+    '持って bread', '捨てて cobblestone 2', '食べて', '待って 1',
   ].join(';');
   const run = startRun(source, { bot: 'Alice', steps }, clock.options);
   assert.equal((await run.done).type, 'done');
@@ -122,7 +122,7 @@ test('new skill forms and Japanese aliases parse and run', async () => {
     ['jump', { count: 1 }], ['jump', { count: 2 }],
     ['move', { direction: 'forward', ticks: 40 }], ['move', { direction: 'backward', ticks: 20 }],
     ['move', { direction: 'left', ticks: 20 }], ['move', { direction: 'right', ticks: 20 }],
-    ['hold', { item: 'minecraft:bread' }], ['drop', { selector: 'minecraft:oak_log', count: 2 }],
+    ['hold', { item: 'minecraft:bread' }], ['inventory', {}], ['drop', { selector: 'minecraft:cobblestone', count: 2 }],
     ['inventory', {}], ['hold', { item: 'minecraft:bread' }], ['use', { hold: 40 }], ['inventory', {}],
   ]);
   assert.deepEqual(clock.waits, [20]);
@@ -263,7 +263,16 @@ test('drop drops where the bot stands without coming first', async () => {
   const fake = fakeBot();
   const run = startRun(source, { bot: 'Alice', steps: 'drop oak_log 2' }, fake.options);
   assert.equal((await run.done).type, 'done');
-  assert.deepEqual(fake.calls, [['drop', { selector: 'minecraft:oak_log', count: 2 }]]);
+  assert.deepEqual(ops(fake.calls), [['inventory', {}], ['drop', { selector: 'minecraft:oak_log', count: 2 }]]);
+});
+
+test('drop holding fewer than the count drops nothing and stops the chain', async () => {
+  const fake = fakeBot({ slots: [{ slot: '1', name: 'minecraft:cobblestone', count: 3 }] });
+  const run = startRun(source, { bot: 'Alice', steps: 'drop cobblestone 5; walk forward' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/2 \(drop cobblestone 5\): has 3 cobblestone, not 5/);
+  assert.deepEqual(ops(fake.calls), [['inventory', {}]]);
 });
 
 test('eat holds the first food, uses it long enough and confirms one went down', async () => {
@@ -326,6 +335,16 @@ test('wait morning crosses midnight without waiting another day', async () => {
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(clock.waits, [20]);
   assert.equal(clock.timeReads(), 2);
+});
+
+test('wait for a time of day still ends when world time runs ahead of the waits and wraps past the start', async () => {
+  // Starts just after noon; each wait lets the world run 81 ticks beyond it, so an observation can land just past the
+  // start time on the next day. The target was passed, so the wait must end, not time out.
+  const fake = fakeBot();
+  const clock = clockedRun(fake, 6001, 81);
+  const run = startRun(source, { bot: 'Alice', steps: 'wait noon; jump' }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.ok(clock.waits.reduce((sum, ticks) => sum + ticks, 0) < 24000);
 });
 
 test('every named time of day parses and an already reached time ends at once', async () => {

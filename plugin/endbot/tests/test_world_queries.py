@@ -507,13 +507,16 @@ class SelectorTests(unittest.TestCase):
         for kind in ("furnace", "blast_furnace", "smoker"):
             with self.subTest(kind=kind):
                 blocks = {(0, 65, 3): Block(f"minecraft:lit_{kind}")}
-                self.assertEqual(world(blocks).reachable_block(BOT["identityId"], f"minecraft:{kind}", 5.0),
-                                 [0, 65, 3])
+                self.assertEqual(world(blocks).reachable_block(BOT["identityId"], f"minecraft:{kind}", 5.0,
+                                                               container=True), [0, 65, 3])
                 blocks = {(0, 65, 3): Block(f"minecraft:{kind}")}
-                self.assertEqual(world(blocks).reachable_block(BOT["identityId"], f"minecraft:lit_{kind}", 5.0),
-                                 [0, 65, 3])
+                self.assertEqual(world(blocks).reachable_block(BOT["identityId"], f"minecraft:lit_{kind}", 5.0,
+                                                               container=True), [0, 65, 3])
         blocks = {(1, 65, 2): Block("minecraft:lit_furnace"), (0, 65, 5): Block("minecraft:furnace")}
-        self.assertEqual(world(blocks).reachable_block(BOT["identityId"], "minecraft:furnace", 6.0), [1, 65, 2])
+        self.assertEqual(world(blocks).reachable_block(BOT["identityId"], "minecraft:furnace", 6.0, container=True),
+                         [1, 65, 2])
+        # Destroying names an exact block: an unlit furnace is never answered by a nearer burning one.
+        self.assertEqual(world(blocks).reachable_block(BOT["identityId"], "minecraft:furnace", 6.0), [0, 65, 5])
 
     def test_sight_passes_grass_and_sees_a_partly_hidden_side(self):
         log = Block("minecraft:oak_log")

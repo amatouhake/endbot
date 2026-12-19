@@ -2306,7 +2306,8 @@ class BotCommandService:
         parameters = command.parameters
         identity = control.request("status", name=command.name)["identityId"]
         if "blockType" in parameters:
-            where = {"coordinates": self._reachable_block(identity, parameters["blockType"], parameters.get("area"))}
+            where = {"coordinates": self._reachable_block(identity, parameters["blockType"], parameters.get("area"),
+                                                          container=True)}
         elif "coordinates" in parameters:
             where = {"coordinates": parameters["coordinates"]}
         else:
@@ -2420,11 +2421,16 @@ class BotCommandService:
             text += " " + tr(lang, "Some ingredients could not go back into the inventory")
         return CommandResult(True, (reply(text, name),), data=data)
 
-    def _reachable_block(self, identity: str, block_type: str, area: dict | None) -> list[int]:
-        """The nearest reachable block of a type, narrowed by an area when one is given."""
+    def _reachable_block(self, identity: str, block_type: str, area: dict | None, *,
+                         container: bool = False) -> list[int]:
+        """The nearest reachable block of a type, narrowed by an area when one is given.
+
+        ``container`` lets a lit furnace stand for its type; other uses (crafting tables) keep exact ids.
+        """
+        extra = {"container": True} if container else {}
         if area is None:
-            return self.world.reachable_block(identity, block_type, 6.0)
-        return self.world.reachable_block(identity, block_type, 6.0, area=self._resolve_area(identity, area))
+            return self.world.reachable_block(identity, block_type, 6.0, **extra)
+        return self.world.reachable_block(identity, block_type, 6.0, area=self._resolve_area(identity, area), **extra)
 
     @staticmethod
     def _mining_notice(entry, level: str, cause):

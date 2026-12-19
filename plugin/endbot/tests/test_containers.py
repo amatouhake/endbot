@@ -40,7 +40,7 @@ class World(FakeWorld):
     def target(self, identity_id):
         return {"kind": self.seen, "block": {"x": 4, "y": 5, "z": 6, "face": "north", "type": self.block}}
 
-    def reachable_block(self, identity_id, block_type, reach, area=None):
+    def reachable_block(self, identity_id, block_type, reach, area=None, container=False):
         return [1, 2, 3]
 
     def block_info(self, identity_id, coordinates):

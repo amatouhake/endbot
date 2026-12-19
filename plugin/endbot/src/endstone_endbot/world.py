@@ -711,17 +711,20 @@ class EndstoneWorld:
         # Face numbering uses Y, Z, X order; parity is down/north/west versus up/south/east.
         return ((5, 4), (1, 0), (3, 2))[axis][0 if offsets[axis] > 0 else 1]
 
-    def reachable_block(self, identity_id: str, block_type: str, reach: float, area: dict | None = None) -> list[int]:
+    def reachable_block(self, identity_id: str, block_type: str, reach: float, area: dict | None = None,
+                        container: bool = False) -> list[int]:
         """The nearest block of a type the Bot can see and reach (any part of a facing side); x-ray never.
 
-        ``area`` (BOT-027) only narrows the candidates; reach and sight stay the same.
+        ``area`` (BOT-027) only narrows the candidates; reach and sight stay the same. ``container`` treats a lit
+        furnace, blast furnace or smoker as its unlit type (it is the same container); destroying keeps exact ids.
         """
         bot = self._bot(identity_id)
         self._known_block(block_type)
         location = bot.location
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX,
-                                self._area(area, location), FURNACE_TYPE_FORMS.get(block_type))
+                                self._area(area, location),
+                                FURNACE_TYPE_FORMS.get(block_type) if container else None)
         candidates.sort(key=lambda entry: math.dist(eye, (entry["x"] + 0.5, entry["y"] + 0.5, entry["z"] + 0.5)))
         for entry in candidates:
             # find_blocks already applied the one targeting rule (REACH); a shorter reach narrows it.

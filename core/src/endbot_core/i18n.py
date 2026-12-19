@@ -1587,13 +1587,12 @@ JA.update({
     "too many Bots are yours to control": "操作できる Bot が多すぎます",
     "I can turn one sentence into one Bot action; use /botscript run chain or plain /bot commands":
         "一文から Bot の動作を1つだけコマンドにできます。/botscript run chain か、通常の /bot コマンドを使ってください",
-    "I could not find a stop, come, hit, mine or give action; use /botscript run chain or plain /bot commands":
-        "stop、come、hit、mine、give の動作を見つけられませんでした。"
-        "/botscript run chain か、通常の /bot コマンドを使ってください",
+    "I could not find a supported Bot action; use /botscript run chain or plain /bot commands":
+        "対応する Bot の動作を見つけられませんでした。/botscript run chain か、通常の /bot コマンドを使ってください",
     "which Bot? Name one: {bots}": "どの Bot ですか? 名前を指定してください: {bots}",
     "no online Bot you may control has that name; online: {bots}":
         "その名前の、操作できるオンラインの Bot はいません。オンライン: {bots}",
-    "{bot} has nothing to give": "{bot} は渡せるアイテムを持っていません",
+    "{bot} has no items": "{bot} はアイテムを持っていません",
     "{bot} has no item like that": "{bot} はそのようなアイテムを持っていません",
     "nothing {bot} can hit is nearby": "近くに {bot} が殴れるものはありません",
     "nothing like that is near {bot}": "そのようなものは {bot} の近くにありません",
@@ -1603,6 +1602,9 @@ JA.update({
     "an interval needs a hit count": "間隔には hit の回数が必要です",
     "that number is outside the supported range": "その数は対応する範囲外です",
     "only hit can use an interval": "間隔を使えるのは hit だけです",
+    "I could not tell which way to walk: forward, back, left or right":
+        "歩く向きがわかりませんでした。forward、back、left、right のどれかを指定してください",
+    "I could not tell how long or until when to wait": "待つ時間か、いつまで待つかがわかりませんでした",
     "the answer could not be read": "回答を読み取れませんでした",
     "decimals are not supported; use whole numbers": "小数は使えません。整数を使ってください",
     "natural-language commands are not set up; ask the operator to save an API key":

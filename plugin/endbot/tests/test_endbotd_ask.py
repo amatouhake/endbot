@@ -39,7 +39,7 @@ def quoted_chat(sentence: str, reason: str) -> str:
 
 class FakeDecisions:
     def __init__(self, skill="come", confidence=0.94, alternatives=None, target_key=None, block=None,
-                 first_answers=None, bot_choice=None):
+                 first_answers=None, bot_choice=None, direction="forward", time_choice="duration"):
         self.skill = skill
         self.confidence = confidence
         self.alternatives = alternatives or {}
@@ -47,21 +47,30 @@ class FakeDecisions:
         self.block = block
         self.first_answers = first_answers
         self.bot_choice = bot_choice
+        self.direction = direction
+        self.time_choice = time_choice
         self.calls = []
 
     def decide(self, input_text, questions):
         self.calls.append((input_text, questions))
         if self.block is not None:
             self.block.wait(2)
-        if "target" in questions:
-            question = questions["target"]
-            selected = self.target_key
-            if selected is None:
-                if "any" in question["criteria"]:
-                    selected = "any"
-                else:
-                    selected = next(key for key in question["criteria"] if key != "other")
-            return {"target": choice(question, selected, 0.91)}
+        if "scope" not in questions:
+            answers = {}
+            if "target" in questions:
+                question = questions["target"]
+                selected = self.target_key
+                if selected is None:
+                    if "any" in question["criteria"]:
+                        selected = "any"
+                    else:
+                        selected = next(key for key in question["criteria"] if key != "other")
+                answers["target"] = choice(question, selected, 0.91)
+            if "direction" in questions:
+                answers["direction"] = choice(questions["direction"], self.direction, 0.91)
+            if "time" in questions:
+                answers["time"] = choice(questions["time"], self.time_choice, 0.91)
+            return answers
         if self.first_answers is not None:
             return self.first_answers
         answers = {
@@ -366,9 +375,9 @@ class AskServiceOutcomeTests(unittest.TestCase):
         self.assertEqual(len(decisions.calls), 1)
         self.assertIn("code=unknown_bot ", harness.logs[-1][1])
 
-    def test_unnamed_hit_and_give_refuse_with_bot_names_without_world_reads(self):
+    def test_unnamed_bot_dependent_target_skills_refuse_with_bot_names_without_world_reads(self):
         bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
-        for skill in ("hit", "give"):
+        for skill in ("hit", "give", "hold", "drop"):
             with self.subTest(skill=skill):
                 decisions = FakeDecisions(skill=skill, bot_choice="unnamed")
                 harness = self.harness(bots=bots, decisions=decisions)
@@ -459,6 +468,8 @@ class AskServiceCandidateTests(unittest.TestCase):
     def test_empty_inventory_and_surroundings_have_their_own_refusals(self):
         cases = (
             ("give", REFUSAL_LINES["no_items"].format(bot="Alice")),
+            ("hold", REFUSAL_LINES["no_items"].format(bot="Alice")),
+            ("drop", REFUSAL_LINES["no_items"].format(bot="Alice")),
             ("hit", REFUSAL_LINES["no_entities"].format(bot="Alice")),
         )
         for skill, reason in cases:
@@ -473,6 +484,8 @@ class AskServiceCandidateTests(unittest.TestCase):
     def test_target_other_has_the_matching_item_or_entity_refusal(self):
         cases = (
             ("give", REFUSAL_LINES["no_matching_item"].format(bot="Alice")),
+            ("hold", REFUSAL_LINES["no_matching_item"].format(bot="Alice")),
+            ("drop", REFUSAL_LINES["no_matching_item"].format(bot="Alice")),
             ("hit", REFUSAL_LINES["no_matching_entity"].format(bot="Alice")),
         )
         for skill, reason in cases:
@@ -546,6 +559,38 @@ class AskServiceCandidateTests(unittest.TestCase):
         target = harness.decisions.calls[1][1]["target"]
         self.assertEqual(list(target["criteria"].values())[:2], ["minecraft:apple", "minecraft:stone"])
         self.assertEqual(harness.runs[0][0], ["run", "chain", 'Alice "give minecraft:apple"'])
+
+    def test_hold_and_drop_collect_inventory_item_types_once(self):
+        for skill in ("hold", "drop"):
+            with self.subTest(skill=skill):
+                harness = self.harness(decisions=FakeDecisions(skill=skill))
+                harness.world.slots = [
+                    {"name": "minecraft:apple"},
+                    {"name": "minecraft:apple"},
+                    {"name": "minecraft:stone"},
+                ]
+                self.assertTrue(harness.service.submit(f"Alice {skill}", harness.principal))
+                self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+                self.assertEqual(harness.world.inventory_calls, [("Alice", IDENTITY)])
+                target = harness.decisions.calls[1][1]["target"]
+                self.assertEqual(list(target["criteria"].values())[:2], ["minecraft:apple", "minecraft:stone"])
+                self.assertEqual(harness.runs[0][0], ["run", "chain", f'Alice "{skill} minecraft:apple"'])
+
+    def test_walk_and_wait_use_second_round_questions_without_world_reads(self):
+        cases = (
+            ("walk", "Alice walk", {"direction": "back"}, "direction", "walk back"),
+            ("wait", "Alice wait 30秒", {"time_choice": "duration"}, "time", "wait 30"),
+            ("wait", "Alice 夜まで待って", {"time_choice": "night"}, "time", "wait night"),
+        )
+        for skill, sentence, options, key, step in cases:
+            with self.subTest(sentence=sentence):
+                harness = self.harness(decisions=FakeDecisions(skill=skill, **options))
+                self.assertTrue(harness.service.submit(sentence, harness.principal))
+                self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+                self.assertEqual(len(harness.decisions.calls), 2)
+                self.assertEqual(set(harness.decisions.calls[1][1]), {key})
+                self.assertEqual((harness.control.calls, harness.world.inventory_calls), ([], []))
+                self.assertEqual(harness.runs[0][0], ["run", "chain", f'Alice "{step}"'])
 
     def test_a_bot_made_private_during_the_first_decision_is_not_read(self):
         harness = self.harness(decisions=FakeDecisions(skill="give"))

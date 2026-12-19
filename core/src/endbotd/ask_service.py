@@ -25,7 +25,7 @@ MAX_ASK_WORKERS = 4
 RATE_WINDOW_SECONDS = 60.0
 ENTITY_CANDIDATE_LIMIT = 64
 
-TARGET_SKILLS = {"hit", "mine", "give"}
+TARGET_SKILLS = {"hit", "mine", "give", "hold", "drop"}
 QUOTED_LINE = '"{sentence}": {reason}'
 QUOTED_SENTENCE = '"{sentence}"'
 MAX_QUOTED_SENTENCE = 60
@@ -50,11 +50,10 @@ REFUSAL_LINES = {
     "no_bots": "no online Bot is yours to control",
     "too_many_bots": "too many Bots are yours to control",
     "out_of_scope": "I can turn one sentence into one Bot action; use /botscript run chain or plain /bot commands",
-    "no_skill": "I could not find a stop, come, hit, mine or give action; use /botscript run chain "
-                "or plain /bot commands",
+    "no_skill": "I could not find a supported Bot action; use /botscript run chain or plain /bot commands",
     "no_bot": "which Bot? Name one: {bots}",
     "unknown_bot": "no online Bot you may control has that name; online: {bots}",
-    "no_items": "{bot} has nothing to give",
+    "no_items": "{bot} has no items",
     "no_matching_item": "{bot} has no item like that",
     "no_entities": "nothing {bot} can hit is nearby",
     "no_matching_entity": "nothing like that is near {bot}",
@@ -64,6 +63,8 @@ REFUSAL_LINES = {
     "every_without_count": "an interval needs a hit count",
     "invalid_number": "that number is outside the supported range",
     "unsupported_every": "only hit can use an interval",
+    "unclear_direction": "I could not tell which way to walk: forward, back, left or right",
+    "unclear_wait_time": "I could not tell how long or until when to wait",
     "bad_answer": "the answer could not be read",
     "decimal_number": "decimals are not supported; use whole numbers",
 }
@@ -324,10 +325,15 @@ class AskService:
                 bot_name = first_questions.bot_keys.get(chosen)
             if skill == "mine" or bot_name is not None:
                 candidates = self._candidates(skill, bot_name or "", principal)
-                target_questions = ask.target_questions(skill, candidates, extracted)
-                if target_questions is not None and (skill != "hit" or candidates):
-                    response = {"answers": self._decisions.decide(extracted.sentence, target_questions.questions)}
-                    second = (target_questions, response)
+                argument_questions = ask.target_questions(skill, candidates, extracted)
+                if argument_questions is not None and (skill != "hit" or candidates):
+                    response = {"answers": self._decisions.decide(extracted.sentence, argument_questions.questions)}
+                    second = (argument_questions, response)
+        elif skill in {"walk", "wait"}:
+            argument_questions = ask.target_questions(skill, candidates, extracted)
+            if argument_questions is not None:
+                response = {"answers": self._decisions.decide(extracted.sentence, argument_questions.questions)}
+                second = (argument_questions, response)
         return ask.interpret(
             extracted, first, second, threshold=self.config.ask_confirm_below, candidates=candidates
         )
@@ -348,7 +354,9 @@ class AskService:
         try:
             if skill == "hit":
                 return self._hit_candidates(profile)
-            return self._give_candidates(profile)
+            if skill in {"give", "hold", "drop"}:
+                return self._inventory_candidates(profile)
+            raise ValueError(f"unsupported target skill: {skill}")
         except Exception as error:
             raise WorldReadError() from error
 
@@ -372,7 +380,7 @@ class AskService:
             candidates.append((entity_type, entity_type))
         return tuple(candidates)
 
-    def _give_candidates(self, profile: dict) -> tuple[tuple[str, str], ...]:
+    def _inventory_candidates(self, profile: dict) -> tuple[tuple[str, str], ...]:
         inventory = self._world.inventory(profile["name"], profile["identityId"])
         slots = inventory.get("slots") if isinstance(inventory, dict) else None
         if not isinstance(slots, list):

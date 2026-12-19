@@ -38,6 +38,30 @@ def target_response(questions: ask.Questions, selected: str) -> ask.Answers:
     return questions.read(response({"target": choice(questions.questions["target"], selected, 0.91)}))
 
 
+def second_response(questions: ask.Questions, key: str, selected: str, confidence: float = 0.91) -> ask.Answers:
+    return questions.read(response({key: choice(questions.questions[key], selected, confidence)}))
+
+
+def interpret_with_second(sentence: str, skill: str, *, candidates=(), selected: str | None = None,
+                          numbers: dict[str, str] | None = None, threshold: float = 0.5):
+    extracted = ask.extract(sentence, ["Alice"])
+    questions = ask.first_questions(extracted, ["Alice"])
+    first = first_response(questions, skill, numbers=numbers)
+    second_questions = ask.target_questions(skill, candidates, extracted)
+    second = None
+    if second_questions is not None:
+        key = next(iter(second_questions.questions))
+        if selected is None:
+            if key == "target":
+                selected = "any" if skill == "hit" else "t001"
+            elif key == "direction":
+                selected = "forward"
+            else:
+                selected = "duration"
+        second = second_response(second_questions, key, selected)
+    return ask.interpret(extracted, first, second, threshold=threshold, candidates=candidates)
+
+
 def interpret_with_target(sentence: str, bots: list[str], skill: str, candidates, target_type: str | None = None):
     extracted = ask.extract(sentence, bots)
     questions = ask.first_questions(extracted, bots)
@@ -413,11 +437,12 @@ class QuestionShapeTests(unittest.TestCase):
         questions = ask.first_questions(extracted, bots)
         self.assertEqual(questions.input, sentence)
         self.assertEqual(questions.questions["scope"]["type"], "noul")
-        self.assertEqual(set(questions.questions["skill"]["criteria"]),
-                         {"stop", "come", "hit", "mine", "give", "other"})
+        self.assertEqual(set(questions.questions["skill"]["criteria"]), {*ask.SKILLS, "other"})
         for skill, japanese in (
                 ("stop", "止まって"), ("come", "来て/こっち来て"), ("hit", "殴って/攻撃して/倒して"),
-                ("mine", "掘って/壊して/集めて"), ("give", "渡して/ちょうだい/くれ")):
+                ("mine", "掘って/壊して/集めて"), ("give", "渡して/ちょうだい/くれ"), ("look", "見て"),
+                ("jump", "ジャンプして"), ("walk", "前に歩いて"), ("hold", "持って"), ("drop", "捨てて"),
+                ("eat", "食べて"), ("wait", "待って")):
             with self.subTest(skill=skill):
                 self.assertIn(japanese, questions.questions["skill"]["criteria"][skill])
         self.assertEqual(questions.bot_keys, {"b01": "Alice", "b02": "Bob"})
@@ -437,6 +462,25 @@ class QuestionShapeTests(unittest.TestCase):
         self.assertIn("b001", questions.bot_keys)
         self.assertIn("b100", questions.bot_keys)
         self.assertNotIn("b01", questions.bot_keys)
+
+    def test_walk_and_wait_have_fixed_second_round_choice_questions(self):
+        extracted = ask.extract("Alice walk forward", ["Alice"])
+        walk = ask.target_questions("walk", (), extracted)
+        self.assertIsNotNone(walk)
+        self.assertEqual(set(walk.questions), {"direction"})
+        self.assertEqual(set(walk.questions["direction"]["criteria"]),
+                         {"forward", "back", "left", "right", "unclear"})
+        self.assertEqual(walk.target_keys, {})
+
+        wait = ask.target_questions("wait", (), extracted)
+        self.assertIsNotNone(wait)
+        self.assertEqual(set(wait.questions), {"time"})
+        self.assertEqual(set(wait.questions["time"]["criteria"]),
+                         {"morning", "noon", "evening", "night", "duration", "unclear"})
+        self.assertEqual(wait.questions["time"]["criteria"]["duration"], "a duration in seconds was given")
+        for skill in ("look", "jump", "eat"):
+            with self.subTest(skill=skill):
+                self.assertIsNone(ask.target_questions(skill, (), extracted))
 
 
 class SuccessfulInterpretationTests(unittest.TestCase):
@@ -603,6 +647,149 @@ class SuccessfulInterpretationTests(unittest.TestCase):
         self.assertIsInstance(plan, ask.Plan)
         self.assertEqual(plan.step, "hit 100 400")
 
+    def test_look_jump_and_eat_render_their_steps(self):
+        cases = (
+            ("Alice 見て", "look", "look"),
+            ("Alice ジャンプして", "jump", "jump"),
+            ("Alice 食べて", "eat", "eat"),
+        )
+        for sentence, skill, step in cases:
+            with self.subTest(skill=skill):
+                plan = interpret_with_second(sentence, skill)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.bot, plan.step), ("Alice", step))
+
+    def test_look_and_eat_ignore_stray_numbers_like_come(self):
+        for skill in ("look", "eat"):
+            with self.subTest(skill=skill):
+                plan = interpret_with_second(f"Alice {skill} 5000", skill, numbers={"n1": "count"})
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.count, plan.every, plan.step), (None, None, skill))
+
+    def test_jump_counts_are_optional_capped_at_64_and_never_scaled(self):
+        cases = (
+            ("Alice 3回ジャンプして", "jump 3"),
+            ("Alice jump 64 times", "jump 64"),
+        )
+        for sentence, step in cases:
+            with self.subTest(sentence=sentence):
+                plan = interpret_with_second(sentence, "jump")
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual(plan.step, step)
+        for sentence in ("Alice 100回ジャンプして", "Alice jump 65 times", "Alice jump 0 times"):
+            with self.subTest(sentence=sentence):
+                result = interpret_with_second(sentence, "jump")
+                self.assertEqual(result, ask.Refusal("invalid_number"))
+
+    def test_walk_renders_direction_and_seconds_without_tick_scaling(self):
+        cases = (
+            ("Alice 前に5秒歩いて", "forward", None, "walk forward 5"),
+            ("Alice mae ni 5byou aruite", "forward", None, "walk forward 5"),
+            ("Alice walk back 2 seconds", "back", None, "walk back 2"),
+            ("Alice walk left", "left", None, "walk left"),
+            ("Alice walk right 10s", "right", None, "walk right 10"),
+            ("Alice walk forward 5", "forward", {"n1": "every"}, "walk forward 5"),
+            ("Alice walk forward 5", "forward", {"n1": "count"}, "walk forward 5"),
+        )
+        for sentence, direction, numbers, step in cases:
+            with self.subTest(sentence=sentence, numbers=numbers):
+                plan = interpret_with_second(sentence, "walk", selected=direction, numbers=numbers)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual(plan.step, step)
+
+    def test_walk_durations_outside_one_to_ten_seconds_are_refused(self):
+        for sentence in ("Alice 前に20秒歩いて", "Alice walk forward 1 minute", "Alice walk forward 0 seconds",
+                         "Alice walk forward 20 ticks"):
+            with self.subTest(sentence=sentence):
+                result = interpret_with_second(sentence, "walk", selected="forward")
+                self.assertEqual(result, ask.Refusal("invalid_number"))
+
+    def test_an_unclear_walk_direction_is_a_specific_refusal(self):
+        result = interpret_with_second("Alice walk somewhere", "walk", selected="unclear")
+        self.assertEqual(result, ask.Refusal("unclear_direction"))
+
+    def test_a_low_confidence_walk_direction_opens_direction_candidates(self):
+        sentence = "Alice walk forward 5 seconds"
+        extracted = ask.extract(sentence, ["Alice"])
+        first_questions = ask.first_questions(extracted, ["Alice"])
+        first = first_response(first_questions, "walk")
+        direction_questions = ask.target_questions("walk", (), extracted)
+        self.assertIsNotNone(direction_questions)
+        answer = choice(direction_questions.questions["direction"], "forward", 0.4)
+        answer["probabilities"] = {"forward": 0.4, "back": 0.2, "left": 0.1, "right": 0.0, "unclear": 0.3}
+        second = direction_questions.read(response({"direction": answer}))
+        result = ask.interpret(extracted, first, second, threshold=0.8)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([plan.step for plan in result.plans],
+                         ["walk forward 5", "walk back 5", "walk left 5"])
+        self.assertEqual(result.confidence, 0.4)
+
+    def test_wait_renders_seconds_and_minutes_as_seconds(self):
+        cases = (
+            ("Alice 30秒待って", "wait 30"),
+            ("Alice 2分待って", "wait 120"),
+            ("Alice 2fun matte", "wait 120"),
+            ("Alice wait 5 seconds", "wait 5"),
+            ("Alice wait 10 minutes", "wait 600"),
+        )
+        for sentence, step in cases:
+            with self.subTest(sentence=sentence):
+                plan = interpret_with_second(sentence, "wait", selected="duration")
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual(plan.step, step)
+        bare = interpret_with_second("Alice wait 5", "wait", selected="duration", numbers={"n1": "every"})
+        self.assertIsInstance(bare, ask.Plan)
+        self.assertEqual(bare.step, "wait 5")
+
+    def test_wait_renders_each_time_of_day(self):
+        cases = (
+            ("Alice 朝まで待って", "morning", "wait morning"),
+            ("Alice 昼まで待って", "noon", "wait noon"),
+            ("Alice 夕方まで待って", "evening", "wait evening"),
+            ("Alice 夜まで待って", "night", "wait night"),
+        )
+        for sentence, selected, step in cases:
+            with self.subTest(sentence=sentence):
+                plan = interpret_with_second(sentence, "wait", selected=selected)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual(plan.step, step)
+
+    def test_wait_durations_outside_one_to_600_seconds_are_refused(self):
+        for sentence in ("Alice 601秒待って", "Alice wait 11 minutes", "Alice wait 0 seconds"):
+            with self.subTest(sentence=sentence):
+                result = interpret_with_second(sentence, "wait", selected="duration")
+                self.assertEqual(result, ask.Refusal("invalid_number"))
+
+    def test_wait_refuses_an_unclear_or_missing_duration(self):
+        unclear = interpret_with_second("Alice wait a while", "wait", selected="unclear")
+        self.assertEqual(unclear, ask.Refusal("unclear_wait_time"))
+        missing = interpret_with_second("Alice wait", "wait", selected="duration")
+        self.assertEqual(missing, ask.Refusal("unclear_wait_time"))
+
+    def test_hold_and_drop_choose_inventory_items_like_give(self):
+        candidates = (("minecraft:bread", "Bread / パン"),)
+        for skill in ("hold", "drop"):
+            with self.subTest(skill=skill):
+                plan = interpret_with_second(f"Alice {skill} something", skill, candidates=candidates)
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual(plan.step, f"{skill} minecraft:bread")
+
+    def test_a_literal_hold_or_drop_item_resolves_directly_and_drop_takes_a_count(self):
+        candidates = (("minecraft:bread", "Bread / パン"),)
+        held = interpret_with_second("Alice hold bread", "hold", candidates=candidates)
+        self.assertIsInstance(held, ask.Plan)
+        self.assertEqual(held.step, "hold minecraft:bread")
+        dropped = interpret_with_second("Alice drop 3 bread", "drop", candidates=candidates,
+                                        numbers={"n1": "count"})
+        self.assertIsInstance(dropped, ask.Plan)
+        self.assertEqual(dropped.step, "drop minecraft:bread 3")
+
+    def test_hold_refuses_a_count_because_its_step_has_no_count_argument(self):
+        candidates = (("minecraft:bread", "Bread / パン"),)
+        result = interpret_with_second("Alice hold 3 bread", "hold", candidates=candidates,
+                                       numbers={"n1": "count"})
+        self.assertEqual(result, ask.Refusal("invalid_number"))
+
 
 class RangeTests(unittest.TestCase):
     def interpret_unit_sentence(self, sentence: str, skill: str):
@@ -612,6 +799,7 @@ class RangeTests(unittest.TestCase):
             "hit": (("zombie", "Zombie"),),
             "mine": ask.MINE_CANDIDATES,
             "give": (("minecraft:bread", "Bread"),),
+            "drop": (("minecraft:bread", "Bread"),),
         }.get(skill, ())
         return ask.interpret(extracted, first_response(questions, skill), None,
                              threshold=0.5, candidates=candidates)
@@ -622,6 +810,7 @@ class RangeTests(unittest.TestCase):
             ("Alice hit zombie 1 times 1200 tick", "hit", "hit zombie 1 1200"),
             ("Alice mine oak_log 1000 times", "mine", "mine oak_log 1000"),
             ("Alice give minecraft:bread 10455 times", "give", "give minecraft:bread 10455"),
+            ("Alice drop minecraft:bread 10455 times", "drop", "drop minecraft:bread 10455"),
         )
         for sentence, skill, step in valid:
             with self.subTest(sentence=sentence):
@@ -633,6 +822,7 @@ class RangeTests(unittest.TestCase):
             ("Alice hit zombie 1 times 1201 tick", "hit"),
             ("Alice mine oak_log 1001 times", "mine"),
             ("Alice give minecraft:bread 10456 times", "give"),
+            ("Alice drop minecraft:bread 10456 times", "drop"),
         )
         for sentence, skill in invalid:
             with self.subTest(sentence=sentence):
@@ -686,10 +876,12 @@ class RefusalTests(unittest.TestCase):
         self.assertIsInstance(result, ask.Refusal)
         self.assertEqual(result.reason, "ambiguous_count")
 
-    def test_empty_hit_and_give_candidate_sets_say_what_is_missing(self):
+    def test_empty_hit_and_inventory_candidate_sets_say_what_is_missing(self):
         cases = (
             ("Alice 何かを殴って", "hit", "no_entities"),
             ("Alice りんごちょうだい", "give", "no_items"),
+            ("Alice 何か持って", "hold", "no_items"),
+            ("Alice 何か捨てて", "drop", "no_items"),
         )
         for sentence, skill, reason in cases:
             with self.subTest(skill=skill):
@@ -700,6 +892,8 @@ class RefusalTests(unittest.TestCase):
         cases = (
             ("hit", (("minecraft:zombie", "Zombie"),), "no_matching_entity", "Alice"),
             ("give", (("minecraft:bread", "Bread"),), "no_matching_item", "Alice"),
+            ("hold", (("minecraft:bread", "Bread"),), "no_matching_item", "Alice"),
+            ("drop", (("minecraft:bread", "Bread"),), "no_matching_item", "Alice"),
             ("mine", (("stone", "Stone"),), "no_target", None),
         )
         for skill, candidates, reason, bot in cases:
@@ -792,8 +986,8 @@ class CandidateAndSafetyTests(unittest.TestCase):
         self.assertIsInstance(result, ask.Candidates)
         self.assertEqual([plan.bot for plan in result.plans], ["Bob", "Alice", "Cara"])
 
-    def test_unnamed_hit_and_give_still_need_a_named_bot(self):
-        for skill in ("hit", "give"):
+    def test_unnamed_hit_and_inventory_skills_still_need_a_named_bot(self):
+        for skill in ("hit", "give", "hold", "drop"):
             with self.subTest(skill=skill):
                 bots = ["Alice", "Bob"]
                 extracted = ask.extract(f"{skill} something", bots)
@@ -868,8 +1062,8 @@ class CandidateAndSafetyTests(unittest.TestCase):
         extracted = ask.extract("come", bots)
         questions = ask.first_questions(extracted, bots)
         skill_answer = choice(questions.questions["skill"], "come", 0.5)
-        skill_answer["probabilities"] = {"stop": 0.38, "come": 0.5, "hit": 0.0, "mine": 0.0, "give": 0.0,
-                                         "other": 0.01}
+        skill_answer["probabilities"] = dict.fromkeys(questions.questions["skill"]["criteria"], 0.0)
+        skill_answer["probabilities"].update({"stop": 0.38, "come": 0.5, "other": 0.01})
         bot_answer = choice(questions.questions["bot"], "b01", 0.72)
         bot_answer["probabilities"] = {"b01": 0.72, "b02": 0.2, "other": 0.05, "unnamed": 0.03}
         first = response({"scope": noul(0.99), "skill": skill_answer, "bot": bot_answer})
@@ -879,10 +1073,10 @@ class CandidateAndSafetyTests(unittest.TestCase):
                          [("Alice", "come"), ("Alice", "stop")])
         self.assertEqual(result.confidence, 0.5)
 
-    def test_give_and_hit_never_offer_another_bot_with_the_first_bots_target(self):
+    def test_bot_dependent_target_skills_never_offer_another_bot_with_the_first_bots_target(self):
         # Candidates came from the chosen Bot's inventory or surroundings; Bob may hold no apple.
         candidates = (("minecraft:apple", "minecraft:apple"),)
-        for skill in ("give", "hit"):
+        for skill in ("give", "hit", "hold", "drop"):
             with self.subTest(skill=skill):
                 extracted = ask.extract(f"{skill} food", ["Alice", "Bob"])
                 questions = ask.first_questions(extracted, ["Alice", "Bob"])
@@ -905,14 +1099,8 @@ class CandidateAndSafetyTests(unittest.TestCase):
         target_questions = ask.target_questions("mine", ask.MINE_CANDIDATES, extracted)
         self.assertIsNotNone(target_questions)
         skill_answer = choice(questions.questions["skill"], "mine", 0.5)
-        skill_answer["probabilities"] = {
-            "stop": 0.0,
-            "come": 0.2,
-            "hit": 0.0,
-            "mine": 0.5,
-            "give": 0.3,
-            "other": 0.0,
-        }
+        skill_answer["probabilities"] = dict.fromkeys(questions.questions["skill"]["criteria"], 0.0)
+        skill_answer["probabilities"].update({"come": 0.2, "mine": 0.5, "give": 0.3})
         first = response({
             "scope": noul(0.99),
             "skill": skill_answer,

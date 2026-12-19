@@ -20,6 +20,13 @@ Examples:
 /botask Alice hit the nearest zombie 3 times every 2 seconds
 /botask Alice mine 10 oak logs
 /botask Alice give me 2 apples
+/botask Alice look at me
+/botask Alice jump 3 times
+/botask Alice walk forward for 5 seconds
+/botask Alice hold an apple
+/botask Alice drop 2 apples
+/botask Alice eat
+/botask Alice wait until night
 ```
 
 Japanese sentences work too:
@@ -55,7 +62,14 @@ The answer is always one of the built-in chain skills:
 | `come` | Come to the asking player |
 | `hit` | Hit an entity, optionally a count and an interval |
 | `mine` | Mine one kind of block, optionally a count |
-| `give` | Give one kind of item from the Bot's inventory, optionally a count |
+| `give` | Give one kind of item from the Bot's inventory to the asking player, optionally a count |
+| `look` | Turn to face the asking player |
+| `jump` | Jump, optionally a count from 1 to 64 |
+| `walk` | Walk forward, back, left or right, optionally for 1 to 10 seconds |
+| `hold` | Hold one kind of item from the Bot's inventory |
+| `drop` | Drop one kind of item from the Bot's inventory here, optionally a count |
+| `eat` | Eat, with no arguments |
+| `wait` | Wait 1 to 600 seconds, or until morning, noon, evening or night |
 
 Only Bots you may control and that are online are choices. Another player's private Bot is not offered or added
 to the Bot choices sent to the language service.
@@ -63,12 +77,12 @@ to the Bot choices sent to the language service.
 Naming a Bot that is not online, or that you may not control, refuses the request; the refusal names up to three
 online Bots you may control. If the sentence names no Bot and exactly one online Bot is yours to control, an
 otherwise valid request goes to that Bot. With several Bots, an otherwise clear request can open the confirmation
-form with one button per Bot, up to three. An unnamed `hit` or `give` request needs a Bot name because its
-entity or item choices come from one Bot's surroundings or inventory. With more than three Bots, an unnamed
-request refuses instead of offering only some of them.
+form with one button per Bot, up to three. An unnamed `hit`, `give`, `hold` or `drop` request needs a Bot name
+because its entity or item choices come from one Bot's surroundings or inventory. With more than three Bots, an
+unnamed request refuses instead of offering only some of them.
 
 `/botask` does not read intentions beyond that shape. It does not run several steps, answer questions, chat, use
-coordinates, choose players as targets, or write a custom script. If the sentence is outside the five skills, use
+coordinates, choose players as targets, or write a custom script. If the sentence is outside these skills, use
 `/botscript run chain` or plain `/bot` commands yourself.
 
 ## What happens
@@ -140,10 +154,11 @@ choose among fixed answers:
 
 - the names of online Bots the asking player may control;
 - for `hit`, the types of non-player entities within 16 blocks of the chosen Bot, once each;
-- for `give`, the item types in the chosen Bot's inventory, once each;
+- for `give`, `hold` and `drop`, the item types in the chosen Bot's inventory, once each;
 - for `mine`, Endbot's fixed list of minable block types.
 
-The fixed instructions describe the five skills, the meaning of count and interval numbers, and the allowed answers.
+The fixed instructions describe the twelve skills, the meaning of count, duration and interval numbers, and the
+allowed answers.
 
 Endbot does **not** send GamerTags, XUIDs, player or Bot coordinates, or server chat. It does not send other players'
 private Bot names as choices or candidate context. The sentence itself is sent exactly as typed, so any fact a player

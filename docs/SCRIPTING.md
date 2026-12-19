@@ -274,11 +274,22 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
 | `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best` | `count` blocks |
 | `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer gives nothing | dropped |
+| `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
+| `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
+| `walk <forward\|back\|left\|right> [seconds]` | `歩いて` | Walks that way (default 1 second, max 10) | the move ended |
+| `hold <item>` | `持って` | Holds the item | at once |
+| `drop <item> [count]` | `捨てて` | Drops that many where the bot stands (default 1), without coming first | dropped |
+| `eat` | `食べて` | Holds the first food it carries and uses it until eaten | one was eaten, or it fails when full |
+| `wait <seconds\|morning\|noon\|evening\|night>` | `待って` | Waits seconds (max 600) or until that time | the time came |
 
 - The whole text is checked before the bot moves: an unknown skill or a bad count names the step and runs nothing.
 - `hit` without a count never ends on its own, so it may only be the last step; `stop` or a new input ends it.
 - Block and item types always mean a type (`mine once` mines a block called `once`, not the crosshair); a bare name
   gets `minecraft:`.
+- `walk` also accepts the directions `前` `後ろ` `左` `右`; `back` uses the move API's `backward`.
+- `drop` and `give` take one item type, so `all`, `stack`, numeric slots and armor slot names are refused.
+- `wait` times are world times modulo 24000: morning 0, noon 6000, evening 12000 and night 13000.
+  A wait for a time of day gives up after a full day if the time does not pass (the daylight cycle is off).
 - A step that is refused, stopped, replaced by another input or not done in time ends the chain with
   "Alice stopped at step 2/4 (hit zombie 3): …". The run's cleanup then stops the inputs the chain still owns.
 - A `mine` step cannot yet tell its own mining from a newer `destroy` someone started on the same Bot: it waits for

@@ -8,8 +8,11 @@ import { startRun } from './host.mjs';
 const source = readFileSync(new URL('../core/src/endbot_core/builtin_scripts/chain.luau', import.meta.url), 'utf8');
 
 // A fake Bot: every continuing operation returns a job, and its wait ends with the reason `ends` gives.
-function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null } = {}) {
+function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, eat = false } = {}) {
   const calls = [];
+  const inventory = slots ?? [
+    { slot: '1', name: 'minecraft:oak_log', count: 64 }, { slot: '2', name: 'minecraft:cobblestone', count: 64 },
+  ];
   let nextId = 1;
   return {
     calls,
@@ -19,11 +22,11 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null } 
         if (refuse[event.operation]) return { ok: false, code: 'conflict', reason: refuse[event.operation] };
         if (event.operation === 'inventory') {
           // By default the Bot holds plenty of whatever it is asked to drop.
-          return { ok: true, code: 'ok', data: { name: 'Alice', slots: slots ?? [
-            { slot: '1', name: 'minecraft:oak_log', count: 64 }, { slot: '2', name: 'minecraft:cobblestone', count: 64 },
-          ] } };
+          return { ok: true, code: 'ok', data: { name: 'Alice', slots: inventory } };
         }
-        const kind = { tp: 'tp', attack: 'attack', destroy: 'mining' }[event.operation];
+        const kind = {
+          tp: 'tp', attack: 'attack', destroy: 'mining', move: 'move', jump: 'jump', use: 'use',
+        }[event.operation];
         if (!kind || event.params.mode === 'stop') return { ok: true, code: 'ok' };
         const job = kind === 'mining' ? { kind } : { kind, ids: { 'uuid-alice': nextId++ } };
         return { ok: true, code: 'ok', job };
@@ -31,7 +34,14 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null } 
       onWaitJob(event) {
         const kind = event.job.kind;
         calls.push(['wait', kind]);
-        const end = ends[kind] ?? { tp: 'arrived', attack: 'count reached', mining: 'block count reached' }[kind];
+        if (kind === 'use' && eat) {
+          const index = inventory.findIndex(slot => slot.name === 'minecraft:bread');
+          if (index >= 0 && --inventory[index].count === 0) inventory.splice(index, 1);
+        }
+        const end = ends[kind] ?? {
+          tp: 'arrived', attack: 'count reached', mining: 'block count reached',
+          move: 'duration elapsed', jump: 'count reached', use: 'completed',
+        }[kind];
         if (end === 'timeout') return { ok: false, code: 'timeout', reason: 'timeout', results: [] };
         const results = kind === 'mining'
           ? [{ name: 'Alice', ok: true, code: 'ok', reason: end, mining: { state: mining, reason: end } }]
@@ -44,6 +54,27 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null } 
 }
 
 const ops = calls => calls.filter(call => call[0] !== 'wait');
+
+function clockedRun(fake, start) {
+  let time = start;
+  const waits = [];
+  let timeReads = 0;
+  return {
+    waits,
+    timeReads: () => timeReads,
+    options: {
+      ...fake.options,
+      onWait(event) {
+        time = (time + event.ticks) % 24000;
+        waits.push(event.ticks);
+      },
+      onWorldTime() {
+        timeReads += 1;
+        return { ok: true, code: 'ok', data: { time, phase: 'day' } };
+      },
+    },
+  };
+}
 
 test('runs every step in order, waiting for each one to end', async () => {
   const fake = fakeBot();
@@ -75,6 +106,28 @@ test('Japanese skill names, new lines and defaults', async () => {
   ]);
 });
 
+test('new skill forms and Japanese aliases parse and run', async () => {
+  const fake = fakeBot({ eat: true, slots: [
+    { slot: '1', name: 'minecraft:cobblestone', count: 64 }, { slot: '2', name: 'minecraft:bread', count: 1 },
+  ] });
+  const clock = clockedRun(fake, 0);
+  const steps = [
+    '見て', 'こっち見て', 'ジャンプ', '跳んで 2', '歩いて 前 2', 'walk back', 'walk 左', 'walk 右',
+    '持って bread', '捨てて oak_log 2', '食べて', '待って 1',
+  ].join(';');
+  const run = startRun(source, { bot: 'Alice', steps }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['look', { target: 'me' }], ['look', { target: 'me' }],
+    ['jump', { count: 1 }], ['jump', { count: 2 }],
+    ['move', { direction: 'forward', ticks: 40 }], ['move', { direction: 'backward', ticks: 20 }],
+    ['move', { direction: 'left', ticks: 20 }], ['move', { direction: 'right', ticks: 20 }],
+    ['hold', { item: 'minecraft:bread' }], ['drop', { selector: 'minecraft:oak_log', count: 2 }],
+    ['inventory', {}], ['hold', { item: 'minecraft:bread' }], ['use', { hold: 40 }], ['inventory', {}],
+  ]);
+  assert.deepEqual(clock.waits, [20]);
+});
+
 test('every step is checked before anything runs', async () => {
   for (const [steps, message] of [
     ['come; fly 3', /step 2: unknown skill fly/],
@@ -85,6 +138,31 @@ test('every step is checked before anything runs', async () => {
     ['hit zombie 0', /count must be/],
     ['mine stone 5 6', /mine <type> \[count\]/],
     ['come now', /come takes nothing/],
+    ['stop; look now', /step 2: look takes nothing/],
+    ['stop; jump 0', /step 2: jump: count must be 1-64/],
+    ['stop; jump 65', /step 2: jump: count must be 1-64/],
+    ['stop; jump often', /step 2: jump: count must be 1-64/],
+    ['stop; jump 2 extra', /step 2: jump \[count\]/],
+    ['stop; walk', /step 2: walk needs a direction/],
+    ['stop; walk north', /step 2: walk: direction/],
+    ['stop; walk forward 0', /step 2: walk: seconds must be 1-10/],
+    ['stop; walk forward 11', /step 2: walk: seconds must be 1-10/],
+    ['stop; walk forward 2 extra', /step 2: walk <forward\|back\|left\|right> \[seconds\]/],
+    ['stop; hold', /step 2: hold needs an item type/],
+    ['stop; hold bread 2', /step 2: hold <item>/],
+    ['stop; drop all', /step 2: drop needs one item type, not all/],
+    ['stop; drop stack', /step 2: drop needs one item type, not stack/],
+    ['stop; drop offhand', /step 2: drop needs one item type, not offhand/],
+    ['stop; drop head', /step 2: drop needs one item type, not head/],
+    ['stop; drop 3', /step 2: drop needs an item type/],
+    ['stop; drop bread 0', /step 2: drop: invalid count 0/],
+    ['stop; drop bread 1.5', /step 2: drop: invalid count 1\.5/],
+    ['stop; eat now', /step 2: eat takes nothing/],
+    ['stop; wait', /step 2: wait needs seconds or morning, noon, evening or night/],
+    ['stop; wait 0', /step 2: wait: seconds must be 1-600/],
+    ['stop; wait 601', /step 2: wait: seconds must be 1-600/],
+    ['stop; wait someday', /step 2: wait: seconds must be 1-600/],
+    ['stop; wait 1 extra', /step 2: wait <seconds\|morning\|noon\|evening\|night>/],
     [' ; ', /no steps/],
     [Array(17).fill('stop').join(';'), /at most 16 steps/],
   ]) {
@@ -140,8 +218,125 @@ test('types are namespaced, so a type is never read as a command word', async ()
   const run = startRun(source, { bot: 'Alice', steps: 'mine once; mine Continuous 2' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
-    ['destroy', { type: 'minecraft:once', tool: 'best' }], ['destroy', { type: 'minecraft:continuous', count: 2, tool: 'best' }],
+    ['destroy', { type: 'minecraft:once', tool: 'best' }],
+    ['destroy', { type: 'minecraft:continuous', count: 2, tool: 'best' }],
   ]);
+});
+
+test('look faces whoever started the run at once', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'look' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [['look', { target: 'me' }]]);
+});
+
+test('jump waits until its count is reached', async () => {
+  let fake = fakeBot();
+  let run = startRun(source, { bot: 'Alice', steps: 'jump 3' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [['jump', { count: 3 }], ['wait', 'jump']]);
+
+  fake = fakeBot({ ends: { jump: 'stopped' } });
+  run = startRun(source, { bot: 'Alice', steps: 'jump 3' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(jump 3\): stopped/);
+});
+
+test('walk moves in the requested direction for that many seconds', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'walk back 2' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [
+    ['move', { direction: 'backward', ticks: 40 }], ['wait', 'move'],
+  ]);
+});
+
+test('hold holds the item at once', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'hold iron_sword' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [['hold', { item: 'minecraft:iron_sword' }]]);
+});
+
+test('drop drops where the bot stands without coming first', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'drop oak_log 2' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [['drop', { selector: 'minecraft:oak_log', count: 2 }]]);
+});
+
+test('eat holds the first food, uses it long enough and confirms one went down', async () => {
+  let fake = fakeBot({ eat: true, slots: [
+    { slot: '1', name: 'minecraft:cobblestone', count: 64 }, { slot: '4', name: 'minecraft:bread', count: 2 },
+  ] });
+  let run = startRun(source, { bot: 'Alice', steps: 'eat' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['hold', { item: 'minecraft:bread' }], ['use', { hold: 40 }], ['inventory', {}],
+  ]);
+
+  fake = fakeBot({ slots: [{ slot: '1', name: 'minecraft:cobblestone', count: 64 }] });
+  run = startRun(source, { bot: 'Alice', steps: 'eat' }, fake.options);
+  let end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(eat\): no food to eat/);
+  assert.deepEqual(ops(fake.calls), [['inventory', {}]]);
+
+  fake = fakeBot({ slots: [{ slot: '1', name: 'minecraft:bread', count: 1 }] });
+  run = startRun(source, { bot: 'Alice', steps: 'eat' }, fake.options);
+  end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(eat\): could not eat \(full\?\)/);
+
+  fake = fakeBot({ eat: true, ends: { use: 'stopped' }, slots: [{ slot: '1', name: 'minecraft:bread', count: 1 }] });
+  run = startRun(source, { bot: 'Alice', steps: 'eat' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+
+  fake = fakeBot({ ends: { use: 'stopped' }, slots: [{ slot: '1', name: 'minecraft:bread', count: 1 }] });
+  run = startRun(source, { bot: 'Alice', steps: 'eat' }, fake.options);
+  end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(eat\): stopped/);
+});
+
+test('wait seconds pauses in slices no longer than the wait slice', async () => {
+  const fake = fakeBot();
+  const clock = clockedRun(fake, 0);
+  const run = startRun(source, { bot: 'Alice', steps: 'wait 11' }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(clock.waits, [200, 20]);
+  assert.equal(clock.timeReads(), 0);
+});
+
+test('wait for a time of day polls the world time in slices', async () => {
+  const fake = fakeBot();
+  const clock = clockedRun(fake, 1000);
+  const run = startRun(source, { bot: 'Alice', steps: 'wait noon' }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.equal(clock.waits.length, 25);
+  assert.ok(clock.waits.every(ticks => ticks <= 200));
+  assert.equal(clock.timeReads(), 26);
+});
+
+test('wait morning crosses midnight without waiting another day', async () => {
+  const fake = fakeBot();
+  const clock = clockedRun(fake, 23990);
+  const run = startRun(source, { bot: 'Alice', steps: 'wait morning' }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(clock.waits, [20]);
+  assert.equal(clock.timeReads(), 2);
+});
+
+test('every named time of day parses and an already reached time ends at once', async () => {
+  for (const [word, time] of [['morning', 0], ['noon', 6000], ['evening', 12000], ['night', 13000]]) {
+    const fake = fakeBot();
+    const clock = clockedRun(fake, time);
+    const run = startRun(source, { bot: 'Alice', steps: `wait ${word}` }, clock.options);
+    assert.equal((await run.done).type, 'done', word);
+    assert.deepEqual(clock.waits, [], word);
+    assert.equal(clock.timeReads(), 1, word);
+  }
 });
 
 test('give hands over exactly the amount, or nothing', async () => {

@@ -16,7 +16,7 @@ from endbot_core.events import Event, reason
 from endbot_core.goto_reasons import GOTO_REASONS
 from endbot_core.pathfinding import UNKNOWN, find_path, simplify
 from endbot_core.pathfinding import standing_cell as feet_cell
-from endbot_core.principal import Principal
+from endbot_core.principal import Principal, names_caller
 from endbot_core.terrain_wire import decode_snapshot
 
 HORIZONTAL_RANGE = 64
@@ -57,7 +57,9 @@ RUNTIME_FINISH_REASONS = {
     "node_limit": "no_path",
     "read timeout": "no_path",
     "target moved": "stuck",
-    "target lost": "no_path",
+    # Never a chain teleport-fallback class: a wait that reads the runtime end before the detailed reason is
+    # recorded must not teleport after a player who left the dimension.
+    "target lost": "stuck",
     "stuck": "stuck",
 }
 
@@ -189,7 +191,11 @@ class GotoManager:
             start=start, goal=goal, goal_radius=goal_radius,
             dimension=canonical_dimension(resolved.get("dimension")),
             target_parameters=copy.deepcopy(parameters) if player_target else None,
-            target_sender=sender if player_target else None,
+            # Only `me` needs the command sender again; a named player is looked up by name, so the job keeps
+            # working after the sender logs out, like any other job.
+            target_sender=(
+                (sender if names_caller(parameters.get("target")) else Principal()) if player_target else None
+            ),
             deadline=now + HARD_TIMEOUT_TICKS * TICK_SECONDS + HARD_TIMEOUT_GRACE_SECONDS,
         )
         with self._lock:

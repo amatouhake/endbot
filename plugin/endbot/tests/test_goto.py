@@ -8,6 +8,7 @@ from unittest.mock import patch
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import reason_text
 from endbot_core.pathfinding import OPEN, SOLID, UNKNOWN, PathResult, Terrain
+from endbot_core.principal import Principal
 from endbot_core.terrain_wire import encode_snapshot
 from endbotd.goto import (
     HARD_TIMEOUT_TICKS,
@@ -366,9 +367,31 @@ class GotoManagerTests(unittest.TestCase):
         harness.until(lambda: len(harness.control.routes) == 1, "the first route")
         self.confirm_current_route(harness)
         harness.finish_cycle()
-        self.assertEqual(harness.control.finishes, [(7, "no_path")])  # the runtime's smaller vocabulary
+        # The runtime's smaller vocabulary; never no_path, which chain treats as "teleport instead".
+        self.assertEqual(harness.control.finishes, [(7, "stuck")])
         self.assertEqual(harness.jobs.records, [(IDENTITY, "goto", 7, "target lost")])
         self.assertEqual(reason_text(harness.events[0].data["reason"]), "the player left or changed dimension")
+
+    def test_a_named_player_destination_is_resolved_again_without_the_command_sender(self):
+        world = PlayerTargetWorld([(4, 64, 0)])
+        sender = object()
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "Steve"}, sender=sender, world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertEqual(harness.control.finishes, [(7, "arrived")])
+        self.assertEqual(len(world.resolutions), 1)
+        self.assertIsNot(world.resolutions[0][2], sender)
+        self.assertIsInstance(world.resolutions[0][2], Principal)
+
+    def test_me_is_resolved_again_with_the_command_sender(self):
+        world = PlayerTargetWorld([(4, 64, 0)])
+        sender = object()
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "me"}, sender=sender, world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertIs(world.resolutions[0][2], sender)
 
     def test_a_coordinate_destination_is_not_resolved_again_on_arrival(self):
         world = PlayerTargetWorld([(99, 64, 0)])

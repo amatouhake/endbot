@@ -299,10 +299,12 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - `walk` also accepts the directions `前` `後ろ` `左` `右`; `back` uses the move API's `backward`.
 - `drop`, `give` and `smelt` take one item type, so `all`, `stack`, numeric slots and armor slot names are refused.
 - `smelt` checks the whole count before moving anything. One fuel type is chosen in this order: `coal` or `charcoal`
-  (8 items each), `coal_block` (80), `blaze_rod` (12), any planks (1.5), any log or wood including stripped ones
-  (1.5), `stick` (0.5) and `bamboo` (0.25); the pieces needed are rounded up. A log being smelted is not used as its
-  own fuel. When the fuel slot already holds enough, none is added. When it holds some, only more of that same type
-  can go on top, so the Bot tops it up with that type or fails before moving anything.
+  (8 items each), `coal_block` (80), `blaze_rod` (12), planks that burn (1.5), logs or wood that burn, including
+  stripped ones (1.5), `stick` (0.5) and `bamboo` (0.25); crimson and warped wood do not burn. The pieces needed
+  are rounded up. A log being smelted is not used as its own fuel. When the input slot already holds the same item,
+  fuel is planned for what is there plus what is added. When the fuel slot already holds enough, none is added. When
+  it holds some, only more of that same type can go on top, so the Bot tops it up with that type or fails before
+  moving anything.
 - If no single fuel type suffices, `smelt` moves nothing. A busy input, or a partial input or fuel move, fails the step;
   items already moved stay where they are.
 - `collect` fails with "nothing to collect" when the output is empty. If a full inventory moves only part, the step
@@ -1143,7 +1145,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:container()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:container()` | target: string | area: area |
 | `:take()` | selector: stringOrInteger | count: integer, from: string, fromX: coordinate, fromY: coordinate, fromZ: coordinate, area: area |
-| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, fuel: boolean, area: area |
+| `:put()` | selector: stringOrInteger | count: integer, into: string, intoX: coordinate, intoY: coordinate, intoZ: coordinate, fuel: boolean, input: boolean, area: area |
 | `:craft()` | item: string | count: integer, with: string, at: string, atX: coordinate, atY: coordinate, atZ: coordinate, area: area |
 | `:jump()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
 | `:attack()` | none | mode: once / continuous / stop, interval: integer, ticks: integer, count: integer |
@@ -1175,8 +1177,8 @@ b:put("oak_log", {count = 8, into = "furnace", fuel = true})
 - Nothing moved is `ok=false`: `not_found` (no such items), `timeout`, `conflict` (no room, or BDS refused), or why
   the container could not be used, such as `blocked` or `out_of_reach`.
 - Furnaces, blast furnaces, smokers and brewing stands route what is put into them as [container commands](COMMANDS.md#containers)
-  describe. `fuel = true` forces the fuel slot; it is a presence-only flag and cannot be `false`. `put("all")` is
-  refused in those containers.
+  describe. `fuel = true` forces the fuel slot and `input = true` the furnace input slot; they are presence-only
+  flags, cannot be `false`, and cannot be used together. `put("all")` is refused in those containers.
 - The Bot's running inputs end with the reason `container opened`.
 
 `craft` also answers when it is done:

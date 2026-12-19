@@ -239,14 +239,23 @@ local function slotNamed(slots, label)
     return nil
 end
 
+-- The burnable log/wood/planks families of the runtime's fuel list: crimson and warped wood does not burn.
+local FUEL_WOODS = " acacia birch cherry dark_oak jungle mangrove oak pale_oak poplar spruce "
+local function burnableWood(name)
+    local base = string.match(name, "^stripped_(.+)$") or name
+    local wood = string.match(base, "^(.+)_log$") or string.match(base, "^(.+)_wood$")
+    if wood and string.find(FUEL_WOODS, " " .. wood .. " ", 1, true) then return true end
+    local planks = string.match(name, "^(.+)_planks$")
+    return planks == "bamboo" or (planks ~= nil and string.find(FUEL_WOODS, " " .. planks .. " ", 1, true) ~= nil)
+end
+
 local function fuelInfo(name)
     name = bare(name)
     if name == "coal" then return 8, 1 end
     if name == "charcoal" then return 8, 2 end
     if name == "coal_block" then return 80, 3 end
     if name == "blaze_rod" then return 12, 4 end
-    if string.sub(name, -7) == "_planks" then return 1.5, 5 end
-    if string.sub(name, -4) == "_log" or string.sub(name, -5) == "_wood" then return 1.5, 6 end
+    if burnableWood(name) then return 1.5, if string.sub(name, -7) == "_planks" then 5 else 6 end
     if name == "stick" then return 0.5, 7 end
     if name == "bamboo" then return 0.25, 8 end
     return nil, nil
@@ -358,18 +367,26 @@ function skills.smelt(b, step)
     if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
     local before = b:container(step.kind)
     if not before.ok then return false, before.reason end
+    local slots = before.data and before.data.slots
+    local at = before.data and before.data.container
+    local inputSlot = slotNamed(slots, "input")
+    local burnCount = count
+    if inputSlot ~= nil and inputSlot.name ~= nil and bare(inputSlot.name) == bare(step.name) then
+        burnCount += inputSlot.count or 0
+    end
     local fuelName, fuelCount = nil, 0
-    local current = slotNamed(before.data and before.data.slots, "fuel")
-    if not enoughFuel(current, count) then
-        fuelName, fuelCount = fuelChoice(inv, count, step.name, current)
+    local current = slotNamed(slots, "fuel")
+    if not enoughFuel(current, burnCount) then
+        fuelName, fuelCount = fuelChoice(inv, burnCount, step.name, current)
         if fuelName == nil and current ~= nil and current.name ~= nil then
             return false, string.format("the fuel slot holds %s; carry more of it", bare(current.name))
         end
         if fuelName == nil then
-            return false, string.format("no fuel for %d %s (coal, charcoal, planks, logs...)", count, bare(step.name))
+            return false, string.format("no fuel for %d %s (coal, charcoal, planks, logs...)", burnCount,
+                bare(step.name))
         end
     end
-    local input = b:put(step.name, {count = count, into = step.kind})
+    local input = b:put(step.name, {count = count, intoX = at.x, intoY = at.y, intoZ = at.z, input = true})
     local moved = (input.data and input.data.count) or 0
     if moved < count then
         local why = moveReason(input)
@@ -382,7 +399,7 @@ function skills.smelt(b, step)
         return false, string.format("only %d of %d went in (%s)", moved, count, why)
     end
     if fuelCount > 0 then
-        local fuel = b:put(fuelName, {count = fuelCount, into = step.kind, fuel = true})
+        local fuel = b:put(fuelName, {count = fuelCount, intoX = at.x, intoY = at.y, intoZ = at.z, fuel = true})
         local fuelMoved = (fuel.data and fuel.data.count) or 0
         if fuelMoved < fuelCount then return false, "input in, but fuel: " .. moveReason(fuel) end
     end

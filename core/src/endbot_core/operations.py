@@ -109,6 +109,8 @@ def operation_shape(target, operation, parameters):
     if any(0 < sum(key in parameters for key in group) < len(group) for group in GROUPS):
         # Half a group would be written as another form: a lone `yaw` after `facing` reads as a player's name.
         raise ValueError("Invalid typed operation fields")
+    if operation == "put" and parameters.get("fuel") is True and parameters.get("input") is True:
+        raise ValueError("Give only one of fuel and input")
     for shape in OPERATIONS[operation]:
         required = dict(shape["positional"])
         allowed = {**required, **shape["options"]}

@@ -503,6 +503,18 @@ class SelectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown block type"):
             world(blocks).find_blocks(BOT["identityId"], "minecraft:start", 10)
 
+    def test_reachable_furnace_types_include_their_lit_form_and_pick_the_nearest(self):
+        for kind in ("furnace", "blast_furnace", "smoker"):
+            with self.subTest(kind=kind):
+                blocks = {(0, 65, 3): Block(f"minecraft:lit_{kind}")}
+                self.assertEqual(world(blocks).reachable_block(BOT["identityId"], f"minecraft:{kind}", 5.0),
+                                 [0, 65, 3])
+                blocks = {(0, 65, 3): Block(f"minecraft:{kind}")}
+                self.assertEqual(world(blocks).reachable_block(BOT["identityId"], f"minecraft:lit_{kind}", 5.0),
+                                 [0, 65, 3])
+        blocks = {(1, 65, 2): Block("minecraft:lit_furnace"), (0, 65, 5): Block("minecraft:furnace")}
+        self.assertEqual(world(blocks).reachable_block(BOT["identityId"], "minecraft:furnace", 6.0), [1, 65, 2])
+
     def test_sight_passes_grass_and_sees_a_partly_hidden_side(self):
         log = Block("minecraft:oak_log")
         # A log at foot level two blocks ahead; the line from the eyes crosses short grass.

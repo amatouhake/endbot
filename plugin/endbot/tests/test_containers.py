@@ -78,6 +78,10 @@ class ContainerTests(unittest.TestCase):
                                                  "count": 8, "fuel": True}),
             ("put coal into chest within 4 fuel", {"blockType": "minecraft:chest", "area": area,
                                                    "selector": "minecraft:coal", "fuel": True}),
+            ("put raw_iron 8 into furnace input", {"blockType": "minecraft:furnace", "selector": "minecraft:raw_iron",
+                                                   "count": 8, "input": True}),
+            ("put raw_iron into chest within 4 input", {"blockType": "minecraft:chest", "area": area,
+                                                        "selector": "minecraft:raw_iron", "input": True}),
         ):
             with self.subTest(text=text):
                 parameters = parse_command(["Alice", *text.split()]).parameters
@@ -92,7 +96,10 @@ class ContainerTests(unittest.TestCase):
                      "take 55", "take 0", "put 37", "put 01", "put stone 0", "put stone 3457", "put custom:stone",
                      "put st@ne", "take all within 4", "take stone fuel", "put stone fuel into chest",
                      "put stone into chest fuel within 4", "put stone into chest fuel extra",
-                     "put stone into chest fuel fuel"):
+                     "put stone into chest fuel fuel", "put stone input into chest",
+                     "put stone into chest input within 4", "put stone into chest input extra",
+                     "put stone into chest input input", "put stone into chest fuel input",
+                     "put stone into chest input fuel"):
             with self.subTest(text=text), self.assertRaises(ValueError) as caught:
                 parse_command(["Alice", *text.split()])
             if hasattr(caught.exception, "template"):
@@ -102,7 +109,9 @@ class ContainerTests(unittest.TestCase):
             for line in (topic.summary, *topic.details):
                 self.assertIn(line, JA)
         for message in ("put all is not meaningful in this container", "This container has no fuel slot",
-                        "The item is not a fuel", "The item neither smelts in this block nor burns as fuel",
+                        "This container has no input slot", "The item is not a fuel",
+                        "The item does not smelt in this block",
+                        "The item neither smelts in this block nor burns as fuel",
                         "Only blaze_powder can go into brewing stand fuel"):
             self.assertIn(message, JA)
 
@@ -145,6 +154,10 @@ class ContainerTests(unittest.TestCase):
         self.run_command("put coal 8 into furnace fuel", moved=moved, movedCount=8, available=8)
         sent = next(params for name, params in reversed(self.control.calls) if name == "container")
         self.assertEqual(sent["move"], {"direction": "put", "selector": "minecraft:coal", "count": 8, "fuel": True})
+        self.run_command("put raw_iron 8 into furnace input", moved=moved, movedCount=8, available=8)
+        sent = next(params for name, params in reversed(self.control.calls) if name == "container")
+        self.assertEqual(sent["move"], {"direction": "put", "selector": "minecraft:raw_iron", "count": 8,
+                                        "input": True})
 
     def test_moving_nothing_is_an_error_with_its_own_code(self):
         for found, code in (({"available": 0}, "not_found"), ({"available": 5, "reason": "full"}, "conflict"),

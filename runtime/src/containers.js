@@ -118,11 +118,13 @@ const BOTTLE_ITEMS = new Set(['minecraft:potion', 'minecraft:splash_potion', 'mi
   'minecraft:glass_bottle'])
 
 /** Which logical slots a routed `put` may use, or the fixed refusal the item gets. */
-export function putRoute (layout, name, metadata, smelting, forceFuel = false) {
+export function putRoute (layout, name, metadata, smelting, forceFuel = false, forceInput = false) {
   if (layout?.kind === 'furnace') {
     const fuel = isFuel(name)
+    const smelts = smeltsIn(smelting, layout.family, name, metadata)
+    if (forceInput) return smelts ? { slots: [0] } : { error: 'The item does not smelt in this block' }
     if (forceFuel) return fuel ? { slots: [1] } : { error: 'The item is not a fuel' }
-    if (smeltsIn(smelting, layout.family, name, metadata)) return { slots: [0] }
+    if (smelts) return { slots: [0] }
     return fuel ? { slots: [1] } : { error: 'The item neither smelts in this block nor burns as fuel' }
   }
   if (layout?.kind === 'brewing') {
@@ -139,7 +141,7 @@ export function putRoute (layout, name, metadata, smelting, forceFuel = false) {
 
 export function checkMove (move) {
   if (move === undefined) return
-  const { direction, selector, count, fuel } = move ?? {}
+  const { direction, selector, count, fuel, input } = move ?? {}
   if (direction !== 'take' && direction !== 'put') throw new Error('Invalid container move')
   const slot = typeof selector === 'string' && /^[1-9][0-9]?$/.test(selector) && Number(selector) <= 54
   const item = typeof selector === 'string' && /^minecraft:[a-z0-9_./-]+$/.test(selector)
@@ -148,6 +150,8 @@ export function checkMove (move) {
     throw new Error(`Container count must be an integer from 1 to ${MAX_MOVE_COUNT}`)
   }
   if (fuel !== undefined && (direction !== 'put' || fuel !== true)) throw new Error('Invalid container move')
+  if (input !== undefined && (direction !== 'put' || input !== true)) throw new Error('Invalid container move')
+  if (fuel === true && input === true) throw new Error('Invalid container move')
 }
 
 /** Refuse a block or a move no visit can serve; return the block's slot layout. */
@@ -157,6 +161,7 @@ export function checkVisit (blockName, move) {
   if (!layout) throw new Error('Not a container Bots can use')
   if (move?.direction !== 'put') return layout
   if (move.fuel && layout.kind === 'flat') throw new Error('This container has no fuel slot')
+  if (move.input && layout.kind !== 'furnace') throw new Error('This container has no input slot')
   if (layout.kind !== 'flat' && move.selector === 'all') throw new Error('put all is not meaningful in this container')
   if (layout.kind !== 'flat' && move.fuel && /^minecraft:/.test(move.selector)) {
     const route = putRoute(layout, move.selector, 0, undefined, true)
@@ -195,7 +200,8 @@ export class ContainerVisit {
     if (this.layout.kind === 'furnace' && !move.fuel && !this.smelting) {
       throw failure('The server has not sent its recipes', 'blocked')
     }
-    const route = putRoute(this.layout, move.selector, undefined, this.smelting, move.fuel === true)
+    const route = putRoute(this.layout, move.selector, undefined, this.smelting, move.fuel === true,
+      move.input === true)
     if (route.error) throw failure(route.error, 'invalid_argument')
   }
 
@@ -314,7 +320,7 @@ export class ContainerVisit {
     }
   }
 
-  async #move ({ direction, selector, count, fuel }, deadline) {
+  async #move ({ direction, selector, count, fuel, input }, deadline) {
     // Read through the visit each time: BDS sends the contents again while items are already moving.
     const from = () => (direction === 'take' ? this.container : this.player)
     const to = () => (direction === 'take' ? this.player : this.container)
@@ -347,7 +353,7 @@ export class ContainerVisit {
             break
           }
           const name = this.itemName(item.network_id) ?? `unknown:${item.network_id}`
-          route = putRoute(this.layout, name, item.metadata ?? 0, this.smelting, fuel === true)
+          route = putRoute(this.layout, name, item.metadata ?? 0, this.smelting, fuel === true, input === true)
           if (route.error) {
             if (!moved.size) throw failure(route.error, 'invalid_argument')
             reason = 'refused'

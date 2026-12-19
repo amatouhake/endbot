@@ -29,9 +29,13 @@ local ALIASES = {
     drop = "drop", ["捨てて"] = "drop",
     eat = "eat", ["食べて"] = "eat",
     wait = "wait", ["待って"] = "wait",
+    smelt = "smelt", ["焼いて"] = "smelt",
+    collect = "collect", ["取り出して"] = "collect",
 }
--- Names `drop` and `give` treat as something other than one item type; neither empties slots or armor.
+-- Names `drop`, `give` and `smelt` treat as something other than one item type; none empties slots or armor.
 local NOT_ITEMS = {all = true, stack = true, offhand = true, head = true, chest = true, legs = true, feet = true}
+local FURNACE_KINDS = {furnace = true, blast_furnace = true, smoker = true}
+local FURNACE_SLOTS = {input = "1", fuel = "2", output = "3"}
 local FOODS = " bread cooked_beef cooked_porkchop cooked_chicken cooked_mutton cooked_rabbit cooked_cod"
     .. " cooked_salmon apple golden_apple enchanted_golden_apple carrot golden_carrot baked_potato cookie"
     .. " melon_slice pumpkin_pie sweet_berries glow_berries beetroot beetroot_soup mushroom_stew rabbit_stew"
@@ -75,7 +79,7 @@ local function parseStep(text)
     local skill = ALIASES[string.lower(w[1])]
     if skill == nil then
         return nil, "unknown skill " .. w[1]
-            .. " (stop, come, hit, mine, give, look, jump, walk, hold, drop, eat, wait)"
+            .. " (stop, come, hit, mine, give, look, jump, walk, hold, drop, eat, wait, smelt, collect)"
     end
     local rest = table.move(w, 2, #w, 1, {})
     if skill == "stop" or skill == "come" or skill == "look" or skill == "eat" then
@@ -127,6 +131,36 @@ local function parseStep(text)
         end
         if rest[2] ~= nil then return nil, "wait <seconds|morning|noon|evening|night>" end
         return {skill = "wait", seconds = seconds, time = TIMES[word]}
+    elseif skill == "smelt" then
+        if not typeName(rest[1]) then return nil, "smelt needs an item type" end
+        if NOT_ITEMS[string.lower(rest[1])] then return nil, "smelt needs one item type, not " .. rest[1] end
+        local step = {skill = "smelt", name = qualified(rest[1]), count = 1, kind = "furnace"}
+        local i = 2
+        if rest[i] ~= nil and string.lower(rest[i]) ~= "in" then
+            step.count = whole(rest[i], 1, 64)
+            if step.count == nil then return nil, "smelt: invalid count " .. rest[i] end
+            i += 1
+        end
+        if rest[i] ~= nil then
+            local usage = "smelt <item> [count] [in furnace|blast_furnace|smoker]"
+            if string.lower(rest[i]) ~= "in" or rest[i + 1] == nil then return nil, usage end
+            local kind = string.lower(rest[i + 1])
+            if not FURNACE_KINDS[kind] then return nil, "smelt: unknown furnace kind " .. rest[i + 1] end
+            step.kind = kind
+            i += 2
+            if rest[i] ~= nil then return nil, usage end
+        end
+        return step
+    elseif skill == "collect" then
+        local step = {skill = "collect", kind = "furnace"}
+        if rest[1] ~= nil then
+            local usage = "collect [from furnace|blast_furnace|smoker]"
+            if string.lower(rest[1]) ~= "from" or rest[2] == nil or rest[3] ~= nil then return nil, usage end
+            local kind = string.lower(rest[2])
+            if not FURNACE_KINDS[kind] then return nil, "collect: unknown furnace kind " .. rest[2] end
+            step.kind = kind
+        end
+        return step
     else -- mine, give and drop take a type and an optional count
         if not typeName(rest[1]) then
             return nil, skill .. " needs " .. (if skill == "mine" then "a block" else "an item") .. " type"
@@ -196,6 +230,65 @@ local function countHeld(inv, name)
     return held
 end
 
+local function slotNamed(slots, label)
+    for _, slot in slots or {} do
+        if slot.label == label or (slot.label == nil and tostring(slot.slot) == FURNACE_SLOTS[label]) then
+            return slot
+        end
+    end
+    return nil
+end
+
+local function fuelInfo(name)
+    name = bare(name)
+    if name == "coal" then return 8, 1 end
+    if name == "charcoal" then return 8, 2 end
+    if name == "coal_block" then return 80, 3 end
+    if name == "blaze_rod" then return 12, 4 end
+    if string.sub(name, -7) == "_planks" then return 1.5, 5 end
+    if string.sub(name, -4) == "_log" or string.sub(name, -5) == "_wood" then return 1.5, 6 end
+    if name == "stick" then return 0.5, 7 end
+    if name == "bamboo" then return 0.25, 8 end
+    return nil, nil
+end
+
+-- One fuel type fills the furnace slot, so a kind wins only when the Bot carries enough of that type. Fuel already
+-- in the slot counts, and only more of that same type can go on top of it.
+local function fuelChoice(inv, count, input, current)
+    local best, amount, bestRank = nil, 0, 99
+    local only = current and current.name and bare(current.name)
+    local have = if only then (current.count or 0) * (fuelInfo(only) or 0) else 0
+    for _, slot in (inv.data and inv.data.slots) or {} do
+        local name = bare(slot.name)
+        local rate, rank = fuelInfo(name)
+        if rate ~= nil and name ~= bare(input) and (only == nil or name == only) then
+            local needed = math.ceil((count - have) / rate)
+            if rank < bestRank and countHeld(inv, name) >= needed then
+                best, amount, bestRank = slot.name, needed, rank
+            end
+        end
+    end
+    return best, amount
+end
+
+local function enoughFuel(slot, count)
+    if slot == nil or slot.name == nil then return false end
+    local rate = fuelInfo(slot.name)
+    return rate ~= nil and (slot.count or 0) * rate >= count
+end
+
+local function moveReason(r)
+    return (r.data and r.data.reason) or r.reason or r.code or "nothing moved"
+end
+
+local function inputItem(reply, before)
+    local slot = slotNamed(reply.data and reply.data.slots, "input")
+    if slot == nil or slot.name == nil then
+        slot = slotNamed(before.data and before.data.slots, "input")
+    end
+    return if slot ~= nil and slot.name ~= nil then bare(slot.name) else "another item"
+end
+
 local function worldTime()
     local r = world.time()
     if not r.ok then return nil, r.reason end
@@ -255,6 +348,62 @@ end
 
 function skills.drop(b, step)
     return dropExactly(b, step)
+end
+
+function skills.smelt(b, step)
+    local count = step.count or 1
+    local inv = b:inventory()
+    if not inv.ok then return false, inv.reason end
+    local held = countHeld(inv, step.name)
+    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
+    local before = b:container(step.kind)
+    if not before.ok then return false, before.reason end
+    local fuelName, fuelCount = nil, 0
+    local current = slotNamed(before.data and before.data.slots, "fuel")
+    if not enoughFuel(current, count) then
+        fuelName, fuelCount = fuelChoice(inv, count, step.name, current)
+        if fuelName == nil and current ~= nil and current.name ~= nil then
+            return false, string.format("the fuel slot holds %s; carry more of it", bare(current.name))
+        end
+        if fuelName == nil then
+            return false, string.format("no fuel for %d %s (coal, charcoal, planks, logs...)", count, bare(step.name))
+        end
+    end
+    local input = b:put(step.name, {count = count, into = step.kind})
+    local moved = (input.data and input.data.count) or 0
+    if moved < count then
+        local why = moveReason(input)
+        local slotProblem = why == "slot" or string.find(input.reason or "", "slot is full", 1, true) ~= nil
+        local busy = inputItem(input, before)
+        if moved == 0 and busy ~= bare(step.name) and (slotProblem or busy ~= "another item") then
+            return false, "the furnace is busy with " .. busy
+        end
+        if moved == 0 and not input.ok then return false, input.reason or why end
+        return false, string.format("only %d of %d went in (%s)", moved, count, why)
+    end
+    if fuelCount > 0 then
+        local fuel = b:put(fuelName, {count = fuelCount, into = step.kind, fuel = true})
+        local fuelMoved = (fuel.data and fuel.data.count) or 0
+        if fuelMoved < fuelCount then return false, "input in, but fuel: " .. moveReason(fuel) end
+    end
+    return true
+end
+
+function skills.collect(b, step)
+    local r = b:take("all", {from = step.kind})
+    if not r.ok then
+        if r.code == "not_found" then return false, "nothing to collect" end
+        return false, r.reason
+    end
+    local pieces = {}
+    for _, row in (r.data and r.data.moved) or {} do
+        table.insert(pieces, bare(row.item) .. " x" .. (row.count or 0))
+    end
+    local what = if #pieces > 0 then table.concat(pieces, ", ")
+        else tostring((r.data and r.data.count) or 0) .. " items"
+    local why = r.data and r.data.reason
+    log("collected " .. what .. (if why ~= nil then " (" .. why .. ")" else ""))
+    return true
 end
 
 function skills.eat(b)

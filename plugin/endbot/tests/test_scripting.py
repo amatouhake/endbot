@@ -24,11 +24,11 @@ from endbot_core.link import LinkError
 from endbot_core.menu_views import menu_view, script_view
 from endbot_core.operations import CAPABILITIES, HOST_REQUESTS, OPERATIONS, operation_argv
 from endbot_core.principal import Principal
-from endbot_core.script_config import ScriptConfig
+from endbot_core.script_config import SOURCE_BYTES, ScriptConfig
 from endbot_core.script_inputs import OwnedInputs
 from endbot_core.script_params import BASIC_CAPABILITIES, arguments, declarations, required
 from endbot_core.script_process import STDERR_TAIL_BYTES, RunnerProcess
-from endbot_core.script_store import Script, ScriptChanged, ScriptStore, load_builtins
+from endbot_core.script_store import BUILTIN_OWNER, Script, ScriptChanged, ScriptStore, load_builtins
 from endbot_core.scripting import Declaration, ScriptRun, ScriptService
 
 
@@ -581,7 +581,7 @@ class LifecycleTests(unittest.TestCase):
         self.host.config = replace(self.config, wall_seconds=0)
         with patch.object(self.host, "_process", return_value=self.runner) as process:
             self.host.inspect(Script("draft", "params {}", "r1"), self.source)
-            process.assert_called_once_with("params {}", 5, foreground=True)
+            process.assert_called_once_with("params {}", 5, foreground=True, builtin=False)
         identity = self.start([{"type": "wait", "id": 2, "ticks": 100000}])
         run = self.host.active()[0]
         self.assertIsNone(run.deadline)
@@ -2401,7 +2401,7 @@ class BuiltinScriptTests(unittest.TestCase):
         self.assertIn("chain", shipped)
         chain = shipped["chain"]
         self.assertEqual((chain.owner_name, chain.visibility, chain.builtin), ("Endbot", "shared", True))
-        self.assertLess(len(chain.source.encode("utf-8")), ScriptConfig().max_script_bytes)
+        self.assertLess(len(chain.source.encode("utf-8")), SOURCE_BYTES)
 
     def test_built_ins_are_listed_shared_and_read_only(self):
         script = self.store.get("KIT")
@@ -2435,6 +2435,28 @@ class BuiltinScriptTests(unittest.TestCase):
         # It stays the owner's to change; deleting it brings the built-in back.
         store.delete("kit", store.get("kit").revision)
         self.assertTrue(store.get("kit").builtin)
+
+    def test_a_built_in_over_a_lowered_player_limit_still_starts(self):
+        large = "params {}\n-- " + "x" * 100
+        config = replace(self.config, max_script_bytes=32)
+        seen, started = [], threading.Event()
+
+        def factory(executable, source, bootstrap, operations, limits):
+            seen.append(dict(limits))
+            started.set()
+            return FakeRunner([])
+
+        host = ScriptService(config, self.store, None, None, self.data, lambda source: True,
+                             process_factory=factory, bootstrap="trusted")
+        builtin = Script("big", large, "builtin:test", BUILTIN_OWNER, "Endbot")
+        host.start(builtin, [], self.alice)
+        self.assertTrue(started.wait(2))
+        self.assertGreater(len(large.encode("utf-8")), config.max_script_bytes)
+        self.assertEqual(seen[0]["maxSourceBytes"], SOURCE_BYTES)
+
+        self.store.save("mine", large, None, "xuid:111", "Alice")
+        with self.assertRaisesRegex(LocalizedError, "too large"):
+            host.start(self.store.get("mine"), [], self.alice)
 
     def test_a_file_with_a_built_in_name_is_not_loaded(self):
         (self.data / "scripts" / "kit.luau").write_text("params {}\n-- file\n", encoding="utf-8")

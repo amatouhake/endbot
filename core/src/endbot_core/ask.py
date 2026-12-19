@@ -13,8 +13,13 @@ from endbot_core.tool_table import BLOCKS
 MAX_SENTENCE = 200
 MAX_BOTS = 254
 MAX_TARGET_CANDIDATES = 253
-SKILLS = ("stop", "come", "hit", "mine", "give")
-TARGET_SKILLS = frozenset({"hit", "mine", "give"})
+SKILLS = ("stop", "come", "hit", "mine", "give", "look", "jump", "walk", "hold", "drop", "eat", "wait")
+TARGET_SKILLS = frozenset({"hit", "mine", "give", "hold", "drop"})
+ITEM_SKILLS = frozenset({"give", "hold", "drop"})
+BOT_DEPENDENT_TARGET_SKILLS = ITEM_SKILLS | {"hit"}
+NO_ARGUMENT_SKILLS = frozenset({"stop", "come", "look", "eat"})
+DURATION_SKILLS = frozenset({"walk", "wait"})
+SECOND_ROUND_SKILLS = TARGET_SKILLS | DURATION_SKILLS
 TYPE_NAME = re.compile(r"^[A-Za-z0-9_:]+$")
 NUMERIC_TYPE = re.compile(r"(?:\d+(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)")
 LITERAL_WORD = re.compile(r"(?<![A-Za-z0-9_:])[A-Za-z][A-Za-z0-9_]*(?::[A-Za-z0-9_]+)?(?![A-Za-z0-9_:])")
@@ -86,12 +91,14 @@ ENGLISH_ONE_BLOCKERS = frozenset({
     "that", "the", "their", "them", "then", "these", "they", "this", "those", "to", "us", "was", "we", "were",
     "with", "you", "your",
 })
+LITERAL_STOP_WORDS = ENGLISH_ONE_BLOCKERS | frozenset({"any", "here", "now", "some", "there"})
 NEGATIVE_SIGN_CHARACTERS = "-−－"
 ENGLISH_NEGATIVE_WORDS = frozenset({"minus", "negative"})
 JAPANESE_NEGATIVE_WORD = "マイナス"
 ROMAJI_UNIT_NAMES = frozenset({
     "byou", "byo", "fun", "pun", "kai", "ko", "hon", "pon", "bon", "hiki", "piki", "biki", "tai", "mai",
 })
+ROMAJI_TIME_UNITS = frozenset({"byou", "byo", "fun", "pun"})
 ROMAJI_SOUND_CHANGES = {
     "ikko": (1, "ko"),
     "ikkai": (1, "kai"),
@@ -144,8 +151,10 @@ UNITS: tuple[tuple[str, Role, int], ...] = (
     ("second", "every", 20),
     ("minutes", "every", 1200),
     ("minute", "every", 1200),
+    ("mins", "every", 1200),
     ("min", "every", 1200),
     ("分", "every", 1200),
+    ("secs", "every", 20),
     ("sec", "every", 20),
     ("byou", "every", 20),
     ("byo", "every", 20),
@@ -272,7 +281,16 @@ SKILL_DESCRIPTIONS = {
     "come": "Come to the speaker. Japanese: 来て/こっち来て.",
     "hit": "Hit or attack an entity, possibly repeatedly. Japanese: 殴って/攻撃して/倒して.",
     "mine": "Mine, break, or collect blocks. Japanese: 掘って/壊して/集めて.",
-    "give": "Give or hand items to the speaker. Japanese: 渡して/ちょうだい/くれ.",
+    "give": "Give or hand items to the speaker, not drop or throw them away. Japanese: 渡して/ちょうだい/くれ.",
+    "look": "Turn to face the speaker. Japanese: 見て. Romaji: mite.",
+    "jump": "Jump in place, possibly several times. Japanese: ジャンプして. Romaji: janpu.",
+    "walk": "Walk forward, back, left or right for a short time. Japanese: 歩いて/前に歩いて. "
+            "Romaji: mae ni aruite.",
+    "hold": "Hold or select an item the Bot carries. Japanese: 持って. Romaji: motte.",
+    "drop": "Drop or throw away an item here, not give it to the speaker. Japanese: 捨てて. Romaji: sutete.",
+    "eat": "Eat food. Japanese: 食べて. Romaji: tabete.",
+    "wait": "Wait for a duration or until a time of day. Japanese: 待って/朝まで/昼まで/夕方まで/夜まで. "
+            "Romaji: matte/asa made/yoru made.",
     "other": "None of the above.",
 }
 
@@ -288,6 +306,7 @@ class NumberMention:
     end: int
     multiplier: int = 1
     digits_end: int = -1
+    half: bool = False
 
     @property
     def digit_span(self) -> tuple[int, int]:
@@ -311,6 +330,7 @@ class Extracted:
     bot: str | None
     literal_words: tuple[str, ...]
     refusal: str | None
+    literal_spans: tuple[tuple[int, int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -395,7 +415,11 @@ def _unit_at(text: str, position: int) -> tuple[str, Role, int, int] | None:
         if text[position:end].lower() != unit:
             continue
         if unit.isascii() and end < len(text) and _ascii_word_character(text[end]):
-            continue
+            half_end = end + 3
+            glued_half = (unit in ROMAJI_TIME_UNITS and text[end:half_end].lower() == "han"
+                          and (half_end == len(text) or not _ascii_word_character(text[half_end])))
+            if not glued_half:
+                continue
         return unit, role, multiplier, end
     return None
 
@@ -762,11 +786,18 @@ def _romaji_numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) ->
         if _romaji_boundaries(scan, start, end):
             surface = match.group(0).lower()
             glued = _glued_romaji_number(surface)
+            half_base = None
+            if glued is None and surface.endswith("han"):
+                half_base = surface[:-3]
+                glued = _glued_romaji_number(half_base)
             if glued is not None:
                 value, counter, number_length = glued
-                role, multiplier = UNIT_DETAILS[counter]
-                digits_end = start + number_length
-                numbers.append(_finished_number(text, start, value, digits_end, (counter, role, multiplier, end)))
+                if half_base is None or counter in ROMAJI_TIME_UNITS:
+                    role, multiplier = UNIT_DETAILS[counter]
+                    digits_end = start + number_length
+                    counter_end = end if half_base is None else start + len(half_base)
+                    found = (counter, role, multiplier, counter_end)
+                    numbers.append(_finished_number(text, start, value, digits_end, found))
             elif surface in ROMAJI_NUMBERS and end + 1 < len(text) and text[end] == " ":
                 following = ASCII_WORD.match(text, end + 1)
                 counter = following.group(0).lower() if following is not None else ""
@@ -789,6 +820,40 @@ def _numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) -> tuple[
         *_romaji_numbers(text, mention_cells),
     ]
     return tuple(sorted(numbers, key=lambda number: (number.position, number.end)))
+
+
+def _half_suffix_end(text: str, position: int) -> int | None:
+    position = _skip_spaces(text, position)
+    if text.startswith("半", position):
+        return position + 1
+    if text[position:position + 3].lower() == "han":
+        end = position + 3
+        if end == len(text) or not _ascii_word_character(text[end]):
+            return end
+    return None
+
+
+def _half_time_numbers(text: str, numbers: Sequence[NumberMention],
+                       mentions: Sequence[tuple[int, int, str]]) -> tuple[tuple[NumberMention, ...], bool]:
+    converted = []
+    invalid = False
+    mention_cells = [(start, end) for start, end, _ in mentions]
+    for number in numbers:
+        if number.multiplier not in (20, 1200):
+            converted.append(number)
+            continue
+        half_end = _half_suffix_end(text, number.end)
+        if half_end is None or _overlaps(number.end, half_end, mention_cells):
+            converted.append(number)
+            continue
+        if number.multiplier == 20:
+            converted.append(replace(number, end=half_end, half=True))
+            invalid = True
+            continue
+        sign = -1 if number.value < 0 else 1
+        seconds = number.value * 60 + sign * 30
+        converted.append(replace(number, value=seconds, multiplier=20, end=half_end, half=True))
+    return tuple(converted), invalid
 
 
 def _mention_spans(sentence: str, bots: Sequence[str]) -> tuple[tuple[int, int, str], ...]:
@@ -816,8 +881,8 @@ def _overlaps(start: int, end: int, spans: Sequence[tuple[int, int]]) -> bool:
     return any(start < other_end and end > other_start for other_start, other_end in spans)
 
 
-def _literal_words(sentence: str, bots: Sequence[str], mentions: Sequence[tuple[int, int, str]],
-                   numbers: Sequence[NumberMention]) -> tuple[str, ...]:
+def _literal_spans(sentence: str, bots: Sequence[str], mentions: Sequence[tuple[int, int, str]],
+                   numbers: Sequence[NumberMention]) -> tuple[tuple[int, int, str], ...]:
     covered = [(start, end) for start, end, _ in mentions]
     covered += [(number.position, number.end) for number in numbers]
     names = {name.casefold() for name in bots}
@@ -825,9 +890,9 @@ def _literal_words(sentence: str, bots: Sequence[str], mentions: Sequence[tuple[
     for match in LITERAL_WORD.finditer(sentence):
         word = match.group(0).lower()
         if (not 2 <= len(word) <= 64 or not LITERAL_TYPE.fullmatch(word) or word in SKILL_WORDS
-                or word.casefold() in names or _overlaps(*match.span(), covered)):
+                or word in LITERAL_STOP_WORDS or word.casefold() in names or _overlaps(*match.span(), covered)):
             continue
-        words.append(word)
+        words.append((match.start(), match.end(), word))
     return tuple(words)
 
 
@@ -849,10 +914,14 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
     numbers = () if refusal == "decimal_number" else tuple(
         number for number in _numbers(capped, mention_cells) if not _overlaps(*number.digit_span, mention_cells))
     numbers, mentions = _settle_unit_mentions(numbers, mentions)
+    numbers, invalid_half = _half_time_numbers(capped, numbers, mentions)
+    if invalid_half and refusal is None:
+        refusal = "invalid_number"
     mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
     fixed = mentioned[0] if len(mentioned) == 1 else None
-    literals = _literal_words(capped, bot_tuple, mentions, numbers)
-    return Extracted(capped, bot_tuple, numbers, mentioned, fixed, literals, refusal)
+    literal_spans = _literal_spans(capped, bot_tuple, mentions, numbers)
+    literals = tuple(word for _, _, word in literal_spans)
+    return Extracted(capped, bot_tuple, numbers, mentioned, fixed, literals, refusal, literal_spans)
 
 
 def _settle_unit_mentions(numbers: tuple[NumberMention, ...], mentions: Sequence[tuple[int, int, str]]):
@@ -907,7 +976,8 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
                             "the Bot's name, so read 'Alice hit the cow' as the command 'Alice, hit the cow', not as "
                             "a past-tense statement. Japanese may be written in romaji, such as 'Alice kite' "
                             "(come here) or 'tomatte' (stop). Does it ask the Bot to do exactly one step, using one "
-                            "of these kinds of action: stop, come, hit/attack, mine/break/collect, or give/hand over? "
+                            "of these kinds of action: stop, come, hit/attack, mine/break/collect, give/hand over, "
+                            "look, jump, walk, hold, drop, eat, or wait? "
                             "A count, a repetition or an interval on one target (3 times, every 2 seconds) is still "
                             "one step; two targets or a sequence (mine stone and then dirt) are separate steps.",
             "criteria": {
@@ -952,9 +1022,9 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
             f"The number {number.value} appears at zero-based character {number.position} in the input, "
             f"near \"{context}\". Choose what that number means for the action.",
             {
-                "count": "How many times to hit, how many blocks to mine, or how many items to give.",
-                "every": "An interval in ticks between repeated hits.",
-                "other": "None of the above; the number is not an action amount or interval.",
+                "count": "How many times to hit or jump, how many blocks to mine, or how many items to give or drop.",
+                "every": "An interval in ticks between repeated hits, or a walk or wait duration.",
+                "other": "None of the above; the number is not an action amount, duration or interval.",
             },
         )
     return Questions(extracted.sentence, questions, bot_keys=bot_keys, number_keys=number_keys)
@@ -976,7 +1046,7 @@ def _same_type(left: str, right: str) -> bool:
 def _usable_candidates(skill: str, candidates: Sequence[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
     supplied = tuple(candidates)[:MAX_TARGET_CANDIDATES]
     return tuple((type_id, description) for type_id, description in supplied
-                 if _valid_type(type_id) and not (skill == "give" and type_id.lower() in NOT_ITEMS))
+                 if _valid_type(type_id) and not (skill in ITEM_SKILLS and type_id.lower() in NOT_ITEMS))
 
 
 @dataclass(frozen=True)
@@ -985,8 +1055,32 @@ class _LiteralTarget:
     identity: str
 
 
+@dataclass(frozen=True)
+class _LiteralMatches:
+    targets: tuple[_LiteralTarget, ...]
+    uncertain: bool = False
+
+
+def _literal_groups(sentence: str, spans: Sequence[tuple[int, int, str]]) -> tuple[tuple[str, ...], ...]:
+    """Maximal runs of whitespace-adjacent literal words, joined as possible type names."""
+    groups = []
+    current = []
+    for start, end, word in spans:
+        if current:
+            separator = sentence[current[-1][1]:start]
+            if separator and separator.isspace():
+                current.append((start, end, word))
+                continue
+            groups.append(tuple(word for _, _, word in current))
+            current = []
+        current.append((start, end, word))
+    if current:
+        groups.append(tuple(word for _, _, word in current))
+    return tuple(groups)
+
+
 def _literal_targets(skill: str, candidates: Sequence[tuple[str, str]],
-                     extracted: Extracted) -> tuple[_LiteralTarget, ...]:
+                     extracted: Extracted) -> _LiteralMatches:
     """Resolve distinct literal targets in sentence order for this skill."""
     resolved = []
     seen = set()
@@ -1002,37 +1096,102 @@ def _literal_targets(skill: str, candidates: Sequence[tuple[str, str]],
             block = word if ":" in word else f"minecraft:{word}"
             if block in BLOCKS:
                 add(word, block)
-        return tuple(resolved)
-    if skill not in {"hit", "give"}:
-        return ()
+        return _LiteralMatches(tuple(resolved))
+    if skill not in {"hit", "give", "hold", "drop"}:
+        return _LiteralMatches(())
     usable = _usable_candidates(skill, candidates)
-    for word in extracted.literal_words:
-        for type_id, _ in usable:
-            if _same_type(word, type_id):
-                add(type_id, type_id)
+    uncertain = False
+    for group in _literal_groups(extracted.sentence, extracted.literal_spans):
+        phrase_words = group
+        for size in range(1, len(group)):
+            if len(group) % size == 0 and all(group[index:index + size] == group[:size]
+                                              for index in range(0, len(group), size)):
+                phrase_words = group[:size]
                 break
-    return tuple(resolved)
+        minimum = 2 if len(phrase_words) > 1 else 1
+        found = []
+        for length in range(len(phrase_words), minimum - 1, -1):
+            for start in range(len(phrase_words) - length + 1):
+                end = start + length
+                phrase = "_".join(phrase_words[start:end])
+                matches = [type_id for type_id, _ in usable if _same_type(phrase, type_id)]
+                if not matches:
+                    continue
+                longer_overlap = any(
+                    existing_end - existing_start > length and start < existing_end and end > existing_start
+                    for existing_start, existing_end, _ in found
+                )
+                if not longer_overlap:
+                    found.append((start, end, matches))
+        covered = [False] * len(phrase_words)
+        for start, end, matches in found:
+            for index in range(start, end):
+                covered[index] = True
+            for type_id in matches:
+                add(type_id, _bare(type_id))
+        if len(phrase_words) > 1 and (not found or not all(covered)):
+            uncertain = True
+    return _LiteralMatches(tuple(resolved), uncertain)
 
 
 def _target_literal(skill: str, candidates: Sequence[tuple[str, str]],
                     extracted: Extracted) -> str | None:
-    """The single distinct literal target, or None when none or several need the model."""
+    """The single unambiguous literal target, or None when the model must resolve it."""
     resolved = _literal_targets(skill, candidates, extracted)
-    return resolved[0].target if len(resolved) == 1 else None
+    if len(resolved.targets) == 1 and not resolved.uncertain:
+        return resolved.targets[0].target
+    return None
 
 
 def target_questions(skill: str, candidates: Sequence[tuple[str, str]],
                      extracted: Extracted) -> Questions | None:
-    """Build the target-resolution request, or None when a literal type already resolves it."""
-    if skill not in {"hit", "mine", "give"}:
+    """Build the second-round argument request, or None when no model answer is needed."""
+    if skill == "walk":
+        return Questions(
+            extracted.sentence,
+            {
+                "direction": _choice(
+                    "Choose which way the input asks the Bot to walk, relative to the direction the Bot is facing.",
+                    {
+                        "forward": "Forward, the way the Bot is facing. Japanese: 前に. Romaji: mae ni.",
+                        "back": "Backward, opposite the way the Bot is facing. Japanese: 後ろに. Romaji: ushiro ni.",
+                        "left": "To the Bot's left. Japanese: 左に. Romaji: hidari ni.",
+                        "right": "To the Bot's right. Japanese: 右に. Romaji: migi ni.",
+                        "unclear": "The direction is missing, contradictory, or unclear.",
+                    },
+                ),
+            },
+            purpose="target",
+            skill=skill,
+        )
+    if skill == "wait":
+        return Questions(
+            extracted.sentence,
+            {
+                "time": _choice(
+                    "Choose whether the input gives a duration to wait, or a time of day to wait until.",
+                    {
+                        "morning": "Wait until morning. Japanese: 朝まで. Romaji: asa made.",
+                        "noon": "Wait until noon. Japanese: 昼まで. Romaji: hiru made.",
+                        "evening": "Wait until evening. Japanese: 夕方まで. Romaji: yuugata made.",
+                        "night": "Wait until night. Japanese: 夜まで. Romaji: yoru made.",
+                        "duration": "a duration in seconds was given",
+                        "unclear": "Neither a time of day nor a duration is clear.",
+                    },
+                ),
+            },
+            purpose="target",
+            skill=skill,
+        )
+    if skill not in TARGET_SKILLS:
         return None
     literals = _literal_targets(skill, candidates, extracted)
-    if len(literals) == 1:
+    if len(literals.targets) == 1 and not literals.uncertain:
         return None
     valid = list(_usable_candidates(skill, candidates))
-    if skill == "mine" and len(literals) > 1:
+    if skill == "mine" and len(literals.targets) > 1:
         extra = []
-        for literal in literals:
+        for literal in literals.targets:
             if not any(_same_type(literal.target, type_id) for type_id, _ in valid):
                 extra.append((literal.target, f"Block literally named in the input: {literal.target}"))
         valid = (extra + valid)[:MAX_TARGET_CANDIDATES]
@@ -1043,7 +1202,13 @@ def target_questions(skill: str, candidates: Sequence[tuple[str, str]],
     if skill == "hit":
         criteria["any"] = "The nearest entity, any type."
     criteria["other"] = "None of the above."
-    thing = {"hit": "entity type to hit", "mine": "block type to mine", "give": "item type to give"}[skill]
+    thing = {
+        "hit": "entity type to hit",
+        "mine": "block type to mine",
+        "give": "item type to give",
+        "hold": "item type to hold",
+        "drop": "item type to drop",
+    }[skill]
     questions = {
         "target": _choice(f"Choose the {thing} requested by the input.", criteria),
     }
@@ -1126,12 +1291,26 @@ def _check_second(extracted: Extracted, skill: str, bound: Answers) -> None:
     questions = bound.questions
     if questions.purpose != "target" or questions.input != extracted.sentence or questions.skill != skill:
         raise _BadAnswer
-    if set(questions.questions) != {"target"}:
+    if skill in TARGET_SKILLS:
+        expected_keys = {"target"}
+    elif skill == "walk":
+        expected_keys = {"direction"}
+    elif skill == "wait":
+        expected_keys = {"time"}
+    else:
         raise _BadAnswer
-    criteria = questions.questions["target"].get("criteria")
+    if set(questions.questions) != expected_keys:
+        raise _BadAnswer
+    key = next(iter(expected_keys))
+    criteria = questions.questions[key].get("criteria")
     if not isinstance(criteria, Mapping):
         raise _BadAnswer
-    expected = set(questions.target_keys) | {"other"} | ({"any"} if skill == "hit" else set())
+    if skill in TARGET_SKILLS:
+        expected = set(questions.target_keys) | {"other"} | ({"any"} if skill == "hit" else set())
+    elif skill == "walk":
+        expected = {"forward", "back", "left", "right", "unclear"}
+    else:
+        expected = {"morning", "noon", "evening", "night", "duration", "unclear"}
     if set(criteria) != expected or any(not _valid_type(type_id) for type_id in questions.target_keys.values()):
         raise _BadAnswer
 
@@ -1159,7 +1338,7 @@ BOT_TARGET_REFUSALS = frozenset({"no_items", "no_matching_item", "no_entities", 
 
 
 def _target_problem(skill: str, candidates: Sequence[tuple[str, str]] | None) -> str:
-    if skill == "give":
+    if skill in ITEM_SKILLS:
         if candidates is not None and not _usable_candidates(skill, candidates):
             return "no_items"
         return "no_matching_item"
@@ -1192,8 +1371,8 @@ def _target(extracted: Extracted, skill: str, candidates: Sequence[tuple[str, st
             raise _BadAnswer
         target = second.questions.target_keys[selected]
     if target is None:
-        return None, problem if skill in {"mine", "give"} else None
-    if not _valid_type(target) or (skill == "give" and target.lower() in NOT_ITEMS):
+        return None, problem if skill == "mine" or skill in ITEM_SKILLS else None
+    if not _valid_type(target) or (skill in ITEM_SKILLS and target.lower() in NOT_ITEMS):
         return None, problem
     return target, None
 
@@ -1204,8 +1383,31 @@ def _contributions(first: Answers, read: Mapping[str, _ReadAnswer], second: Answ
     for key in first.questions.questions:
         values[key] = _contribution(read[key], overrides)
     if second is not None:
-        values["target"] = _contribution(second_read["target"], overrides)
+        for key in second.questions.questions:
+            values[key] = _contribution(second_read[key], overrides)
     return values
+
+
+def _duration_seconds(number: NumberMention) -> int | None:
+    """A walk or wait duration in seconds; count-only counters and ticks are not durations here."""
+    if number.unit is None or number.multiplier == 20:
+        return number.value
+    if number.multiplier == 1200:
+        return number.value * 60
+    return None
+
+
+def _durations_seconds(counts: Sequence[NumberMention], everys: Sequence[NumberMention]) -> tuple[list[int], bool]:
+    """Duration values in sentence order, plus whether an action number uses an unsupported unit."""
+    values = []
+    unsupported = False
+    for number in sorted((*counts, *everys), key=lambda mention: mention.position):
+        seconds = _duration_seconds(number)
+        if seconds is None:
+            unsupported = True
+        else:
+            values.append(seconds)
+    return values, unsupported
 
 
 def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _ReadAnswer],
@@ -1214,7 +1416,7 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
     def finish(outcome: Plan | Refusal) -> _Built:
         answers = dict(first_read)
         if second is not None:
-            answers["target"] = second_read["target"]
+            answers.update(second_read)
         return _Built(outcome, _contributions(first, first_read, second, second_read, overrides), answers)
 
     scope = first_read["scope"]
@@ -1241,7 +1443,7 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
             raise _BadAnswer
         bot = first.questions.bot_keys[chosen]
 
-    if skill in {"stop", "come"}:
+    if skill in NO_ARGUMENT_SKILLS:
         confidence = min(_contributions(first, first_read, None, {}, overrides).values())
         return finish(Plan(bot, skill, None, None, None, skill, confidence))
 
@@ -1255,6 +1457,9 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
     # calls a count keeps its value even if its unit word was ambiguous ("5 Fun" with a Bot named Fun).
     count = counts[0].value if counts else None
     every = everys[0].scaled_value if everys else None
+    target = None
+    parts: list[str] | None = None
+
     if skill == "hit":
         if count is not None and not 1 <= count <= 1000:
             return finish(Refusal("invalid_number"))
@@ -1263,34 +1468,83 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
                 return finish(Refusal("every_without_count"))
             if not 1 <= every <= 1200:
                 return finish(Refusal("invalid_number"))
+    elif skill == "jump":
+        if every is not None:
+            return finish(Refusal("unsupported_every"))
+        if count is not None and not 1 <= count <= 64:
+            return finish(Refusal("invalid_number"))
+        parts = ["jump"]
+        if count is not None:
+            parts.append(str(count))
+    elif skill == "walk":
+        if second is None:
+            return finish(Refusal("bad_answer"))
+        direction = _selected(second_read["direction"], overrides)
+        if direction == "unclear":
+            return finish(Refusal("unclear_direction"))
+        durations, unsupported = _durations_seconds(counts, everys)
+        if unsupported or len(durations) > 1:
+            return finish(Refusal("invalid_number" if unsupported else "ambiguous_every"))
+        duration = durations[0] if durations else None
+        if duration is not None and not 1 <= duration <= 10:
+            return finish(Refusal("invalid_number"))
+        parts = ["walk", direction or "unclear"]
+        if duration is not None:
+            parts.append(str(duration))
+    elif skill == "wait":
+        if second is None:
+            return finish(Refusal("bad_answer"))
+        when = _selected(second_read["time"], overrides)
+        if when == "unclear":
+            return finish(Refusal("unclear_wait_time"))
+        if when == "duration":
+            durations, unsupported = _durations_seconds(counts, everys)
+            if unsupported or len(durations) > 1:
+                return finish(Refusal("invalid_number" if unsupported else "ambiguous_every"))
+            if not durations:
+                return finish(Refusal("unclear_wait_time"))
+            duration = durations[0]
+            if not 1 <= duration <= 600:
+                return finish(Refusal("invalid_number"))
+            parts = ["wait", str(duration)]
+        else:
+            parts = ["wait", when or "unclear"]
     else:
         if every is not None:
             return finish(Refusal("unsupported_every"))
-        maximum = 1000 if skill == "mine" else 10455
-        if count is not None and not 1 <= count <= maximum:
-            return finish(Refusal("invalid_number"))
-        count = 1 if count is None else count
-    target, problem = _target(extracted, skill, candidates, second, second_read, overrides)
-    if problem is not None:
-        refusal_bot = bot if problem in BOT_TARGET_REFUSALS else None
-        return finish(Refusal(problem, refusal_bot))
-    if skill == "hit":
-        parts = ["hit"]
-        if target is not None:
-            parts.append(target)
-        if count is not None:
-            parts.append(str(count))
-        if every is not None:
-            parts.append(str(every))
-    else:
-        if target is None:
-            return finish(Refusal("no_target"))
-        parts = [skill, target]
-        if count != 1:
-            parts.append(str(count))
+        if skill == "hold":
+            if count is not None:
+                return finish(Refusal("invalid_number"))
+        else:
+            maximum = 1000 if skill == "mine" else 10455
+            if count is not None and not 1 <= count <= maximum:
+                return finish(Refusal("invalid_number"))
+            count = 1 if count is None else count
+
+    if parts is None:
+        target, problem = _target(extracted, skill, candidates, second, second_read, overrides)
+        if problem is not None:
+            refusal_bot = bot if problem in BOT_TARGET_REFUSALS else None
+            return finish(Refusal(problem, refusal_bot))
+        if skill == "hit":
+            parts = ["hit"]
+            if target is not None:
+                parts.append(target)
+            if count is not None:
+                parts.append(str(count))
+            if every is not None:
+                parts.append(str(every))
+        else:
+            if target is None:
+                return finish(Refusal("no_target"))
+            parts = [skill, target]
+            if skill != "hold" and count != 1:
+                parts.append(str(count))
     contributions = _contributions(first, first_read, second, second_read, overrides)
     confidence = min(contributions.values())
-    return finish(Plan(bot, skill, target, count, every, " ".join(parts), confidence))
+    plan_count = count if skill in {"hit", "mine", "give", "drop", "jump"} else None
+    plan_every = every if skill == "hit" else None
+    return finish(Plan(bot, skill, target, plan_count, plan_every, " ".join(parts), confidence))
 
 
 def _ranked_bot_keys(answer: _ReadAnswer, bot_keys: Mapping[str, str]) -> tuple[str, ...]:
@@ -1305,7 +1559,7 @@ def _unnamed_bot_outcome(extracted: Extracted, first: Answers, first_read: Mappi
     answer = first_read["bot"]
     if not isinstance(built.outcome, Refusal) or built.outcome.reason != "no_bot":
         return built.outcome
-    if first_read["skill"].choice in {"hit", "give"}:
+    if first_read["skill"].choice in BOT_DEPENDENT_TARGET_SKILLS:
         return Refusal("no_bot")
     first_key = next(iter(first.questions.bot_keys), None)
     if first_key is None:
@@ -1358,7 +1612,7 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
         if skill_answer is None or skill_answer.choice not in {*SKILLS, "other"}:
             raise _BadAnswer
         second_pair = None
-        if skill_answer.choice in {"hit", "mine", "give"}:
+        if skill_answer.choice in SECOND_ROUND_SKILLS:
             second_pair = _second_if_valid(extracted, skill_answer.choice, second_answers)
         second, second_read = second_pair if second_pair is not None else (None, {})
         built = _build_plan(extracted, first, first_read, second, second_read, {}, target_candidates)
@@ -1383,15 +1637,15 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
     if answer.kind == "choice":
         ranked = sorted(answer.probabilities, key=lambda item: (-item[1], item[0]))
         # Drop the catch-alls and the chosen option before taking two, so they never use up a slot.
-        alternatives = [option for option, _ in ranked if option not in {"other", "unnamed", answer.choice}]
+        alternatives = [option for option, _ in ranked if option not in {"other", "unnamed", "unclear", answer.choice}]
         for option in alternatives[:2]:
             if len(plans) >= 3:
                 break
             if least == "skill" and option in TARGET_SKILLS and option != best.skill:
                 continue
-            # hit and give candidates were read from the chosen Bot (its surroundings, its inventory); another
+            # Bot-dependent candidates were read from the chosen Bot (its surroundings or inventory); another
             # Bot may not see that entity or hold that item, so a Bot alternative would offer a command that fails.
-            if least == "bot" and best.skill in {"hit", "give"}:
+            if least == "bot" and best.skill in BOT_DEPENDENT_TARGET_SKILLS:
                 continue
             try:
                 variant = _build_plan(extracted, first, first_read, second, second_read,

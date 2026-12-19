@@ -179,13 +179,33 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(extracted.mentioned_bots, ("Kai",))
         self.assertEqual(extracted.bot, "Kai")
 
-    def test_a_bot_name_after_a_number_stays_the_bot_and_the_number_loses_the_unit(self):
-        extracted = ask.extract("mine dirt 5 Fun", ["Fun", "Alice"])
-        self.assertEqual(extracted.bot, "Fun")
-        self.assertEqual([(n.value, n.unit, n.role) for n in extracted.numbers], [(5, None, None)])
+    def test_a_unit_word_that_is_the_only_bot_name_leaves_bot_and_role_to_the_model(self):
+        for sentence, bots, unit, multiplier in (("mine dirt 5 Fun", ["Fun", "Alice"], "fun", 1200),
+                                                 ("mine dirt 5 ko", ["Ko", "Alice"], "ko", 1),
+                                                 ("2 byou おきに 3kai hit cow", ["Byou"], "byou", 20)):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, bots)
+                self.assertIsNone(extracted.bot)
+                self.assertEqual(extracted.mentioned_bots, ())
+                first = extracted.numbers[0]
+                self.assertEqual((first.value, first.unit, first.role, first.multiplier), (int(sentence.split()[0])
+                                 if sentence[0].isdigit() else 5, unit, None, multiplier))
+                self.assertIn("bot", ask.first_questions(extracted, bots).questions)
         attached = ask.extract("Alice mine dirt 5fun", ["Fun", "Alice"])
         self.assertEqual(attached.bot, "Alice")
         self.assertEqual([(n.value, n.unit, n.role) for n in attached.numbers], [(5, "fun", "every")])
+
+    def test_an_ambiguous_interval_unit_scales_only_as_an_interval(self):
+        extracted = ask.extract("2 byou おきに 3kai hit cow", ["Byou"])
+        questions = ask.first_questions(extracted, ["Byou"])
+        key = next(key for key, index in questions.number_keys.items() if extracted.numbers[index].value == 2)
+        first = first_response(questions, "hit", bot="unnamed", numbers={key: "every"})
+        candidates = (("minecraft:cow", "minecraft:cow"),)
+        target = ask.target_questions("hit", candidates, extracted)
+        second = None if target is None else target_response(target, "t001")
+        result = ask.interpret(extracted, first, second, threshold=0.5, candidates=candidates)
+        self.assertIsInstance(result, ask.Plan)
+        self.assertEqual((result.bot, result.count, result.every), ("Byou", 3, 40))
 
     def test_a_romaji_unit_spelled_like_another_bot_is_not_a_mention(self):
         extracted = ask.extract("Alice tsuchi wo 5 ko hotte", ["Ko", "Alice"])

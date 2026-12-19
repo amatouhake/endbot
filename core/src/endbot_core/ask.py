@@ -357,24 +357,23 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
 
 
 def _settle_unit_mentions(numbers: tuple[NumberMention, ...], mentions: Sequence[tuple[int, int, str]]):
-    """Decide each word that is both a unit and a Bot name.
+    """Decide each word that is both a unit and a Bot name; such a word never fixes the Bot by itself.
 
     When the sentence names a Bot somewhere else ("Kai zombie wo 3 kai nagutte", or "Alice ... 5 ko" with a Bot
-    named Ko), the word stays the unit and is not a mention. When it is the only Bot name ("mine dirt 5 Fun"), it
-    stays the Bot and the number loses the unit: the model then assigns its role, instead of a Bot name silently
-    turning 5 into an interval of 5 minutes.
+    named Ko), the word is the unit. Otherwise ("mine dirt 5 Fun", "mine dirt 5 ko" with Ko online) it is truly
+    ambiguous: the number keeps the unit's multiplier but loses its fixed role, and the word is not a mention, so
+    the model both picks the Bot from the list and says whether the number is a count or an interval.
     """
     kept_numbers = []
     unit_cells = []
     for number in numbers:
         cell = (number.digit_span[1], number.end)
         overlapping = [mention for mention in mentions if _overlaps(mention[0], mention[1], [cell])]
-        bot_named_elsewhere = any(not _overlaps(other[0], other[1], [cell]) for other in mentions)
-        if overlapping and not bot_named_elsewhere:
-            kept_numbers.append(replace(number, unit=None, role=None, multiplier=1, end=number.digit_span[1]))
-        else:
-            kept_numbers.append(number)
+        if overlapping:
             unit_cells.append(cell)
+            if not any(not _overlaps(other[0], other[1], [cell]) for other in mentions):
+                number = replace(number, role=None)
+        kept_numbers.append(number)
     kept_mentions = tuple(mention for mention in mentions if not _overlaps(mention[0], mention[1], unit_cells))
     return tuple(kept_numbers), kept_mentions
 
@@ -744,7 +743,9 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
     if len(everys) > 1:
         return finish(Refusal("ambiguous_every"))
 
-    count = counts[0].scaled_value if counts else None
+    # A count never scales: only an interval unit (seconds, minutes) has a multiplier, and a number the model
+    # calls a count keeps its value even if its unit word was ambiguous ("5 Fun" with a Bot named Fun).
+    count = counts[0].value if counts else None
     every = everys[0].scaled_value if everys else None
     if skill == "hit":
         if count is not None and not 1 <= count <= 1000:

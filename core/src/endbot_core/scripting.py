@@ -34,6 +34,7 @@ from endbot_core.ownership import OwnershipRefused, owner_for_gamertag
 from endbot_core.ownership import owner_key as ownership_key
 from endbot_core.principal import Principal
 from endbot_core.script_books import pages_to_source, source_to_pages, written
+from endbot_core.script_config import SOURCE_BYTES
 from endbot_core.script_params import arguments, declarations, event_parameter, required
 from endbot_core.script_process import RunnerProcess
 from endbot_core.script_store import FILE_SUFFIX, VISIBILITIES, Script, ScriptChanged, load_files
@@ -173,7 +174,7 @@ class ScriptService:
         if run.canceled.is_set() or (run.deadline is not None and time.monotonic() >= run.deadline):
             raise LocalizedError("Script stopped or time limit reached")
 
-    def _process(self, source, wall_seconds=None, foreground=False):
+    def _process(self, source, wall_seconds=None, foreground=False, *, builtin=False):
         self._enabled()
         bootstrap = self.bootstrap
         if bootstrap is None:
@@ -182,6 +183,8 @@ class ScriptService:
             except OSError as error:
                 raise LocalizedError("scripting runner not built/installed") from error
         limits = self.config.limits()
+        if builtin:
+            limits["maxSourceBytes"] = SOURCE_BYTES
         if wall_seconds is not None:
             limits["wallMs"] = wall_seconds * 1000
         if foreground:
@@ -215,7 +218,7 @@ class ScriptService:
 
     def _inspect(self, script, source):
         seconds = min(5, self.config.wall_seconds or 5)
-        process = self._process(script.source, seconds, foreground=True)
+        process = self._process(script.source, seconds, foreground=True, builtin=script.builtin)
         try:
             return self._declaration(process, source, threading.Event(), time.monotonic() + seconds)
         finally:
@@ -431,7 +434,7 @@ class ScriptService:
     def start(self, script, values, source, targets=None, requires=None, *, event=None, trigger=None, on_end=None):
         self._enabled()
         self._check(source)
-        if len(script.source.encode("utf-8")) > self.config.max_script_bytes:
+        if not script.builtin and len(script.source.encode("utf-8")) > self.config.max_script_bytes:
             raise LocalizedError("Script source is empty or too large")
         with self._lock:
             self._reserve(source)
@@ -929,7 +932,7 @@ class ScriptService:
     def _run(self, run, script, values):
         process, outcome = None, reason("completed")
         try:
-            process = self._process(script.source)
+            process = self._process(script.source, builtin=script.builtin)
             declaration = self._declaration(process, run.source, run.canceled, run.deadline)
             run.declared = tuple(declaration.requires)
             # S3: a run started from an inspection (a menu, later a trigger) must declare what that inspection

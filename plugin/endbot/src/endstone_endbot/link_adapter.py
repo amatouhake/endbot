@@ -90,6 +90,7 @@ class PluginLink:
         log: Callable[[str, str], None] | None = None,
         on_config: Callable[[dict], None] | None = None,
         on_interest: Callable[[dict], None] | None = None,
+        on_close: Callable[[], None] | None = None,
         call_deadline: float = 5.0,
         retry: tuple[float, float] = (1.0, 30.0),
     ) -> None:
@@ -106,6 +107,7 @@ class PluginLink:
         self._on_config = on_config
         # Receives endbotd's interest set (EVENTS.md E4) on the link thread; sources apply it on the server thread.
         self._on_interest = on_interest
+        self._on_close = on_close
         self.interest_revision = 0
         self._interest_state: _InterestState | None = None
         self._deadline = call_deadline
@@ -223,6 +225,11 @@ class PluginLink:
             return
         if not self._stopping.is_set():
             self._log("warning", f"Endbot link to endbotd closed: {reason}")
+        if self._on_close is not None:
+            try:
+                self._on_close()
+            except Exception as error:  # noqa: BLE001 - cleanup must never keep a dead link marked open
+                self._log("warning", f"Endbot link-close cleanup failed: {type(error).__name__}")
         self._down.set()
 
     def _report(self, connection: LinkConnection, body: dict) -> None:

@@ -90,6 +90,7 @@ SEARCH_LIMIT_MAX = 64
 BLOCKS_RADIUS = 8
 BLOCKS_RANGE = areas.MAX_RADIUS
 DIMENSION_HEIGHTS = {"Overworld": (-64, 319), "Nether": (0, 127), "TheEnd": (0, 255)}
+WIRE_DIMENSIONS = {"Overworld": "overworld", "Nether": "nether", "TheEnd": "the_end"}
 FACE_NAMES = ("down", "up", "north", "south", "west", "east")
 NEIGHBOURS = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 # Per face (down, up, north, south, west, east): the axis it is normal to and the cell beyond it.
@@ -271,9 +272,35 @@ def _cardinal(yaw: float) -> tuple[int, int]:
     return round(-math.sin(radians)), round(math.cos(radians))
 
 
+# Authoritative positions can land one or a few floating-point ulps below an exact block top. Treat only
+# that noise as the top; genuinely lower fractional positions (slabs, farmland or a fall) keep their lower cell.
+BLOCK_TOP_EPSILON = 1e-6
+
+
+def standing_cell(feet) -> list[int]:
+    """The integer lower-body cell for an authoritative feet position.
+
+    Horizontal coordinates use ordinary cell containment (``floor``). The vertical coordinate uses
+    ``floor(y + BLOCK_TOP_EPSILON)`` so a position infinitesimally below an exact block top still names
+    the cell above that block, while a real fractional feet height names the cell the feet are in.
+    """
+    if not isinstance(feet, (list, tuple)) or len(feet) != 3:
+        raise ValueError("feet must be three coordinates")
+    if any(isinstance(value, bool) for value in feet):
+        raise ValueError("feet must be numeric coordinates")
+    try:
+        x, y, z = (float(value) for value in feet)
+    except (TypeError, ValueError):
+        raise ValueError("feet must be numeric coordinates") from None
+    if not all(math.isfinite(value) for value in (x, y, z)):
+        raise ValueError("feet must be finite coordinates")
+    return [math.floor(x), math.floor(y + BLOCK_TOP_EPSILON), math.floor(z)]
+
+
 class EndstoneWorld:
-    def __init__(self, server) -> None:
+    def __init__(self, server, terrain_reads=None) -> None:
         self.server = server
+        self.terrain_reads = terrain_reads
         self._pending_placements: dict[UUID, dict[str, object]] = {}
 
     @staticmethod
@@ -527,6 +554,89 @@ class EndstoneWorld:
             if not bot.teleport(location):
                 raise RuntimeError("Endstone rejected the teleport")
         return f"{location.dimension.name} {location.x:.2f} {location.y:.2f} {location.z:.2f}"
+
+    def resolve_goto(self, identityId, parameters, sender) -> dict[str, object]:
+        """Resolve a fixed walking destination at command acceptance, without moving the Bot."""
+        bot = self._bot(identityId)
+        self._refuse_goto_state(bot)
+        if not isinstance(parameters, dict):
+            raise TypeError("goto parameters must be an object")
+        has_target, has_coordinates = "target" in parameters, "coordinates" in parameters
+        if has_target == has_coordinates:
+            raise ValueError("goto needs exactly one target or coordinates")
+        if has_target:
+            target = self._target_player(parameters["target"], sender, "goto me requires a player command source")
+            self._same_dimension(target, bot.location.dimension.name)
+            goal = standing_cell(self._coordinates(target.location))
+            goal_radius, target_kind = 1, "player"
+        else:
+            coordinates = parameters["coordinates"]
+            if not isinstance(coordinates, (list, tuple)) or len(coordinates) != 3:
+                raise ValueError("coordinates must be three coordinates")
+            reference = self._snapshot(sender.location) if self._is_player(sender) else None
+            goal = standing_cell(self._resolve_coordinates(coordinates, reference))
+            goal_radius, target_kind = 0, "coordinates"
+        dimension_name = str(bot.location.dimension.name)
+        return {
+            "dimension": WIRE_DIMENSIONS.get(dimension_name, dimension_name.lower()),
+            "start": standing_cell(self._coordinates(bot.location)),
+            "goal": goal,
+            "goalRadius": goal_radius,
+            "targetKind": target_kind,
+        }
+
+    @staticmethod
+    def _refuse_goto_state(bot) -> None:
+        """Reject states stage-1 walking cannot safely start from.
+
+        Endstone 0.11 exposes ``is_sneaking`` but no vehicle or open-inventory relation. Those two
+        probes are therefore duck-typed for API builds that carry them; the runtime remains responsible
+        for the same refusals from its authoritative session state.
+        """
+        refusal = None
+        vehicle = getattr(bot, "vehicle", None)
+        if bool(getattr(bot, "is_riding", False)) or (vehicle is not None and vehicle is not False):
+            refusal = "riding", "Bot is riding; dismount before walking"
+        elif bool(getattr(bot, "is_sneaking", False)):
+            refusal = "sneaking", "Bot is sneaking; sneak off before walking"
+        else:
+            open_container = getattr(bot, "open_container", None)
+            if (bool(getattr(bot, "is_using_container", False))
+                    or (open_container is not None and open_container is not False)):
+                refusal = "container_open", "Bot is using a container"
+        if refusal is not None:
+            code, template = refusal
+            error = LocalizedError(template)
+            error.code = code
+            raise error
+
+    def terrain_begin(self, dimension, origin, size) -> dict:
+        service = self._terrain_reads()
+        return service.begin(self._dimension_named(dimension), origin, size)
+
+    def terrain_status(self, readId, snapshot=False) -> dict:
+        return self._terrain_reads().status(readId, snapshot)
+
+    def terrain_cancel(self, readId) -> dict:
+        return {"canceled": self._terrain_reads().cancel(readId)}
+
+    def _terrain_reads(self):
+        if self.terrain_reads is None:
+            raise RuntimeError("terrain reads are unavailable")
+        return self.terrain_reads
+
+    def _dimension_named(self, name) -> object:
+        text = str(name)
+        dimension_name = DIMENSIONS.get(text.lower())
+        if dimension_name is None:
+            dimension_name = next((known for known in DIMENSION_HEIGHTS if known.lower() == text.lower()), text)
+        try:
+            dimension = self.server.level.get_dimension(dimension_name)
+        except (KeyError, ValueError) as error:
+            raise LocalizedError("Unknown dimension: {dimension}", dimension=text) from error
+        if dimension is None:
+            raise LocalizedError("Unknown dimension: {dimension}", dimension=text)
+        return dimension
 
     def _aim(self, destination: dict[str, object], parameters: dict[str, object], reference, sender) -> None:
         """Turn a place toward `facing <player>` or `facing <x> <y> <z>`; tp and spawn aim the same way."""

@@ -207,10 +207,15 @@ class PluginAdapterTests(unittest.TestCase):
             console = types.SimpleNamespace(
                 add_attachment=lambda owner, permission, value: attachments.append((permission, value))
             )
+            tasks = []
+
+            def run_task(owner, task, **options):
+                tasks.append((task, options))
+
             plugin.server = types.SimpleNamespace(
                 command_sender=console,
                 online_players=[],
-                scheduler=types.SimpleNamespace(run_task=lambda owner, task, **options: None),
+                scheduler=types.SimpleNamespace(run_task=run_task),
                 get_player=lambda identifier: None,
             )
             plugin.register_events = lambda listener: None
@@ -218,6 +223,7 @@ class PluginAdapterTests(unittest.TestCase):
             self.addCleanup(plugin.on_disable)
 
             self.assertEqual(attachments, [("endbot.command.control", True), ("endbot.command.controllers", True)])
+            self.assertIn((plugin._terrain_reads.tick, {"delay": 1, "period": 1}), tasks)
             self.assertIs(self.module.EndbotPlugin.permissions["endbot.command.control"]["default"], False)
 
     def linked_plugin(self, answer=None):

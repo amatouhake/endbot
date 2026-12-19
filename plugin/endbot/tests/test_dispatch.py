@@ -101,6 +101,48 @@ class DispatchTests(unittest.TestCase):
                                  ("reachable_block", "bot-id", "minecraft:oak_log", 6.0, area),
                                  ("resolve_area", "bot-id", area)])
 
+    def test_goto_and_terrain_calls_bridge_to_the_world_and_resolve_the_sender(self):
+        from types import SimpleNamespace
+
+        calls = []
+
+        class World:
+            def resolve_goto(self, identityId, parameters, sender):
+                calls.append(("resolve_goto", identityId, parameters, sender))
+                return {"goal": [1, 64, 2]}
+
+            def terrain_begin(self, dimension, origin, size):
+                calls.append(("terrain_begin", dimension, origin, size))
+                return {"readId": "read", "total": 1}
+
+            def terrain_status(self, readId, snapshot=False):
+                calls.append(("terrain_status", readId, snapshot))
+                return {"readId": readId, "state": "queued", "done": 0, "total": 1}
+
+            def terrain_cancel(self, readId):
+                calls.append(("terrain_cancel", readId))
+                return {"canceled": True}
+
+        sender_player = object()
+        principal = Principal("player", player_id="controller")
+        bridge = SimpleNamespace(call=lambda callback: callback())
+        world = ServerThreadWorld(
+            World(), bridge, lambda source: sender_player if source.player_id == "controller" else None)
+
+        self.assertEqual(
+            world.resolve_goto(identityId="bot", parameters={"target": "me"}, sender=principal),
+            {"goal": [1, 64, 2]},
+        )
+        self.assertEqual(world.terrain_begin("overworld", [0, -64, 0], [1, 1, 1])["readId"], "read")
+        self.assertEqual(world.terrain_status(readId="read", snapshot=True)["state"], "queued")
+        self.assertEqual(world.terrain_cancel(readId="read"), {"canceled": True})
+        self.assertEqual(calls, [
+            ("resolve_goto", "bot", {"target": "me"}, sender_player),
+            ("terrain_begin", "overworld", [0, -64, 0], [1, 1, 1]),
+            ("terrain_status", "read", True),
+            ("terrain_cancel", "read"),
+        ])
+
     def test_server_thread_world_methods_take_the_world_parameters(self):
         # world.py needs endstone, so read its signatures from the source; a missed
         # parameter here only fails on a real server.

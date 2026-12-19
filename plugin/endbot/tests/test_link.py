@@ -325,6 +325,13 @@ class HandshakeTests(LinkHarness):
         self.assertTrue(wait_for(lambda: link.connected and link.epoch != first and self.endbotd.connected))
         self.assertTrue(wait_for(lambda: self.endbotd.presence.session_revision(ALICE) == (link.epoch, 1)))
 
+    def test_the_link_close_callback_runs_when_the_live_link_drops(self):
+        closes = []
+        link = self.start_plugin(on_close=lambda: closes.append("closed"))
+        self.assertTrue(wait_for(lambda: link.connected and self.endbotd.connected))
+        self.endbotd.drop_link("test")
+        self.assertTrue(wait_for(lambda: closes == ["closed"]))
+
     def test_without_a_link_world_calls_and_submits_fail_as_unavailable(self):
         with self.assertRaises(LinkError) as raised:
             self.endbotd.world.observe("bot")
@@ -470,6 +477,35 @@ class WorldCallTests(LinkHarness):
                          {"identityId": "bot-1", "position": [1.5, 64.0, 2.5]})
         self.assertEqual(self.endbotd.world.resolve_spawn_placement({"dimension": "x"}, Principal("console")),
                          {"dimension": "x", "resolved": True})
+
+    def test_goto_and_terrain_methods_cross_the_link_with_their_wire_kwargs(self):
+        self.linked()
+
+        def resolve_goto(identityId, parameters, sender):
+            return {"identityId": identityId, "parameters": parameters,
+                    "sameSender": sender is self.mc.command_sender}
+
+        self.world.resolve_goto = resolve_goto
+        result = self.endbotd.world.resolve_goto(
+            identityId="bot", parameters={"target": "me"}, sender=Principal("console"))
+        self.assertEqual(result, {
+            "identityId": "bot", "parameters": {"target": "me"}, "sameSender": True,
+        })
+
+        self.world.terrain_begin = lambda dimension, origin, size: {
+            "dimension": dimension, "origin": origin, "size": size, "readId": "read", "total": 1,
+        }
+        self.world.terrain_status = lambda readId, snapshot=False: {
+            "readId": readId, "snapshot": snapshot, "state": "queued", "done": 0, "total": 1,
+        }
+        self.world.terrain_cancel = lambda readId: {"canceled": readId == "read"}
+        self.assertEqual(
+            self.endbotd.world.terrain_begin("overworld", [0, -64, 0], [1, 1, 1])["readId"], "read")
+        self.assertEqual(
+            self.endbotd.world.terrain_status(readId="read", snapshot=True),
+            {"readId": "read", "snapshot": True, "state": "queued", "done": 0, "total": 1},
+        )
+        self.assertEqual(self.endbotd.world.terrain_cancel(readId="read"), {"canceled": True})
 
     def test_world_failures_keep_their_exception_class(self):
         self.linked()

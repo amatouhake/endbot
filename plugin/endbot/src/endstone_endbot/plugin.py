@@ -35,6 +35,7 @@ from endstone_endbot.form_adapter import FormPresenter
 from endstone_endbot.inventory_sync import PACKET_ID as INVENTORY_PACKET_ID
 from endstone_endbot.inventory_sync import HotbarPublisher, sync_settings, unsupported_payload
 from endstone_endbot.link_adapter import PluginLink
+from endstone_endbot.terrain_reads import TerrainReadService
 from endstone_endbot.world import EndstoneWorld, unsupported
 
 ROOTS = frozenset({"bot", "botask", "botgroup", "botscript", "botcontrollers", "botweb"})
@@ -264,6 +265,7 @@ class EndbotPlugin(Plugin):
     def __init__(self) -> None:
         super().__init__()
         self._world = None
+        self._terrain_reads = None
         self._server_thread = None
         self._link = None
         self._blocks = None
@@ -283,7 +285,8 @@ class EndbotPlugin(Plugin):
         token_file = Path(str(settings.get("token-file", "endbotd.token")))
         if not token_file.is_absolute():
             token_file = self.data_folder / token_file
-        self._world = EndstoneWorld(self.server)
+        self._terrain_reads = TerrainReadService()
+        self._world = EndstoneWorld(self.server, self._terrain_reads)
         self._server_thread = ServerThreadBridge(lambda task: self.server.scheduler.run_task(self, task))
         # Forms resolve to ordinary command arguments and re-enter through _submit_bot.
         presenter = FormPresenter(
@@ -314,10 +317,12 @@ class EndbotPlugin(Plugin):
             log=self._log_endbot,
             on_config=self._apply_link_config,
             on_interest=lambda interest: self._server_thread.post(lambda: self._blocks.apply_interest(interest)),
+            on_close=self._terrain_reads.cancel_all,
             call_deadline=CALL_DEADLINE_SECONDS,
         )
         self.server.scheduler.run_task(self, self._hotbar_ticker, delay=1, period=1)
         self.server.scheduler.run_task(self, self._blocks.on_tick, delay=1, period=1)
+        self.server.scheduler.run_task(self, self._terrain_reads.tick, delay=1, period=1)
         # The server console belongs to the operator who installed Endbot; it
         # gets the control permission directly. Operator players do not.
         self.server.command_sender.add_attachment(self, "endbot.command.control", True)
@@ -330,6 +335,9 @@ class EndbotPlugin(Plugin):
         if self._link is not None:
             self._link.stop()
             self._link = None
+        if self._terrain_reads is not None:
+            self._terrain_reads.cancel_all()
+            self._terrain_reads = None
         if self._server_thread is not None:
             self._server_thread.close()
             self._server_thread = None

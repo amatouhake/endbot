@@ -74,7 +74,8 @@ WORLD_METHODS = frozenset({
     "default_spawn", "resolve_spawn_placement", "queue_spawn_placement", "clear_pending_placement", "observe",
     "target", "block_info", "reachable_block", "find_blocks", "resolve_area", "describe_entities", "inventory",
     "held_book_pages", "fill_held_book", "teleport", "look_at", "resolve_interaction", "resolve_mining",
-    "resolve_mining_batch", "resolve_interaction_batch",
+    "resolve_mining_batch", "resolve_interaction_batch", "resolve_goto",
+    "terrain_begin", "terrain_status", "terrain_cancel",
     "resolve_dismount", "assert_name_available", "capacity", "world_time", "online_players", "entity_sight",
 })
 

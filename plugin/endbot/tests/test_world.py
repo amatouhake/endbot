@@ -1,3 +1,4 @@
+import math
 import sys
 import types
 import unittest
@@ -11,8 +12,10 @@ if "endstone.level" not in sys.modules:
     sys.modules["endstone"] = endstone
     sys.modules["endstone.level"] = level
 
+from endbot_core.i18n import LocalizedError
+
 import endstone_endbot.world as world_module
-from endstone_endbot.world import EYE_HEIGHT, EndstoneWorld
+from endstone_endbot.world import BLOCK_TOP_EPSILON, EYE_HEIGHT, EndstoneWorld, standing_cell
 
 
 class FakeLocation:
@@ -343,6 +346,104 @@ class WorldTests(unittest.TestCase):
     def test_look_at_reports_a_bot_missing_from_the_world(self):
         with self.assertRaisesRegex(ValueError, "Bot is not present in the world"):
             self.world.look_at("00000000-0000-4000-8000-00000000dead", [1.0, 64.0, 2.0])
+
+    def test_standing_cell_holds_exact_block_tops_and_only_epsilon_noise_below_them(self):
+        self.assertEqual(standing_cell([0.2, 64.0, -0.1]), [0, 64, -1])
+        self.assertEqual(standing_cell([0.0, math.nextafter(64.0, 0.0), 0.0]), [0, 64, 0])
+        self.assertEqual(standing_cell([0.0, 64.0 - BLOCK_TOP_EPSILON / 2, 0.0]), [0, 64, 0])
+        self.assertEqual(standing_cell([0.0, 64.0 - 2 * BLOCK_TOP_EPSILON, 0.0]), [0, 63, 0])
+        self.assertEqual(standing_cell([0.0, 64.5, 0.0]), [0, 64, 0])
+        self.assertEqual(standing_cell([0.0, math.nextafter(-64.0, -65.0), 0.0]), [0, -64, 0])
+        with self.assertRaises(ValueError):
+            standing_cell([0.0, math.inf, 0.0])
+
+    def test_resolve_goto_a_player_target_uses_standing_cells_and_radius_one(self):
+        result = self.world.resolve_goto(str(self.alice.unique_id), {"target": "Steve"}, self.steve)
+        self.assertEqual(result, {
+            "dimension": "overworld", "start": [0, 64, 0], "goal": [8, 70, 9],
+            "goalRadius": 1, "targetKind": "player",
+        })
+        result = self.world.resolve_goto(str(self.alice.unique_id), {"target": "me"}, self.steve)
+        self.assertEqual(result["goal"], [8, 70, 9])
+        for dimension, expected in (("Nether", "nether"), ("TheEnd", "the_end")):
+            self.alice.location.dimension = self.server.dimensions[dimension]
+            self.steve.location.dimension = self.server.dimensions[dimension]
+            try:
+                result = self.world.resolve_goto(str(self.alice.unique_id), {"target": "Steve"}, self.steve)
+                self.assertEqual(result["dimension"], expected)
+            finally:
+                self.alice.location.dimension = self.server.dimensions["Overworld"]
+                self.steve.location.dimension = self.server.dimensions["Overworld"]
+        with self.assertRaisesRegex(ValueError, "goto me requires a player command source"):
+            self.world.resolve_goto(str(self.alice.unique_id), {"target": "me"}, object())
+
+    def test_resolve_goto_coordinates_are_absolute_or_sender_relative_and_radius_zero(self):
+        absolute = self.world.resolve_goto(
+            str(self.alice.unique_id), {"coordinates": [10.5, 64.0, -3.2]}, object())
+        self.assertEqual(absolute, {
+            "dimension": "overworld", "start": [0, 64, 0], "goal": [10, 64, -4],
+            "goalRadius": 0, "targetKind": "coordinates",
+        })
+        relative = self.world.resolve_goto(
+            str(self.alice.unique_id),
+            {"coordinates": [["relative", 2], 80.0, ["relative", -1]]},
+            self.steve,
+        )
+        self.assertEqual(relative["goal"], [10, 80, 8])
+        with self.assertRaisesRegex(ValueError, "Relative coordinates require a player command source"):
+            self.world.resolve_goto(
+                str(self.alice.unique_id), {"coordinates": [["relative", 0], 64.0, 0.0]}, object())
+
+    def test_resolve_goto_rejects_an_offline_or_other_dimension_target_and_bad_alternatives(self):
+        with self.assertRaisesRegex(LocalizedError, "Player Nobody is not online"):
+            self.world.resolve_goto(str(self.alice.unique_id), {"target": "Nobody"}, self.steve)
+        self.steve.location.dimension = self.server.dimensions["Nether"]
+        try:
+            with self.assertRaises(LocalizedError) as raised:
+                self.world.resolve_goto(str(self.alice.unique_id), {"target": "Steve"}, self.steve)
+            self.assertEqual(raised.exception.template, "Player {name} is in another dimension")
+        finally:
+            self.steve.location.dimension = self.server.dimensions["Overworld"]
+        for parameters in ({}, {"target": "Steve", "coordinates": [1.0, 64.0, 1.0]}):
+            with self.subTest(parameters=parameters), self.assertRaisesRegex(ValueError, "exactly one"):
+                self.world.resolve_goto(str(self.alice.unique_id), parameters, self.steve)
+
+    def test_resolve_goto_refuses_riding_sneaking_and_an_open_container_with_reason_codes(self):
+        cases = (
+            ("vehicle", object(), "riding", "Bot is riding; dismount before walking"),
+            ("is_sneaking", True, "sneaking", "Bot is sneaking; sneak off before walking"),
+            ("open_container", object(), "container_open", "Bot is using a container"),
+        )
+        for attribute, value, code, template in cases:
+            setattr(self.alice, attribute, value)
+            try:
+                with self.subTest(code=code), self.assertRaises(LocalizedError) as raised:
+                    self.world.resolve_goto(str(self.alice.unique_id), {"target": "Steve"}, self.steve)
+                self.assertEqual((raised.exception.code, raised.exception.template), (code, template))
+            finally:
+                delattr(self.alice, attribute)
+
+    def test_terrain_world_methods_resolve_the_dimension_and_delegate_to_the_service(self):
+        calls = []
+
+        def begin(dimension, origin, size):
+            calls.append(("begin", dimension, origin, size))
+            return {"readId": "read", "total": 1}
+
+        service = SimpleNamespace(
+            begin=begin,
+            status=lambda read_id, snapshot=False: {"readId": read_id, "snapshot": snapshot},
+            cancel=lambda read_id: read_id == "read",
+        )
+        world = EndstoneWorld(self.server, service)
+
+        begun = world.terrain_begin("overworld", [0, -64, 0], [1, 1, 1])
+        self.assertEqual(begun, {"readId": "read", "total": 1})
+        self.assertEqual(calls, [("begin", self.server.dimensions["Overworld"], [0, -64, 0], [1, 1, 1])])
+        self.assertEqual(world.terrain_status("read", snapshot=True), {"readId": "read", "snapshot": True})
+        self.assertEqual(world.terrain_cancel("read"), {"canceled": True})
+        with self.assertRaisesRegex(LocalizedError, "Unknown dimension"):
+            world.terrain_begin("nowhere", [0, 0, 0], [1, 1, 1])
 
 
 if __name__ == "__main__":

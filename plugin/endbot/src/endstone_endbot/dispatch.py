@@ -159,6 +159,18 @@ class ServerThreadWorld:
     def teleport(self, identity_id, parameters, sender):
         return self._bridge.call(lambda: self._world.teleport(identity_id, parameters, self._sender(sender)))
 
+    def resolve_goto(self, identityId, parameters, sender):
+        return self._bridge.call(lambda: self._world.resolve_goto(identityId, parameters, self._sender(sender)))
+
+    def terrain_begin(self, dimension, origin, size):
+        return self._bridge.call(lambda: self._world.terrain_begin(dimension, origin, size))
+
+    def terrain_status(self, readId, snapshot=False):
+        return self._bridge.call(lambda: self._world.terrain_status(readId, snapshot))
+
+    def terrain_cancel(self, readId):
+        return self._bridge.call(lambda: self._world.terrain_cancel(readId))
+
     def look_at(self, identity_id, coordinates, sender=None):
         # Only `look at me` comes with its sender, so every other look still resolves nobody.
         if sender is None:

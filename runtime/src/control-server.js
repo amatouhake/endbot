@@ -109,7 +109,7 @@ export class ControlServer {
     }
     switch (method) {
       case 'ping': return { runtime: 'endbot', protocolVersion: 1 }
-      case 'capabilities': return { identityPinnedRequests: true, groupInputBatch: true, profiles: true, controllerLease: true }
+      case 'capabilities': return { identityPinnedRequests: true, groupInputBatch: true, profiles: true, controllerLease: true, navigation: true }
       case 'heartbeat': return this.lifecycle.heartbeat()
       case 'groupInputBatch': return this.#groupInputBatch(params)
       case 'shutdown': return { stopping: true }
@@ -123,6 +123,7 @@ export class ControlServer {
       case 'forget': return this.lifecycle.forget(params.name)
       case 'rename': return this.lifecycle.rename(params.name, params.newName)
       case 'move': return this.lifecycle.move(params.name, params.direction, params.durationTicks)
+      case 'navigate': return this.lifecycle.navigate(params.name, params)
       case 'look': return this.lifecycle.look(params.name, params.yaw, params.pitch)
       case 'action': return this.lifecycle.action(params.name, params.action, params.mode, params.intervalTicks, params.durationTicks,
         params.holdTicks, params.target, params.count, params.visible)

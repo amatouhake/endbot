@@ -1058,3 +1058,78 @@ test('a Bot queued for login connects with the profile as it is at its turn', as
   assert.equal(sessions[1].profile.chunkRadius, 16)
   await lifecycle.close()
 })
+
+test('navigation control allocates a job, routes it and rejects unsafe preparation', async () => {
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  await turn()
+  const [session] = sessions
+
+  session.vehicle = { type: 'minecraft:minecart', runtimeId: '30' }
+  assert.throws(() => lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 100 }), /riding a vehicle/)
+  session.vehicle = undefined
+  lifecycle.flag('Alice', 'sneak', true)
+  assert.throws(() => lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 100 }), /sneaking/)
+  lifecycle.flag('Alice', 'sneak', false)
+  session.usingContainer = true
+  assert.throws(() => lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 100 }), error => error.code === 'busy')
+  session.usingContainer = false
+
+  const prepared = lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 100 })
+  assert.equal(prepared.current, true)
+  const job = prepared.inputs.navigation.job
+  assert.deepEqual(prepared.inputs.navigation, { job, phase: 'preparing', waypoint: 0, waypoints: 0 })
+  assert.equal(session.inputSnapshots.at(-1).navigation.job, job)
+
+  const routed = lifecycle.navigate('Alice', {
+    mode: 'route', job, waypoints: [[0, 64, 0], [3, 64, 0]], waypointTolerance: 0.35, stallTicks: 30
+  })
+  assert.equal(routed.current, true)
+  assert.deepEqual(routed.inputs.navigation, { job, phase: 'walking', waypoint: 0, waypoints: 2 })
+  const stale = lifecycle.navigate('Alice', { mode: 'finish', job: job + 1, reason: 'stuck' })
+  assert.equal(stale.current, false)
+  assert.equal(stale.inputs.navigation.job, job)
+  assert.equal(lifecycle.navigate('Alice', { mode: 'finish', job, reason: 'stuck' }).current, true)
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'stuck' })
+  await lifecycle.close()
+})
+
+test('movement mining containers and disconnect end navigation with the interaction cause', async () => {
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  await turn()
+  const [session] = sessions
+  const prepare = () => {
+    const result = lifecycle.navigate('Alice', { mode: 'prepare', timeoutTicks: 300 })
+    return result.inputs.navigation.job
+  }
+
+  let job = prepare()
+  lifecycle.move('Alice', 'forward')
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'replaced' })
+
+  job = prepare()
+  assert.equal(lifecycle.status('Alice').inputs.movement, null)
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.move, { job: 2, reason: 'replaced' })
+  lifecycle.move('Alice', 'stop')
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'stopped' })
+
+  job = prepare()
+  lifecycle.mine('Alice', { mode: 'start' })
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'mining started' })
+
+  session.visitContainer = async () => ({ available: 0, moved: [], movedCount: 0, size: 27, slots: [] })
+  job = prepare()
+  await lifecycle.container('Alice', { blockPosition: [1, 64, 2], blockRuntimeId: 5, face: 2, blockName: 'minecraft:chest' })
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'container opened' })
+
+  session.craft = async () => ({ crafted: 1, item: 'minecraft:stick' })
+  job = prepare()
+  await lifecycle.craft('Alice', { item: 'minecraft:stick', count: 1 })
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'container opened' })
+
+  job = prepare()
+  await lifecycle.despawn('Alice')
+  assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'disconnected' })
+  await lifecycle.close()
+})

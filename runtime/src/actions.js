@@ -1,6 +1,13 @@
 // Copyright 2026 amatouhake and Endbot contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  DEFAULT_NAVIGATION_TIMEOUT_TICKS,
+  NAVIGATION_FINISH_REASONS,
+  NavigationJob,
+  validNavigationTimeout
+} from './navigation.js'
+
 const ACTIONS = new Set(['jump', 'attack', 'use', 'interact'])
 // Actions that can aim at a chosen entity instead of the crosshair.
 const TARGETED_ACTIONS = new Set(['attack', 'interact'])
@@ -54,9 +61,10 @@ export class InputState {
     this.actionSequence = 0
     this.movement = undefined
     this.movementEndTick = undefined
-    // Movement, each action and mining are jobs: they get ids from
+    this.navigation = undefined
+    // Movement, navigation, each action and mining are jobs: they get ids from
     // actionSequence when they start, and the last end of each kind (`move`,
-    // an action name or `mining`) is kept with its reason so a script can wait for it.
+    // `goto`, an action name or `mining`) is kept with its reason so a script can wait for it.
     this.movementJob = undefined
     this.ended = new Map()
     // Server teleports the Bot has acknowledged (handled_teleport). It survives
@@ -76,6 +84,57 @@ export class InputState {
   // A mining end also keeps its state, so a wait can tell a failure from a completion.
   endMiningJob (job, reason, state) {
     if (Number.isSafeInteger(job)) this.ended.set('mining', { job, reason, state })
+  }
+
+  // Runtime navigation is a composite input job. `prepare` allocates its
+  // public id; job-bearing later modes name that id so a stale planner cannot
+  // affect its replacement.
+  navigate ({ mode, timeoutTicks, job, waypoints, waypointTolerance, stallTicks, reason } = {}) {
+    if (!['prepare', 'route', 'hold', 'finish', 'stop'].includes(mode)) throw new Error(`Unsupported navigation mode: ${mode}`)
+    if (mode === 'prepare') return this.#prepareNavigation(timeoutTicks)
+    if (mode === 'stop' && job === undefined) return this.endNavigation('stopped')
+    if (!Number.isSafeInteger(job)) throw new Error('Navigation job must be an integer')
+    if (!this.navigation || this.navigation.job !== job) return false
+    switch (mode) {
+      case 'route':
+        this.navigation.route(waypoints, { waypointTolerance, stallTicks })
+        return true
+      case 'hold':
+        this.navigation.hold()
+        return true
+      case 'finish':
+        if (!NAVIGATION_FINISH_REASONS.has(reason)) throw new Error('Invalid navigation finish reason')
+        this.endNavigation(reason)
+        return true
+      case 'stop':
+        this.endNavigation('stopped')
+        return true
+    }
+  }
+
+  #prepareNavigation (timeoutTicks = DEFAULT_NAVIGATION_TIMEOUT_TICKS) {
+    if (!validNavigationTimeout(timeoutTicks)) {
+      throw new Error(`Navigation timeout must be an integer from 1 to ${DEFAULT_NAVIGATION_TIMEOUT_TICKS} ticks`)
+    }
+    if (this.sneak) throw new Error('Bot is sneaking; navigation requires walking')
+    this.endNavigation('replaced')
+    // Preparing is nonmoving: navigation replaces a held directional input
+    // instead of layering its own steering over it.
+    if (this.movementJob !== undefined) this.#ended('move', this.movementJob, 'replaced')
+    this.movement = undefined
+    this.movementJob = undefined
+    this.movementEndTick = undefined
+    const job = ++this.actionSequence
+    this.navigation = new NavigationJob(job, this.tick, timeoutTicks)
+    return true
+  }
+
+  endNavigation (reason) {
+    if (!this.navigation) return false
+    const job = this.navigation.job
+    this.navigation = undefined
+    this.#ended('goto', job, reason)
+    return true
   }
 
   // durationTicks (`for`) runs from command acceptance, except a plain held
@@ -283,6 +342,7 @@ export class InputState {
       throw new Error('Movement duration requires a direction and an integer from 1 to 72000 ticks')
     }
     if (direction !== 'stop' && !DIRECTIONS.has(direction)) throw new Error(`Unsupported movement direction: ${direction}`)
+    this.endNavigation(direction === 'stop' ? reason : 'replaced')
     if (this.movementJob !== undefined) this.#ended('move', this.movementJob, direction === 'stop' ? reason : 'replaced')
     this.movement = direction === 'stop' ? undefined : direction
     this.movementJob = this.movement ? ++this.actionSequence : undefined
@@ -307,6 +367,7 @@ export class InputState {
   }
 
   stopAll (reason = 'stopped') {
+    this.endNavigation(reason)
     for (const action of [...this.actions.keys()]) this.#endAction(action, reason)
     this.setMovement('stop', undefined, reason)
     this.setFlag('sprint', false)
@@ -314,6 +375,7 @@ export class InputState {
   }
 
   reset (reason = 'disconnected') {
+    this.endNavigation(reason)
     for (const action of [...this.actions.keys()]) this.#endAction(action, reason)
     this.setMovement('stop', undefined, reason)
     this.sprint = false
@@ -321,7 +383,21 @@ export class InputState {
     this.transitions = []
   }
 
-  step () {
+  #stepNavigation (context) {
+    if (!this.navigation) return {}
+    if (this.navigation.expired(this.tick)) {
+      this.endNavigation('timeout')
+      return {}
+    }
+    const control = this.navigation.step(context)
+    if (Number.isFinite(control.yaw)) this.yaw = control.yaw
+    return {
+      movement: control.forward ? 'forward' : undefined,
+      jump: control.jump === true
+    }
+  }
+
+  step (context) {
     this.tick += 1
     if (this.#advanceControllerLease()) this.stopAll('controller timed out')
     const triggered = []
@@ -355,12 +431,14 @@ export class InputState {
       else if (state.mode === 'once') this.#endAction(action, 'completed')
       else state.nextTick = this.tick + state.interval
     }
+    const navigation = this.#stepNavigation(context)
     return {
       tick: this.tick,
       triggered,
       ...(Object.keys(sights).length ? { sights } : {}),
       transitions: this.transitions.splice(0),
-      movement: this.movement,
+      movement: navigation.movement ?? this.movement,
+      ...(navigation.jump ? { navigationJump: true } : {}),
       sprint: this.sprint,
       sneak: this.sneak,
       yaw: this.yaw,
@@ -372,6 +450,7 @@ export class InputState {
     return {
       movement: this.movement ?? null,
       ...(this.movementJob === undefined ? {} : { movementJob: this.movementJob }),
+      ...(this.navigation === undefined ? {} : { navigation: this.navigation.snapshot() }),
       teleports: this.teleports,
       ...(this.movementEndTick === undefined ? {} : { movementRemainingTicks: this.movementEndTick - this.tick - 1 }),
       sprint: this.sprint,

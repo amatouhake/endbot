@@ -24,7 +24,7 @@ function fakeLiveClient () {
   return client
 }
 
-function connectedSession (directory, client) {
+function connectedSession (directory, client, extraOptions = {}) {
   const session = new BedrockSession(
     { name: 'Alice', identityId: '00000000-0000-4000-8000-000000000001' },
     {
@@ -36,7 +36,8 @@ function connectedSession (directory, client) {
       serverHost: 'localhost',
       serverPort: 19132,
       gameVersion: '1.26.70',
-      connectTimeoutMs: 1000
+      connectTimeoutMs: 1000,
+      ...extraOptions
     }
   )
   return { session, connecting: session.connect() }
@@ -1610,4 +1611,125 @@ test('a targeted repeat that finds nothing reports itself as waiting until it hi
   await until(() => !inputs.snapshot().actions.attack?.waiting)
   assert.equal(inputs.snapshot().actions.attack.waiting, undefined)
   assert.equal(entityClicks(queued)[0], '72')
+})
+
+function manualTickTimers () {
+  const timer = { callback: undefined, cleared: false }
+  return {
+    timer,
+    tickTimers: {
+      setInterval: callback => { timer.callback = callback; return 1 },
+      clearInterval: () => { timer.cleared = true }
+    },
+    tick: () => timer.callback()
+  }
+}
+
+async function navigationSession (t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'endbot-navigation-session-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  const client = fakeLiveClient()
+  const authInputs = []
+  client.queue = (name, packet) => { if (name === 'player_auth_input') authInputs.push(packet) }
+  const ticks = manualTickTimers()
+  const { session, connecting } = connectedSession(directory, client, { tickTimers: ticks.tickTimers })
+  await turn()
+  client.emit('start_game', {
+    entity_id: -5n,
+    player_position: { x: 0.5, y: 65.62, z: 0.5 },
+    rotation: { x: 0, z: 0 }
+  })
+  const inputs = new InputState()
+  session.applyInputs(inputs)
+  client.emit('spawn')
+  await connecting
+  t.after(() => session.disconnect('test complete'))
+  return { session, client, inputs, authInputs, tick: ticks.tick }
+}
+
+function startNavigation (inputs, waypoints = [[0, 64, 0], [3, 64, 0]]) {
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 300 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints })
+  return job
+}
+
+test('navigation drives the ordinary movement vector and a one-tick step-up jump', async t => {
+  const { client, inputs, authInputs, tick } = await navigationSession(t)
+  const job = startNavigation(inputs)
+  tick()
+  let packet = authInputs.at(-1)
+  assert.deepEqual(packet.move_vector, { x: 0, z: 1 })
+  assert.deepEqual(packet.raw_move_vector, { x: 0, z: 1 })
+  assert.equal(packet.yaw, 270)
+  assert.ok(packet.input_data.includes('up'))
+  assert.ok(packet.delta.x > 0)
+  assert.ok(Math.abs(packet.delta.z) < 1e-12)
+
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 65, 0]] })
+  client.emit('correct_player_move_prediction', {
+    prediction_type: 'player',
+    position: { x: 0.8, y: 65.62, z: 0.5 },
+    delta: { x: 0, y: 0, z: 0 },
+    on_ground: true,
+    tick: 10n
+  })
+  tick()
+  packet = authInputs.at(-1)
+  assert.ok(packet.input_data.includes('jump_down'))
+  assert.ok(packet.input_data.includes('start_jumping'))
+  assert.ok(packet.input_data.includes('jumping'))
+  tick()
+  packet = authInputs.at(-1)
+  assert.equal(packet.input_data.includes('jump_down'), false)
+  assert.equal(packet.input_data.includes('start_jumping'), false)
+  assert.deepEqual(inputs.snapshot().actions, {})
+})
+
+test('a movement correction replaces the position navigation steers from', async t => {
+  const { client, inputs, authInputs, tick } = await navigationSession(t)
+  startNavigation(inputs, [[0, 64, 0], [4, 64, 0]])
+  tick()
+  assert.equal(authInputs.at(-1).yaw, 270)
+
+  client.emit('correct_player_move_prediction', {
+    prediction_type: 'player',
+    position: { x: 5, y: 65.62, z: 0.5 },
+    delta: { x: 0, y: 0, z: 0 },
+    on_ground: true,
+    tick: 10n
+  })
+  tick()
+  const packet = authInputs.at(-1)
+  assert.equal(packet.yaw, 90)
+  assert.deepEqual(packet.move_vector, { x: 0, z: 1 })
+  assert.ok(packet.delta.x < 0)
+})
+
+test('authoritative teleport, dimension change and death end navigation with runtime causes', async t => {
+  const { client, inputs } = await navigationSession(t)
+
+  let job = startNavigation(inputs)
+  client.emit('move_player', {
+    runtime_id: client.entityId,
+    position: { x: 10.5, y: 65.62, z: 0.5 },
+    pitch: 0,
+    yaw: 0,
+    mode: 'teleport',
+    on_ground: true,
+    tick: 20n
+  })
+  assert.deepEqual(inputs.snapshot().ended.goto, { job, reason: 'replaced' })
+
+  job = startNavigation(inputs)
+  client.emit('change_dimension', {
+    dimension: 1,
+    position: { x: 0.5, y: 65.62, z: 0.5 },
+    loading_screen_id: 1
+  })
+  assert.deepEqual(inputs.snapshot().ended.goto, { job, reason: 'dimension changed' })
+
+  job = startNavigation(inputs)
+  client.emit('set_health', { health: 0 })
+  assert.deepEqual(inputs.snapshot().ended.goto, { job, reason: 'died' })
 })

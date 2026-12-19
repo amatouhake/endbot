@@ -70,6 +70,7 @@ export class BedrockSession extends EventEmitter {
     super()
     this.profile = profile
     this.options = options
+    this.tickTimers = options.tickTimers ?? globalThis
     this.position = undefined
     this.entities = new Map()
     this.tick = 1n
@@ -263,7 +264,7 @@ export class BedrockSession extends EventEmitter {
           reject(this.#failPacket('spawn', error))
           return
         }
-        this.timer = setInterval(() => {
+        this.timer = this.tickTimers.setInterval(() => {
           try {
             this.#sendTick()
           } catch (error) {
@@ -850,7 +851,7 @@ export class BedrockSession extends EventEmitter {
     this.stopMining('disconnected')
     if (this.pendingBlockActions.length && this.client?.status === 4 && !this.transportClosed) this.#sendTick()
     this.disconnecting = true
-    clearInterval(this.timer)
+    this.tickTimers.clearInterval(this.timer)
     this.disconnectPromise = this.#disconnect(reason).finally(() => { this.disconnectPromise = undefined })
     return this.disconnectPromise
   }
@@ -943,6 +944,7 @@ export class BedrockSession extends EventEmitter {
       this.client.queue('serverbound_loading_screen', { type: 1 })
     })
     this.#onPacket('change_dimension', packet => {
+      this.inputs?.endNavigation('dimension changed')
       this.cancelContainer('The dimension changed')
       this.inputs?.cancelTimedUse()
       this.stopMining('dimension changed', 'canceled', true, true)
@@ -1001,6 +1003,7 @@ export class BedrockSession extends EventEmitter {
         this.onGround = Boolean(packet.on_ground)
         this.jumpedFrom = undefined
         if (packet.mode === 'teleport') {
+          this.inputs?.endNavigation('replaced')
           this.cancelContainer('The Bot was teleported')
           this.stopMining('teleported', 'canceled', false, true)
           this.horizontalVelocity = { x: 0, z: 0 }
@@ -1144,7 +1147,7 @@ export class BedrockSession extends EventEmitter {
         // The close must still be reported, or the Bot would never reconnect.
         this.terminalError ??= error
       }
-      clearInterval(this.timer)
+      this.tickTimers.clearInterval(this.timer)
       this.transportClosed = true
       this.cancelContainer('Bot is not online', 'not_online')
       this.#emitClose(this.terminalError ?? new Error(`Connection closed: ${reason || 'unknown reason'}`))
@@ -1188,7 +1191,7 @@ export class BedrockSession extends EventEmitter {
   #fail (error) {
     if (this.transportClosed) return
     this.terminalError ??= error
-    clearInterval(this.timer)
+    this.tickTimers.clearInterval(this.timer)
     if (this.failureCloseRequested) return
     this.failureCloseRequested = true
     this.client?.close('Endbot protocol error')
@@ -1250,7 +1253,8 @@ export class BedrockSession extends EventEmitter {
     // A hold releases after holdTicks use transactions, like a timed use.
     if (this.activeItemUse?.holdTicks !== undefined &&
         this.activeItemUse.heldTicks >= this.activeItemUse.holdTicks) this.#releaseItemUse()
-    const state = this.inputs.step()
+    const feet = { x: this.position.x, y: this.position.y - EYE_HEIGHT, z: this.position.z }
+    const state = this.inputs.step({ feet, onGround: this.onGround })
     if ((this.activeItemUse?.mode === 'continuous' || this.activeItemUse?.holdTicks !== undefined) &&
         this.inputs.actionRevision('use') !== this.activeItemUse.revision) this.#releaseItemUse()
     if (this.inputs.controllerLeaseExpired() && this.miningLoop) this.stopMining('controller timed out', 'failed')
@@ -1295,7 +1299,7 @@ export class BedrockSession extends EventEmitter {
     // every landing, and a consumed `once` action then leaves `jump stop`
     // with nothing to clear. Continuous mode re-triggers every tick, so it
     // keeps holding by re-pressing instead of by predicted state.
-    const startedJump = state.triggered.includes('jump')
+    const startedJump = state.triggered.includes('jump') || state.navigationJump === true
     // With the key still down BDS jumps again on the landing tick and never reports a landing, so the
     // prediction would fall on and a held jump would count once. While nothing from BDS has moved the Bot
     // since it left the ground, it lands where it took off, as it does on level ground; BDS corrects the rest.

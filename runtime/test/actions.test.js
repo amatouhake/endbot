@@ -418,3 +418,270 @@ test('a sighted entity repeat trusts its sight list for a second and ends withou
   assert.deepEqual(inputs.snapshot().ended.attack, { job, reason: 'controller timed out' })
   assert.equal(inputs.renewSight('attack', job, ['9']), false)
 })
+
+test('navigation prepare route hold finish and stop share the input job allocator', () => {
+  const inputs = new InputState()
+  inputs.setAction('jump', 'continuous')
+  const jump = inputs.actionRevision('jump')
+  assert.equal(inputs.navigate({ mode: 'prepare', timeoutTicks: 100 }), true)
+  const prepared = inputs.snapshot().navigation
+  assert.notEqual(prepared.job, jump)
+  assert.deepEqual(prepared, { job: prepared.job, phase: 'preparing', waypoint: 0, waypoints: 0 })
+
+  const route = [[0, 64, 0], [2, 64, 0]]
+  assert.equal(inputs.navigate({ mode: 'route', job: prepared.job, waypoints: route }), true)
+  assert.deepEqual(inputs.snapshot().navigation, { job: prepared.job, phase: 'walking', waypoint: 0, waypoints: 2 })
+  const walking = inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(walking.movement, 'forward')
+  assert.equal(walking.yaw, 270)
+
+  assert.equal(inputs.navigate({ mode: 'hold', job: prepared.job }), true)
+  assert.equal(inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true }).movement, undefined)
+  assert.equal(inputs.navigate({ mode: 'route', job: prepared.job, waypoints: route }), true)
+  assert.equal(inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true }).movement, 'forward')
+
+  assert.equal(inputs.navigate({ mode: 'finish', job: prepared.job, reason: 'arrived' }), true)
+  assert.equal(inputs.snapshot().navigation, undefined)
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: prepared.job, reason: 'arrived' })
+  assert.equal(inputs.navigate({ mode: 'finish', job: prepared.job, reason: 'stuck' }), false)
+  assert.equal(inputs.navigate({ mode: 'stop', job: prepared.job }), false)
+  assert.equal(inputs.navigate({ mode: 'stop' }), false)
+
+  assert.equal(inputs.navigate({ mode: 'prepare', timeoutTicks: 100 }), true)
+  const stopped = inputs.snapshot().navigation.job
+  assert.notEqual(stopped, prepared.job)
+  assert.equal(inputs.navigate({ mode: 'stop' }), true)
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: stopped, reason: 'stopped' })
+})
+
+test('a stale navigation job cannot affect its replacement', () => {
+  const inputs = new InputState()
+  const route = [[0, 64, 0], [2, 64, 0]]
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const first = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job: first, waypoints: route })
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const replacement = inputs.snapshot().navigation.job
+  assert.notEqual(replacement, first)
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: first, reason: 'replaced' })
+
+  for (const request of [
+    { mode: 'route', job: first, waypoints: route },
+    { mode: 'hold', job: first },
+    { mode: 'finish', job: first, reason: 'stuck' },
+    { mode: 'stop', job: first }
+  ]) assert.equal(inputs.navigate(request), false)
+  assert.deepEqual(inputs.snapshot().navigation, { job: replacement, phase: 'preparing', waypoint: 0, waypoints: 0 })
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: first, reason: 'replaced' })
+
+  assert.equal(inputs.navigate({ mode: 'route', job: replacement, waypoints: route }), true)
+  assert.equal(inputs.snapshot().navigation.phase, 'walking')
+})
+
+test('navigation routes are bounded integer cardinal cell lists', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  const valid = [[0, 64, 0], [4, 64, 0], [5, 65, 0], [5, 65, 3]]
+  assert.equal(inputs.navigate({ mode: 'route', job, waypoints: valid }), true)
+
+  const invalidRoutes = [
+    [],
+    Array.from({ length: 257 }, (_, index) => [index, 64, 0]),
+    [[0, 64, 0], [1.5, 64, 0]],
+    [[0, 64, 0], [1, , 0]],
+    [[0, 64, 0], [30_000_001, 64, 0]],
+    [[0, 64, 0], [1, -65, 0]],
+    [[0, 64, 0], [1, 321, 0]],
+    [[0, 64, 0], [1, 64, 1]],
+    [[0, 64, 0], [0, 65, 0]],
+    [[0, 64, 0], [0, 64, 0]]
+  ]
+  for (const waypoints of invalidRoutes) {
+    assert.throws(() => inputs.navigate({ mode: 'route', job, waypoints }), /Navigation/)
+  }
+  assert.equal(inputs.snapshot().navigation.phase, 'walking')
+  assert.throws(() => inputs.navigate({ mode: 'route', job, waypoints: valid, waypointTolerance: 0 }), /tolerance/)
+  assert.throws(() => inputs.navigate({ mode: 'route', job, waypoints: valid, stallTicks: 0 }), /stall/)
+  assert.throws(() => inputs.navigate({ mode: 'prepare', timeoutTicks: 3601 }), /timeout/)
+  assert.throws(() => inputs.navigate({ mode: 'finish', job, reason: 'arrived-ish' }), /finish reason/)
+  assert.throws(() => inputs.navigate({ mode: 'inspect', job }), /Unsupported navigation mode/)
+})
+
+test('navigation stalls without progress, confirms at the final waypoint and times out', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, stallTicks: 3, waypoints: [[0, 64, 0], [2, 64, 0]] })
+  const feet = { x: 0.5, y: 64, z: 0.5 }
+  assert.equal(inputs.step({ feet, onGround: true }).movement, 'forward')
+  assert.equal(inputs.step({ feet, onGround: true }).movement, 'forward')
+  assert.equal(inputs.step({ feet, onGround: true }).movement, 'forward')
+  assert.equal(inputs.step({ feet, onGround: true }).movement, undefined)
+  assert.equal(inputs.snapshot().navigation.phase, 'stalled')
+
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 64, 0]] })
+  assert.equal(inputs.step({ feet, onGround: true }).movement, 'forward')
+  assert.equal(inputs.step({ feet: { x: 1.1, y: 64, z: 0.5 }, onGround: true }).movement, 'forward')
+  assert.equal(inputs.step({ feet: { x: 1.2, y: 64, z: 0.5 }, onGround: true }).movement, undefined)
+  assert.equal(inputs.snapshot().navigation.phase, 'confirming')
+
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 2 })
+  const timed = inputs.snapshot().navigation.job
+  inputs.step({ feet, onGround: true })
+  assert.equal(inputs.snapshot().navigation.job, timed)
+  inputs.step({ feet, onGround: true })
+  assert.equal(inputs.snapshot().navigation, undefined)
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: timed, reason: 'timeout' })
+})
+
+test('step-up waypoints use feet height and do not confirm below the standing cell', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 65, 0]] })
+
+  let state = inputs.step({ feet: { x: 0.8, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(state.navigationJump, true)
+  state = inputs.step({ feet: { x: 1.2, y: 64.5, z: 0.5 }, onGround: false })
+  assert.equal(state.movement, 'forward')
+  assert.equal(inputs.snapshot().navigation.phase, 'walking')
+  state = inputs.step({ feet: { x: 1.2, y: 65, z: 0.5 }, onGround: true })
+  assert.equal(state.movement, undefined)
+  assert.equal(inputs.snapshot().navigation.phase, 'confirming')
+})
+
+test('navigation centers a turn waypoint before steering along the next cardinal', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 64, 0], [1, 64, 1]] })
+
+  inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true })
+  let state = inputs.step({ feet: { x: 1.25, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(inputs.snapshot().navigation.waypoint, 1)
+  assert.equal(state.yaw, 270)
+  state = inputs.step({ feet: { x: 1.5, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(inputs.snapshot().navigation.waypoint, 2)
+  assert.equal(state.yaw, 0)
+})
+
+test('direct movement, stopAll, reset and lease expiry end navigation with their causes', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const first = inputs.snapshot().navigation.job
+  inputs.setMovement('forward')
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: first, reason: 'replaced' })
+
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const second = inputs.snapshot().navigation.job
+  inputs.setMovement('stop')
+  assert.deepEqual(inputs.snapshot().ended.goto, { job: second, reason: 'stopped' })
+
+  const stopped = new InputState()
+  stopped.setAction('attack', 'continuous')
+  stopped.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const gotoJob = stopped.snapshot().navigation.job
+  stopped.stopAll()
+  assert.deepEqual([...stopped.ended.keys()], ['goto', 'attack'])
+  assert.deepEqual(stopped.snapshot().ended.goto, { job: gotoJob, reason: 'stopped' })
+
+  const disconnected = new InputState()
+  disconnected.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const disconnectedJob = disconnected.snapshot().navigation.job
+  disconnected.reset()
+  assert.deepEqual(disconnected.snapshot().ended.goto, { job: disconnectedJob, reason: 'disconnected' })
+
+  const lease = new ControllerLease()
+  const leased = new InputState(lease)
+  leased.navigate({ mode: 'prepare', timeoutTicks: 300 })
+  const leasedJob = leased.snapshot().navigation.job
+  lease.heartbeat()
+  for (let tick = 0; tick < CONTROLLER_LEASE_TICKS; tick++) leased.step()
+  assert.deepEqual(leased.snapshot().ended.goto, { job: leasedJob, reason: 'controller timed out' })
+})
+
+test('navigation prepare refuses sneaking', () => {
+  const inputs = new InputState()
+  inputs.setFlag('sneak', true)
+  assert.throws(() => inputs.navigate({ mode: 'prepare', timeoutTicks: 100 }), /sneaking/)
+  assert.equal(inputs.snapshot().navigation, undefined)
+})
+
+
+test('navigation prepare is nonmoving and replaces a held directional input', () => {
+  const inputs = new InputState()
+  inputs.setMovement('forward')
+  const movement = inputs.snapshot().movementJob
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const snapshot = inputs.snapshot()
+  assert.equal(snapshot.movement, null)
+  assert.deepEqual(snapshot.ended.move, { job: movement, reason: 'replaced' })
+  assert.equal(inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true }).movement, undefined)
+})
+
+test('direct look does not end navigation and navigation steering wins the next tick', () => {
+  const inputs = new InputState()
+  inputs.setFlag('sprint', true)
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [2, 64, 0]] })
+  inputs.setLook(10, 20)
+  const state = inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(state.yaw, 270)
+  assert.equal(state.pitch, 20)
+  assert.equal(state.sprint, true)
+  assert.equal(inputs.snapshot().navigation.job, job)
+})
+
+test('a compressed staircase jumps near each cell boundary rather than waiting for its endpoint', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [3, 67, 0]] })
+  assert.equal(inputs.step({ feet: { x: 0.6, y: 64, z: 0.5 }, onGround: true }).navigationJump, undefined)
+  assert.equal(inputs.step({ feet: { x: 0.65, y: 64, z: 0.5 }, onGround: true }).navigationJump, true)
+  assert.equal(inputs.step({ feet: { x: 0.65, y: 64, z: 0.5 }, onGround: false }).navigationJump, undefined)
+})
+
+test('waypoint standing height uses a deliberate exact-block tolerance', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 64, 0]] })
+  inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(inputs.step({ feet: { x: 1.2, y: 64.2501, z: 0.5 }, onGround: true }).movement, 'forward')
+  assert.equal(inputs.snapshot().navigation.phase, 'walking')
+  assert.equal(inputs.step({ feet: { x: 1.2, y: 64.25, z: 0.5 }, onGround: true }).movement, undefined)
+  assert.equal(inputs.snapshot().navigation.phase, 'confirming')
+})
+
+test('drop waypoints wait for feet within the landing vertical tolerance', () => {
+  const inputs = new InputState()
+  inputs.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  const job = inputs.snapshot().navigation.job
+  inputs.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 61, 0]] })
+  inputs.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(inputs.step({ feet: { x: 1.2, y: 62, z: 0.5 }, onGround: false }).movement, 'forward')
+  assert.equal(inputs.snapshot().navigation.phase, 'walking')
+  assert.equal(inputs.step({ feet: { x: 1.2, y: 60.9, z: 0.5 }, onGround: true }).movement, undefined)
+  assert.equal(inputs.snapshot().navigation.phase, 'confirming')
+})
+
+test('a stripped route can step up to its first target while an included start cell is only an anchor', () => {
+  const stripped = new InputState()
+  stripped.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  let job = stripped.snapshot().navigation.job
+  stripped.navigate({ mode: 'route', job, waypoints: [[1, 65, 0], [2, 65, 0]] })
+  let state = stripped.step({ feet: { x: 0.8, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(stripped.snapshot().navigation.waypoint, 0)
+  assert.equal(state.navigationJump, true)
+
+  const anchored = new InputState()
+  anchored.navigate({ mode: 'prepare', timeoutTicks: 100 })
+  job = anchored.snapshot().navigation.job
+  anchored.navigate({ mode: 'route', job, waypoints: [[0, 64, 0], [1, 64, 0]] })
+  state = anchored.step({ feet: { x: 0.5, y: 64, z: 0.5 }, onGround: true })
+  assert.equal(anchored.snapshot().navigation.waypoint, 1)
+  assert.equal(state.yaw, 270)
+})

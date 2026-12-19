@@ -39,6 +39,14 @@ Romaji counters and intervals such as `5ko`, `3kai` and `2byou` are read as numb
 /botask Alice 2byou oki ni 3kai nagutte
 ```
 
+Spelled-out numbers are read too: Japanese kanji numerals, English number words, and romaji numbers attached to
+a counter such as `ko`, `kai` or `byou`:
+
+```text
+/botask Alice 土を五個掘って
+/botask Alice hit the cow twice
+```
+
 The answer is always one of the built-in chain skills:
 
 | Skill | What the Bot does |

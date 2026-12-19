@@ -24,6 +24,113 @@ NUMBER = re.compile(r"[0-9０-９]+")
 # with no digit before it (".5", "．5"). A comma after a non-digit ("Alice,3回") is punctuation, not a decimal.
 DECIMAL_NUMBER = re.compile(r"[0-9０-９][.．,][0-9０-９]|(?<![0-9０-９])[.．][0-9０-９]")
 FULL_WIDTH = str.maketrans("０１２３４５６７８９", "0123456789")
+KANJI_NUMBER = re.compile(r"[〇零一二三四五六七八九十百千]+")
+KANJI_DIGITS = {
+    "〇": 0,
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+KANJI_MULTIPLIERS = {"十": 10, "百": 100, "千": 1000}
+KANJI_EXCLUDED_PREFIXES = ("一緒", "一番", "一度", "一応", "一気", "一部", "一人")
+ASCII_WORD = re.compile(r"[A-Za-z]+")
+ENGLISH_ONES = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "nineteen": 19,
+}
+ENGLISH_TENS = {
+    "twenty": 20,
+    "thirty": 30,
+    "forty": 40,
+    "fifty": 50,
+    "sixty": 60,
+    "seventy": 70,
+    "eighty": 80,
+    "ninety": 90,
+}
+ENGLISH_COUNT_WORDS = {"once": 1, "twice": 2, "thrice": 3}
+ENGLISH_NUMBER_WORDS = (frozenset(ENGLISH_ONES) | frozenset(ENGLISH_TENS) | frozenset(ENGLISH_COUNT_WORDS)
+                        | frozenset({"hundred"}))
+ENGLISH_MAGNITUDE_WORDS = frozenset({
+    "hundred", "hundreds", "thousand", "thousands", "million", "millions", "billion", "billions",
+})
+ENGLISH_LARGE_PHRASE_WORDS = ENGLISH_NUMBER_WORDS | ENGLISH_MAGNITUDE_WORDS | frozenset({"a", "and"})
+ENGLISH_ONE_BLOCKERS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "been", "being", "by", "every", "for", "from", "he", "her",
+    "him", "his", "in", "is", "it", "its", "me", "my", "of", "on", "or", "our", "please", "she", "than",
+    "that", "the", "their", "them", "then", "these", "they", "this", "those", "to", "us", "was", "we", "were",
+    "with", "you", "your",
+})
+NEGATIVE_SIGN_CHARACTERS = "-−－"
+ENGLISH_NEGATIVE_WORDS = frozenset({"minus", "negative"})
+JAPANESE_NEGATIVE_WORD = "マイナス"
+ROMAJI_UNIT_NAMES = frozenset({
+    "byou", "byo", "fun", "pun", "kai", "ko", "hon", "pon", "bon", "hiki", "piki", "biki", "tai", "mai",
+})
+ROMAJI_SOUND_CHANGES = {
+    "ikko": (1, "ko"),
+    "ikkai": (1, "kai"),
+    "ippon": (1, "pon"),
+    "ippiki": (1, "piki"),
+    "ippun": (1, "pun"),
+    "sanpun": (3, "pun"),
+    "yonpun": (4, "pun"),
+    "rokko": (6, "ko"),
+    "roppon": (6, "pon"),
+    "roppiki": (6, "piki"),
+    "roppun": (6, "pun"),
+    "hakko": (8, "ko"),
+    "hachiko": (8, "ko"),
+    "happon": (8, "pon"),
+    "happiki": (8, "piki"),
+    "happun": (8, "pun"),
+    "jukko": (10, "ko"),
+    "jikko": (10, "ko"),
+    "jukkai": (10, "kai"),
+    "jikkai": (10, "kai"),
+    "juppon": (10, "pon"),
+    "jippon": (10, "pon"),
+    "juppun": (10, "pun"),
+    "jippun": (10, "pun"),
+    "juppiki": (10, "piki"),
+    "jippiki": (10, "piki"),
+    "hyakko": (100, "ko"),
+    "hyappon": (100, "pon"),
+    "hyappiki": (100, "piki"),
+    "hyakkai": (100, "kai"),
+    "sanbon": (3, "bon"),
+    "sanbiki": (3, "biki"),
+    "nihon": (2, "hon"),
+    "nihiki": (2, "hiki"),
+    "yonhon": (4, "hon"),
+    "gohon": (5, "hon"),
+    "nanahon": (7, "hon"),
+}
 NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet"})
 SKILL_WORDS = frozenset(SKILLS)
 Role = Literal["count", "every"]
@@ -55,6 +162,7 @@ UNITS: tuple[tuple[str, Role, int], ...] = (
     ("tai", "count", 1),
     ("mai", "count", 1),
     ("回", "count", 1),
+    ("つ", "count", 1),
     ("個", "count", 1),
     ("本", "count", 1),
     ("匹", "count", 1),
@@ -66,7 +174,53 @@ UNITS: tuple[tuple[str, Role, int], ...] = (
     ("s", "every", 20),
 )
 UNITS_LONGEST_FIRST = tuple(sorted(UNITS, key=lambda entry: len(entry[0]), reverse=True))
+UNIT_DETAILS = {unit: (role, multiplier) for unit, role, multiplier in UNITS}
 INTERVAL_MARKERS = ("おきに", "ごとに", "every")
+
+
+def _build_romaji_numbers() -> dict[str, int]:
+    ones = {
+        1: ("ichi",),
+        2: ("ni",),
+        3: ("san",),
+        4: ("yon", "shi"),
+        5: ("go",),
+        6: ("roku",),
+        7: ("nana", "shichi"),
+        8: ("hachi",),
+        9: ("kyuu", "kyu"),
+    }
+    ten_forms = ("juu", "ju")
+    forms: dict[str, int] = {}
+
+    def add(value: int, surface: str) -> None:
+        forms.setdefault(surface, value)
+
+    for value, one_forms in ones.items():
+        for one in one_forms:
+            add(value, one)
+    for ten in ten_forms:
+        add(10, ten)
+        for digit in range(1, 10):
+            for one in ones[digit]:
+                add(10 + digit, ten + one)
+    for tens_digit in range(2, 10):
+        for tens_one in ones[tens_digit]:
+            for ten in ten_forms:
+                tens_form = tens_one + ten
+                add(tens_digit * 10, tens_form)
+                for digit in range(1, 10):
+                    for one in ones[digit]:
+                        add(tens_digit * 10 + digit, tens_form + one)
+    add(100, "hyaku")
+    for surface, value in tuple(forms.items()):
+        if value < 100:
+            add(100 + value, f"hyaku{surface}")
+    return forms
+
+
+ROMAJI_NUMBERS = _build_romaji_numbers()
+ROMAJI_NUMBER_FORMS = tuple(sorted(ROMAJI_NUMBERS.items(), key=lambda item: len(item[0]), reverse=True))
 
 MINE_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("oak_log", "Oak Log / オークの原木"),
@@ -257,39 +411,384 @@ def _marker_at(text: str, position: int) -> int | None:
     return None
 
 
-def _numbers(text: str) -> tuple[NumberMention, ...]:
+def _skip_spaces(text: str, position: int) -> int:
+    while position < len(text) and text[position].isspace():
+        position += 1
+    return position
+
+
+def _hard_boundary_text(text: str, cells: Sequence[tuple[int, int]]) -> str:
+    if not cells:
+        return text
+    characters = list(text)
+    for start, end in cells:
+        for position in range(max(0, start), min(len(text), end)):
+            characters[position] = "\0"
+    return "".join(characters)
+
+
+def _negative_sign_start(text: str, start: int, *, english_number: bool) -> int | None:
+    if start == 0 or text[start - 1] not in NEGATIVE_SIGN_CHARACTERS:
+        return None
+    sign = start - 1
+    if english_number and text[sign] == "-":
+        word_end = sign
+        word_start = word_end
+        while word_start and text[word_start - 1].isascii() and text[word_start - 1].isalpha():
+            word_start -= 1
+        number_words = ENGLISH_NUMBER_WORDS | ENGLISH_MAGNITUDE_WORDS
+        if word_start < word_end and text[word_start:word_end].lower() in number_words:
+            return None
+    return sign
+
+
+def _negative_word_start(text: str, start: int) -> int | None:
+    if text[:start].endswith(JAPANESE_NEGATIVE_WORD):
+        return start - len(JAPANESE_NEGATIVE_WORD)
+    position = start
+    while position and text[position - 1].isspace():
+        position -= 1
+    end = position
+    while position and text[position - 1].isascii() and text[position - 1].isalpha():
+        position -= 1
+    if position < end and text[position:end].lower() in ENGLISH_NEGATIVE_WORDS:
+        return position
+    return None
+
+
+def _negative_start(text: str, start: int, *, english_number: bool) -> int | None:
+    sign = _negative_sign_start(text, start, english_number=english_number)
+    return sign if sign is not None else _negative_word_start(text, start)
+
+
+def _spaced_unit_at(text: str, position: int) -> tuple[str, Role, int, int] | None:
+    return _unit_at(text, _skip_spaces(text, position))
+
+
+def _finished_number(text: str, position: int, value: int, digits_end: int,
+                     found: tuple[str, Role, int, int] | None) -> NumberMention:
+    unit: str | None = None
+    role: Role | None = None
+    multiplier = 1
+    end = digits_end
+    if found is not None:
+        unit, role, multiplier, end = found
+        marker_end = _marker_at(text, _skip_spaces(text, end))
+        if marker_end is not None:
+            end = marker_end
+    return NumberMention(value, position, unit, role, end, multiplier, digits_end)
+
+
+def _digit_numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) -> list[NumberMention]:
+    scan = _hard_boundary_text(text, mention_cells)
     numbers = []
-    for match in NUMBER.finditer(text):
+    for match in NUMBER.finditer(scan):
         start, digits_end = match.span()
-        if start and _ascii_word_character(text[start - 1]):
+        if start and _ascii_word_character(scan[start - 1]):
             continue
-        position = digits_end
-        while position < len(text) and text[position].isspace():
-            position += 1
-        found = _unit_at(text, position)
-        if (found is None and digits_end < len(text) and _ascii_word_character(text[digits_end])
-                and not text[digits_end].isalpha()):
+        found = _spaced_unit_at(text, digits_end)
+        if (found is None and digits_end < len(scan) and _ascii_word_character(scan[digits_end])
+                and not scan[digits_end].isalpha()):
             continue
         value = int(match.group(0).translate(FULL_WIDTH))
         number_start = start
-        if start and text[start - 1] in "+-":
+        if start and scan[start - 1] in "+-":
             number_start = start - 1
-            if text[start - 1] == "-":
+            if scan[start - 1] == "-":
                 value = -value
-        unit: str | None = None
-        role: Role | None = None
-        multiplier = 1
-        end = digits_end
-        if found is not None:
-            unit, role, multiplier, end = found
-            after_unit = end
-            while after_unit < len(text) and text[after_unit].isspace():
-                after_unit += 1
-            marker_end = _marker_at(text, after_unit)
-            if marker_end is not None:
-                end = marker_end
-        numbers.append(NumberMention(value, number_start, unit, role, end, multiplier, digits_end))
-    return tuple(numbers)
+        numbers.append(_finished_number(text, number_start, value, digits_end, found))
+    return numbers
+
+
+def _kanji_character(character: str) -> bool:
+    return ("\u3400" <= character <= "\u4dbf" or "\u4e00" <= character <= "\u9fff"
+            or "\uf900" <= character <= "\ufaff" or character == "々")
+
+
+def _kanji_number_neighbor(character: str) -> bool:
+    return (_kanji_character(character) or _ascii_word_character(character)
+            or "０" <= character <= "９")
+
+
+def _kanji_stands_alone(text: str, start: int, end: int) -> bool:
+    before = start == 0 or not _kanji_number_neighbor(text[start - 1])
+    after = end == len(text) or not _kanji_number_neighbor(text[end])
+    return before and after
+
+
+def _parse_kanji_number(surface: str) -> int | None:
+    total = 0
+    pending: int | None = None
+    last_multiplier = 10000
+    for character in surface:
+        digit = KANJI_DIGITS.get(character)
+        if digit is not None:
+            if pending is not None:
+                return None
+            pending = digit
+            continue
+        multiplier = KANJI_MULTIPLIERS[character]
+        if multiplier >= last_multiplier or pending == 0:
+            return None
+        total += (pending if pending is not None else 1) * multiplier
+        pending = None
+        last_multiplier = multiplier
+    if pending is not None:
+        if pending == 0 and total:
+            return None
+        total += pending
+    return total if total <= 9999 else None
+
+
+def _japanese_marker_at(text: str, position: int) -> int | None:
+    for marker in ("おきに", "ごとに"):
+        if text.startswith(marker, position):
+            return position + len(marker)
+    return None
+
+
+def _kanji_numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) -> list[NumberMention]:
+    scan = _hard_boundary_text(text, mention_cells)
+    numbers = []
+    for match in KANJI_NUMBER.finditer(scan):
+        start, digits_end = match.span()
+        surface = match.group(0)
+        parsed = _parse_kanji_number(surface)
+        if (parsed is None or (start and scan[start - 1] in "万億兆")
+                or any(scan.startswith(prefix, start) for prefix in KANJI_EXCLUDED_PREFIXES)):
+            continue
+        sign_start = _negative_start(scan, start, english_number=False)
+        number_start = sign_start if sign_start is not None else start
+        value = -parsed if sign_start is not None else parsed
+        if surface == "十" and text[digits_end:digits_end + 1] == "分":
+            unit_end = digits_end + 1
+            if _japanese_marker_at(text, _skip_spaces(text, unit_end)) is not None:
+                found = ("分", "every", 1200, unit_end)
+                numbers.append(_finished_number(text, number_start, value, digits_end, found))
+            continue
+        unit_position = _skip_spaces(text, digits_end)
+        found = _unit_at(text, unit_position)
+        if found is None and not _kanji_stands_alone(scan, start, digits_end):
+            continue
+        numbers.append(_finished_number(text, number_start, value, digits_end, found))
+    return numbers
+
+
+def _english_boundary_character(character: str) -> bool:
+    return character.isalnum() or character in "_:'’"
+
+
+def _english_start_boundary(text: str, start: int) -> bool:
+    return (start == 0 or not _english_boundary_character(text[start - 1])
+            or text[:start].endswith(JAPANESE_NEGATIVE_WORD))
+
+
+def _english_end_boundary(text: str, end: int) -> bool:
+    return end == len(text) or not _english_boundary_character(text[end])
+
+
+def _english_words_joined(text: str, left: tuple[str, int, int], right: tuple[str, int, int]) -> bool:
+    separator = text[left[2]:right[1]]
+    return separator == "-" or (bool(separator) and separator.isspace())
+
+
+def _small_english_number(text: str, words: list[tuple[str, int, int]], index: int) -> tuple[int, int] | None:
+    word = words[index][0]
+    if word in ENGLISH_ONES:
+        return ENGLISH_ONES[word], index + 1
+    if word not in ENGLISH_TENS:
+        return None
+    value = ENGLISH_TENS[word]
+    end_index = index + 1
+    if end_index < len(words) and _english_words_joined(text, words[index], words[end_index]):
+        continuation = ENGLISH_ONES.get(words[end_index][0])
+        if continuation is not None and 1 <= continuation <= 9:
+            value += continuation
+            end_index += 1
+    return value, end_index
+
+
+def _english_hundred_start(word: str) -> int | None:
+    if word == "a":
+        return 1
+    value = ENGLISH_ONES.get(word)
+    return value if value is not None and 1 <= value <= 9 else None
+
+
+def _english_number_at(text: str, words: list[tuple[str, int, int]], index: int) -> tuple[int, int] | None:
+    base = _english_hundred_start(words[index][0])
+    if (base is None or index + 1 >= len(words) or words[index + 1][0] != "hundred"
+            or not _english_words_joined(text, words[index], words[index + 1])):
+        return _small_english_number(text, words, index)
+    value = base * 100
+    end_index = index + 2
+    if end_index < len(words) and _english_words_joined(text, words[end_index - 1], words[end_index]):
+        continuation_index = end_index
+        if words[continuation_index][0] == "and":
+            if (continuation_index + 1 >= len(words)
+                    or not _english_words_joined(text, words[continuation_index], words[continuation_index + 1])):
+                return value, end_index
+            continuation_index += 1
+        continuation = _small_english_number(text, words, continuation_index)
+        if continuation is not None:
+            extra, end_index = continuation
+            value += extra
+    return value, end_index
+
+
+def _terminal_punctuation_only(text: str, position: int) -> bool:
+    return all(character.isspace() or character in ".!?,;。！？、…" for character in text[position:])
+
+
+def _followed_by_english_magnitude(text: str, end: int) -> bool:
+    match = ASCII_WORD.match(text, _skip_spaces(text, end))
+    return match is not None and match.group(0).lower() in ENGLISH_MAGNITUDE_WORDS
+
+
+def _english_large_phrase_end(text: str, words: list[tuple[str, int, int]], index: int) -> int:
+    end_index = index
+    while (end_index < len(words) and _english_words_joined(text, words[end_index - 1], words[end_index])
+           and words[end_index][0] in ENGLISH_LARGE_PHRASE_WORDS):
+        end_index += 1
+    return end_index
+
+
+def _one_is_supported(text: str, end: int) -> bool:
+    position = _skip_spaces(text, end)
+    if position == len(text) or _terminal_punctuation_only(text, position):
+        return True
+    if _unit_at(text, position) is not None or _kanji_character(text[position]):
+        return True
+    match = ASCII_WORD.match(text, position)
+    if match is None:
+        return False
+    word = match.group(0).lower()
+    return word not in ENGLISH_ONE_BLOCKERS and word not in ENGLISH_NUMBER_WORDS
+
+
+def _english_numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) -> list[NumberMention]:
+    scan = _hard_boundary_text(text, mention_cells)
+    words = [(match.group(0).lower(), match.start(), match.end()) for match in ASCII_WORD.finditer(scan)]
+    numbers = []
+    index = 0
+    while index < len(words):
+        word, start, word_end = words[index]
+        next_index = index + 1
+        if not _english_start_boundary(scan, start):
+            index = next_index
+            continue
+        sign_start = _negative_start(scan, start, english_number=True)
+        number_start = sign_start if sign_start is not None else start
+        sign = -1 if sign_start is not None else 1
+        if word in ENGLISH_COUNT_WORDS:
+            if _english_end_boundary(scan, word_end):
+                value = sign * ENGLISH_COUNT_WORDS[word]
+                numbers.append(NumberMention(value, number_start, None, "count", word_end, 1, word_end))
+            index = next_index
+            continue
+        parsed = _english_number_at(scan, words, index)
+        if parsed is not None:
+            value, end_index = parsed
+            phrase_end = words[end_index - 1][2]
+            large = _followed_by_english_magnitude(scan, phrase_end)
+            if _english_end_boundary(scan, phrase_end) and not large:
+                bare_one = end_index == index + 1 and word == "one"
+                if not bare_one or _one_is_supported(text, phrase_end):
+                    found = _spaced_unit_at(text, phrase_end)
+                    numbers.append(_finished_number(text, number_start, sign * value, phrase_end, found))
+            next_index = _english_large_phrase_end(scan, words, end_index) if large else end_index
+        index = next_index
+    return numbers
+
+
+def _romaji_boundaries(text: str, start: int, end: int) -> bool:
+    before = start == 0 or not _ascii_word_character(text[start - 1])
+    after = end == len(text) or not _ascii_word_character(text[end])
+    return before and after
+
+
+def _embedded_romaji_sound_change(surface: str) -> tuple[int, str, int] | None:
+    sound_forms = sorted(ROMAJI_SOUND_CHANGES, key=len, reverse=True)
+    for sound_surface in sound_forms:
+        small_value, counter = ROMAJI_SOUND_CHANGES[sound_surface]
+        if len(sound_surface) >= len(surface) or not surface.endswith(sound_surface):
+            continue
+        prefix_value = ROMAJI_NUMBERS.get(surface[:-len(sound_surface)])
+        if prefix_value is None:
+            continue
+        if small_value == 10:
+            if 2 <= prefix_value <= 9:
+                total = prefix_value * 10
+                valid = True
+            elif prefix_value == 100 or 102 <= prefix_value <= 109:
+                total = 100 + max(1, prefix_value % 100) * 10
+                valid = True
+            else:
+                total = 0
+                valid = False
+        elif small_value == 100:
+            total = 0
+            valid = False
+        else:
+            total = prefix_value + small_value
+            valid = prefix_value % 10 == 0 and total <= 199
+        if valid:
+            return total, counter, len(surface) - len(counter)
+    return None
+
+
+def _glued_romaji_number(surface: str) -> tuple[int, str, int] | None:
+    for number_surface, value in ROMAJI_NUMBER_FORMS:
+        if len(number_surface) >= len(surface) or not surface.startswith(number_surface):
+            continue
+        counter = surface[len(number_surface):]
+        if counter in ROMAJI_UNIT_NAMES:
+            return value, counter, len(number_surface)
+    if surface in ROMAJI_SOUND_CHANGES:
+        value, counter = ROMAJI_SOUND_CHANGES[surface]
+        return value, counter, len(surface) - len(counter)
+    return _embedded_romaji_sound_change(surface)
+
+
+def _romaji_numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) -> list[NumberMention]:
+    scan = _hard_boundary_text(text, mention_cells)
+    matches = list(ASCII_WORD.finditer(scan))
+    numbers = []
+    index = 0
+    while index < len(matches):
+        match = matches[index]
+        start, end = match.span()
+        next_index = index + 1
+        if _romaji_boundaries(scan, start, end):
+            surface = match.group(0).lower()
+            glued = _glued_romaji_number(surface)
+            if glued is not None:
+                value, counter, number_length = glued
+                role, multiplier = UNIT_DETAILS[counter]
+                digits_end = start + number_length
+                numbers.append(_finished_number(text, start, value, digits_end, (counter, role, multiplier, end)))
+            elif surface in ROMAJI_NUMBERS and end + 1 < len(text) and text[end] == " ":
+                following = ASCII_WORD.match(text, end + 1)
+                counter = following.group(0).lower() if following is not None else ""
+                if (following is not None and counter in ROMAJI_UNIT_NAMES
+                        and _romaji_boundaries(text, following.start(), following.end())):
+                    role, multiplier = UNIT_DETAILS[counter]
+                    found = (counter, role, multiplier, following.end())
+                    numbers.append(_finished_number(text, start, ROMAJI_NUMBERS[surface], end, found))
+                    if not _overlaps(following.start(), following.end(), mention_cells):
+                        next_index = index + 2
+        index = next_index
+    return numbers
+
+
+def _numbers(text: str, mention_cells: Sequence[tuple[int, int]] = ()) -> tuple[NumberMention, ...]:
+    numbers = [
+        *_digit_numbers(text, mention_cells),
+        *_kanji_numbers(text, mention_cells),
+        *_english_numbers(text, mention_cells),
+        *_romaji_numbers(text, mention_cells),
+    ]
+    return tuple(sorted(numbers, key=lambda number: (number.position, number.end)))
 
 
 def _mention_spans(sentence: str, bots: Sequence[str]) -> tuple[tuple[int, int, str], ...]:
@@ -348,7 +847,7 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
     mentions = _mention_spans(capped, bot_tuple)
     mention_cells = [(start, end) for start, end, _ in mentions]
     numbers = () if refusal == "decimal_number" else tuple(
-        number for number in _numbers(capped) if not _overlaps(*number.digit_span, mention_cells))
+        number for number in _numbers(capped, mention_cells) if not _overlaps(*number.digit_span, mention_cells))
     numbers, mentions = _settle_unit_mentions(numbers, mentions)
     mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
     fixed = mentioned[0] if len(mentioned) == 1 else None
@@ -418,8 +917,13 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
                                      "even of the same kind.",
             },
         },
+        # Measured (2026-12-19): with the same imperative hint as scope, English "hit" commands rose from 0.78 to
+        # 0.97-0.99, so they no longer fall into the confirmation form; the romaji hint lifts "Alice tuti wo goko
+        # hotte" from 0.69 to 0.96.
         "skill": _choice(
-            "Choose the single Bot skill requested by the input.",
+            "The input is a player's command to a Minecraft Bot, so read 'Alice hit the cow' as the command "
+            "'Alice, hit the cow', not as a past-tense statement. Japanese may be written in romaji, such as "
+            "'tsuchi wo hotte' (mine dirt) or 'kite' (come here). Choose the single Bot skill it requests.",
             SKILL_DESCRIPTIONS,
         ),
     }

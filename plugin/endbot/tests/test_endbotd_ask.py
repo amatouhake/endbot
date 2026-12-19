@@ -338,7 +338,7 @@ class AskServiceOutcomeTests(unittest.TestCase):
 
     def test_an_unnamed_request_opens_one_button_per_bot(self):
         bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
-        harness = self.harness(bots=bots, decisions=FakeDecisions(bot_choice="other"))
+        harness = self.harness(bots=bots, decisions=FakeDecisions(bot_choice="unnamed"))
         self.assertTrue(harness.service.submit("come", harness.principal))
         self.assertTrue(wait_for(lambda: len(harness.deliveries) == 2, timeout=2))
         _to, lines, view = harness.deliveries[1]
@@ -352,11 +352,25 @@ class AskServiceOutcomeTests(unittest.TestCase):
         ])
         self.assertEqual(len(harness.decisions.calls), 1)
 
-    def test_unnamed_hit_and_give_with_other_refuse_with_bot_names_without_world_reads(self):
+    def test_other_refuses_an_unlisted_named_bot_and_opens_no_form(self):
+        bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
+        decisions = FakeDecisions(bot_choice="other")
+        harness = self.harness(bots=bots, decisions=decisions)
+        sentence = "Goldie come here"
+        self.assertTrue(harness.service.submit(sentence, harness.principal))
+        self.assertTrue(harness.finish())
+        reason = REFUSAL_LINES["unknown_bot"].format(bots="Alice, Bob")
+        self.assertEqual(harness.last_chat(), quoted_chat(sentence, reason))
+        self.assertIsNone(harness.deliveries[-1][2])
+        self.assertEqual(harness.runs, [])
+        self.assertEqual(len(decisions.calls), 1)
+        self.assertIn("code=unknown_bot ", harness.logs[-1][1])
+
+    def test_unnamed_hit_and_give_refuse_with_bot_names_without_world_reads(self):
         bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
         for skill in ("hit", "give"):
             with self.subTest(skill=skill):
-                decisions = FakeDecisions(skill=skill, bot_choice="other")
+                decisions = FakeDecisions(skill=skill, bot_choice="unnamed")
                 harness = self.harness(bots=bots, decisions=decisions)
                 sentence = f"{skill} something"
                 self.assertTrue(harness.service.submit(sentence, harness.principal))
@@ -474,7 +488,7 @@ class AskServiceCandidateTests(unittest.TestCase):
 
     def test_unnamed_mine_still_resolves_its_target_before_offering_bots(self):
         bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
-        decisions = FakeDecisions(skill="mine", bot_choice="other")
+        decisions = FakeDecisions(skill="mine", bot_choice="unnamed")
         harness = self.harness(bots=bots, decisions=decisions)
         self.assertTrue(harness.service.submit("mine something", harness.principal))
         self.assertTrue(wait_for(lambda: len(harness.deliveries) == 2, timeout=2))
@@ -485,6 +499,16 @@ class AskServiceCandidateTests(unittest.TestCase):
             f'/botscript run chain Alice "mine {ask.MINE_CANDIDATES[0][0]}"',
             f'/botscript run chain Bob "mine {ask.MINE_CANDIDATES[0][0]}"',
         ])
+
+    def test_unnamed_give_with_one_online_bot_reads_that_bots_inventory(self):
+        decisions = FakeDecisions(skill="give", bot_choice="unnamed")
+        harness = self.harness(decisions=decisions)
+        harness.world.slots = [{"name": "minecraft:apple"}]
+        self.assertTrue(harness.service.submit("give something", harness.principal))
+        self.assertTrue(wait_for(lambda: harness.runs, timeout=2))
+        self.assertEqual(harness.world.inventory_calls, [("Alice", IDENTITY)])
+        self.assertEqual(len(decisions.calls), 2)
+        self.assertEqual(harness.runs[0][0], ["run", "chain", 'Alice "give minecraft:apple"'])
 
     def test_hit_collects_deduplicated_valid_nearby_types_without_entity_details(self):
         harness = self.harness(decisions=FakeDecisions(skill="hit"))

@@ -133,6 +133,12 @@ class NumberMention:
     role: Role | None
     end: int
     multiplier: int = 1
+    digits_end: int = -1
+
+    @property
+    def digit_span(self) -> tuple[int, int]:
+        """The sign and digits only, without the unit, so a unit spelled like a Bot name never hides the number."""
+        return self.position, self.digits_end if self.digits_end >= 0 else self.end
 
     @property
     def scaled_value(self) -> int:
@@ -282,7 +288,7 @@ def _numbers(text: str) -> tuple[NumberMention, ...]:
             marker_end = _marker_at(text, after_unit)
             if marker_end is not None:
                 end = marker_end
-        numbers.append(NumberMention(value, number_start, unit, role, end, multiplier))
+        numbers.append(NumberMention(value, number_start, unit, role, end, multiplier, digits_end))
     return tuple(numbers)
 
 
@@ -340,11 +346,14 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
     elif DECIMAL_NUMBER.search(capped):
         refusal = "decimal_number"
     mentions = _mention_spans(capped, bot_tuple)
-    mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
-    fixed = mentioned[0] if len(mentioned) == 1 else None
     mention_cells = [(start, end) for start, end, _ in mentions]
     numbers = () if refusal == "decimal_number" else tuple(
-        number for number in _numbers(capped) if not _overlaps(number.position, number.end, mention_cells))
+        number for number in _numbers(capped) if not _overlaps(*number.digit_span, mention_cells))
+    # "Kai zombie wo 3 kai nagutte": the unit `kai` is not a second mention of the Bot Kai.
+    unit_cells = [(number.digit_span[1], number.end) for number in numbers]
+    mentions = tuple(mention for mention in mentions if not _overlaps(mention[0], mention[1], unit_cells))
+    mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
+    fixed = mentioned[0] if len(mentioned) == 1 else None
     literals = _literal_words(capped, bot_tuple, mentions, numbers)
     return Extracted(capped, bot_tuple, numbers, mentioned, fixed, literals, refusal)
 
@@ -395,9 +404,13 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
         width = max(2, len(str(len(bot_tuple))))
         bot_keys = {f"b{index:0{width}d}": name for index, name in enumerate(bot_tuple, 1)}
         criteria = {key: name for key, name in bot_keys.items()}
-        criteria["other"] = "None of the above."
+        # Measured (2026-12-19): "come here" / "来て" answer unnamed 0.95; "Goldie come here" with Goldie offline
+        # answers other 0.98, so an unlisted name is never mistaken for an unnamed request.
+        criteria["other"] = "A Bot, player or person not in this list is named or meant."
+        criteria["unnamed"] = "No Bot is named or meant; the request could go to any Bot."
         questions["bot"] = _choice(
-            "Choose which Bot the input addresses or means. Use other when no listed Bot is meant.",
+            "Choose which Bot the input addresses or means. Use unnamed when the input names or means no Bot at "
+            "all; use other when it names a Bot, player or person that is not listed.",
             criteria,
         )
     number_keys: dict[str, int] = {}
@@ -691,6 +704,10 @@ def _build_plan(extracted: Extracted, first: Answers, first_read: Mapping[str, _
     else:
         chosen = _selected(first_read["bot"], overrides)
         if chosen == "other":
+            return finish(Refusal("unknown_bot"))
+        if chosen == "unnamed" and len(first.questions.bot_keys) == 1:
+            chosen = next(iter(first.questions.bot_keys))  # the only Bot is the one meant
+        if chosen == "unnamed":
             return finish(Refusal("no_bot"))
         if chosen not in first.questions.bot_keys:
             raise _BadAnswer
@@ -756,28 +773,18 @@ def _unnamed_bot_outcome(extracted: Extracted, first: Answers, first_read: Mappi
                          candidates: Sequence[tuple[str, str]] | None, built: _Built) -> Candidates | Refusal:
     """Bot choices for an unnamed request, or the refusal that must precede them."""
     answer = first_read["bot"]
-    if answer.choice == "other":
-        if not isinstance(built.outcome, Refusal) or built.outcome.reason != "no_bot":
-            return built.outcome
-        if first_read["skill"].choice in {"hit", "give"}:
-            return Refusal("no_bot")
-    elif isinstance(built.outcome, Refusal):
+    if not isinstance(built.outcome, Refusal) or built.outcome.reason != "no_bot":
         return built.outcome
-
-    base = built.outcome if isinstance(built.outcome, Plan) else None
-    if base is None:
-        first_key = next(iter(first.questions.bot_keys), None)
-        if first_key is None:
-            raise _BadAnswer
-        probe = _build_plan(extracted, first, first_read, second, second_read, {"bot": first_key}, candidates)
-        if isinstance(probe.outcome, Refusal):
-            return probe.outcome
-        base = probe.outcome
-
+    if first_read["skill"].choice in {"hit", "give"}:
+        return Refusal("no_bot")
+    first_key = next(iter(first.questions.bot_keys), None)
+    if first_key is None:
+        raise _BadAnswer
+    probe = _build_plan(extracted, first, first_read, second, second_read, {"bot": first_key}, candidates)
+    if isinstance(probe.outcome, Refusal):
+        return probe.outcome
     if len(extracted.bots) > 3:
         return Refusal("no_bot")
-    if base.skill in {"hit", "give"}:
-        return Candidates((base,), answer.confidence)
 
     plans = []
     first_refusal = None
@@ -827,7 +834,7 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
         built = _build_plan(extracted, first, first_read, second, second_read, {}, target_candidates)
         if extracted.bot is None and "bot" in first_read:
             bot_answer = first_read["bot"]
-            if bot_answer.choice == "other" or bot_answer.confidence < threshold:
+            if bot_answer.choice == "unnamed" and len(first.questions.bot_keys) > 1:
                 return _unnamed_bot_outcome(
                     extracted, first, first_read, second, second_read, target_candidates, built
                 )
@@ -848,7 +855,7 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
         for option, _ in ranked[1:3]:
             if len(plans) >= 3:
                 break
-            if option == "other" or option == answer.choice:
+            if option in {"other", "unnamed"} or option == answer.choice:
                 continue
             if least == "skill" and option in TARGET_SKILLS and option != best.skill:
                 continue

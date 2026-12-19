@@ -1591,6 +1591,8 @@ JA.update({
         "stop、come、hit、mine、give の動作を見つけられませんでした。"
         "/botscript run chain か、通常の /bot コマンドを使ってください",
     "which Bot? Name one: {bots}": "どの Bot ですか? 名前を指定してください: {bots}",
+    "no online Bot you may control has that name; online: {bots}":
+        "その名前の、操作できるオンラインの Bot はいません。オンライン: {bots}",
     "{bot} has nothing to give": "{bot} は渡せるアイテムを持っていません",
     "{bot} has no item like that": "{bot} はそのようなアイテムを持っていません",
     "nothing {bot} can hit is nearby": "近くに {bot} が殴れるものはありません",

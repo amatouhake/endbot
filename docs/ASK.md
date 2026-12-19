@@ -52,10 +52,12 @@ The answer is always one of the built-in chain skills:
 Only Bots you may control and that are online are choices. Another player's private Bot is not offered or added
 to the Bot choices sent to the language service.
 
-If the sentence names no Bot but is otherwise clear, the confirmation form can offer one button per Bot, up to
-three. An uncertain `hit` or `give` request needs a Bot name because its entity or item choices come from one
-Bot's surroundings or inventory. With more than three Bots, an uncertain request refuses instead of offering only
-some of them. The refusal names up to three Bots you may control.
+Naming a Bot that is not online, or that you may not control, refuses the request; the refusal names up to three
+online Bots you may control. If the sentence names no Bot and exactly one online Bot is yours to control, an
+otherwise valid request goes to that Bot. With several Bots, an otherwise clear request can open the confirmation
+form with one button per Bot, up to three. An unnamed `hit` or `give` request needs a Bot name because its
+entity or item choices come from one Bot's surroundings or inventory. With more than three Bots, an unnamed
+request refuses instead of offering only some of them.
 
 `/botask` does not read intentions beyond that shape. It does not run several steps, answer questions, chat, use
 coordinates, choose players as targets, or write a custom script. If the sentence is outside the five skills, use

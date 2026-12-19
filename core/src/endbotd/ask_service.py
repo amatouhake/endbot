@@ -53,6 +53,7 @@ REFUSAL_LINES = {
     "no_skill": "I could not find a stop, come, hit, mine or give action; use /botscript run chain "
                 "or plain /bot commands",
     "no_bot": "which Bot? Name one: {bots}",
+    "unknown_bot": "no online Bot you may control has that name; online: {bots}",
     "no_items": "{bot} has nothing to give",
     "no_matching_item": "{bot} has no item like that",
     "no_entities": "nothing {bot} can hit is nearby",
@@ -317,7 +318,10 @@ class AskService:
         if skill in TARGET_SKILLS:
             bot_name = extracted.bot
             if bot_name is None:
-                bot_name = first_questions.bot_keys.get(_choice(first, "bot"))
+                chosen = _choice(first, "bot")
+                if chosen == "unnamed" and len(first_questions.bot_keys) == 1:
+                    chosen = next(iter(first_questions.bot_keys))  # same rule as ask.interpret
+                bot_name = first_questions.bot_keys.get(chosen)
             if skill == "mine" or bot_name is not None:
                 candidates = self._candidates(skill, bot_name or "", principal)
                 target_questions = ask.target_questions(skill, candidates, extracted)

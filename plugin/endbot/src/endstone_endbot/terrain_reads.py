@@ -68,6 +68,10 @@ class TerrainReadService:
         read = _Read(uuid.uuid4().hex, reader)
         with self._lock:
             self._expire_locked(self._clock())
+            # A read that finished or was canceled leaves the slot empty until the next tick; the oldest
+            # queued read takes it first, so a new read never overtakes one that was already waiting.
+            if self._active is None and self._queued:
+                self._active = self._queued.popleft()
             if self._active is None:
                 self._active = read
             else:

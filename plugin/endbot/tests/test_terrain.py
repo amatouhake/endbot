@@ -275,6 +275,27 @@ class TerrainReadServiceTests(unittest.TestCase):
         self.assertEqual(service.status(queued[0])["state"], "complete")
         self.assertEqual(service.status(queued[1])["state"], "queued")
 
+    def test_a_new_read_never_overtakes_one_already_waiting(self):
+        dimension = FakeDimension(chunks={(0, 0)})
+        service = TerrainReadService(budget=1)
+        first = service.begin(dimension, (0, 64, 0), (1, 1, 1))["readId"]
+        waiting = service.begin(dimension, (10, 64, 0), (1, 1, 1))["readId"]
+        service.tick()  # the first read finishes and leaves the active slot empty
+        self.assertEqual(service.status(first)["state"], "complete")
+        late = service.begin(dimension, (12, 64, 0), (1, 1, 1))["readId"]
+        service.tick()
+        self.assertEqual(service.status(waiting)["state"], "complete")
+        self.assertEqual(service.status(late)["state"], "queued")
+
+        canceled = service.begin(dimension, (0, 64, 0), (4, 1, 1))["readId"]
+        behind = service.begin(dimension, (13, 64, 0), (1, 1, 1))["readId"]
+        service.tick()  # late finishes; canceled becomes active
+        self.assertTrue(service.cancel(canceled))
+        newest = service.begin(dimension, (14, 64, 0), (1, 1, 1))["readId"]
+        service.tick()
+        self.assertEqual(service.status(behind)["state"], "complete")
+        self.assertEqual(service.status(newest)["state"], "queued")
+
     def test_cancellation_drops_queued_active_and_completed_reads(self):
         dimension = FakeDimension(chunks={(0, 0)})
         service = TerrainReadService(budget=1)

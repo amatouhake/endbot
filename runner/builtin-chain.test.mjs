@@ -22,6 +22,7 @@ const furnaceSlots = ({ input = null, fuel = null, output = null } = {}) => [
 function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, eat = false,
   furnace = {}, putLimits = {}, putReasons = {}, take = {} } = {}) {
   const calls = [];
+  const jobWaits = [];
   const inventory = slots ?? [
     { slot: '1', name: 'minecraft:oak_log', count: 64 }, { slot: '2', name: 'minecraft:cobblestone', count: 64 },
   ];
@@ -72,6 +73,7 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
   let nextId = 1;
   return {
     calls,
+    jobWaits,
     options: {
       onOperation(event) {
         calls.push([event.operation, event.params]);
@@ -86,7 +88,7 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
         if (event.operation === 'put') return putAnswer(event.params);
         if (event.operation === 'take') return takeAnswer(event.params);
         const kind = {
-          tp: 'tp', attack: 'attack', destroy: 'mining', move: 'move', jump: 'jump', use: 'use',
+          tp: 'tp', goto: 'goto', attack: 'attack', destroy: 'mining', move: 'move', jump: 'jump', use: 'use',
         }[event.operation];
         if (!kind || event.params.mode === 'stop') return { ok: true, code: 'ok' };
         const job = kind === 'mining' ? { kind } : { kind, ids: { 'uuid-alice': nextId++ } };
@@ -95,12 +97,13 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
       onWaitJob(event) {
         const kind = event.job.kind;
         calls.push(['wait', kind]);
+        jobWaits.push(event.timeout);
         if (kind === 'use' && eat) {
           const index = inventory.findIndex(slot => slot.name === 'minecraft:bread');
           if (index >= 0 && --inventory[index].count === 0) inventory.splice(index, 1);
         }
         const end = ends[kind] ?? {
-          tp: 'arrived', attack: 'count reached', mining: 'block count reached',
+          tp: 'arrived', goto: 'arrived', attack: 'count reached', mining: 'block count reached',
           move: 'duration elapsed', jump: 'count reached', use: 'completed',
         }[kind];
         if (end === 'timeout') return { ok: false, code: 'timeout', reason: 'timeout', results: [] };
@@ -108,6 +111,10 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
           ? [{ name: 'Alice', ok: true, code: 'ok', reason: end, mining: { state: mining, reason: end } }]
           : [{ name: 'Alice', ok: true, code: 'ok', reason: end }];
         return { ok: true, code: 'ok', reason: end, results };
+      },
+      onStopJob(event) {
+        calls.push(['jobStop', event.job.kind]);
+        return { ok: true, code: 'ok', reason: 'stopped', results: [] };
       },
       limits: { maxTicks: 100000, requestMs: 2000 },
     },
@@ -144,10 +151,10 @@ test('runs every step in order, waiting for each one to end', async () => {
   const end = await run.done;
   assert.equal(end.type, 'done', JSON.stringify(end));
   assert.deepEqual(fake.calls, [
-    ['tp', { target: 'me' }], ['wait', 'tp'],
+    ['goto', { target: 'me' }], ['wait', 'goto'],
     ['attack', { target: '@zombie', count: 3 }], ['wait', 'attack'],
     ['destroy', { type: 'minecraft:oak_log', count: 10, tool: 'best' }], ['wait', 'mining'],
-    ['tp', { target: 'me' }], ['wait', 'tp'], ['inventory', {}],
+    ['goto', { target: 'me' }], ['wait', 'goto'], ['inventory', {}],
     ['drop', { selector: 'minecraft:oak_log', count: 10 }],
     ['stop', {}],
   ]);
@@ -160,11 +167,71 @@ test('Japanese skill names, new lines and defaults', async () => {
   const run = startRun(source, { bot: 'Alice', steps: '来て\n掘って stone\n殴って 2 10\n渡して cobblestone' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
-    ['tp', { target: 'me' }],
+    ['goto', { target: 'me' }],
     ['destroy', { type: 'minecraft:stone', tool: 'best' }],
     ['attack', { target: '@nearest', count: 2, interval: 10 }],
-    ['tp', { target: 'me' }], ['inventory', {}], ['drop', { selector: 'minecraft:cobblestone', count: 1 }],
+    ['goto', { target: 'me' }], ['inventory', {}], ['drop', { selector: 'minecraft:cobblestone', count: 1 }],
   ]);
+});
+
+test('come walks to whoever started the run', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'come' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [['goto', { target: 'me' }], ['wait', 'goto']]);
+  assert.deepEqual(fake.jobWaits, [200]);
+});
+
+test('come teleports after a walk ends because it cannot get there', async () => {
+  const fake = fakeBot({ ends: { goto: 'too_far' } });
+  const run = startRun(source, { bot: 'Alice', steps: 'come' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [
+    ['goto', { target: 'me' }], ['wait', 'goto'], ['tp', { target: 'me' }], ['wait', 'tp'],
+  ]);
+  assert.ok(run.events.some(event => event.type === 'log'
+    && (event.message ?? event.text) === 'Alice: cannot walk there (too_far); teleporting'));
+});
+
+test('come teleports when the walk start is refused because it cannot get there', async () => {
+  for (const reason of ['too_far', 'no_path', 'node_limit', 'read timeout']) {
+    const fake = fakeBot({ refuse: { goto: reason } });
+    const run = startRun(source, { bot: 'Alice', steps: 'come' }, fake.options);
+    assert.equal((await run.done).type, 'done', reason);
+    assert.deepEqual(fake.calls, [['goto', { target: 'me' }], ['tp', { target: 'me' }], ['wait', 'tp']], reason);
+    assert.ok(run.events.some(event => event.type === 'log'
+      && (event.message ?? event.text) === `Alice: cannot walk there (${reason}); teleporting`), reason);
+  }
+});
+
+test('come does not teleport when the walk ends for another reason', async () => {
+  const fake = fakeBot({ ends: { goto: 'stuck' } });
+  const run = startRun(source, { bot: 'Alice', steps: 'come' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(come\): stuck/);
+  assert.deepEqual(fake.calls, [['goto', { target: 'me' }], ['wait', 'goto']]);
+});
+
+test('come stops the goto job when its wait budget runs out', async () => {
+  const fake = fakeBot({ ends: { goto: 'timeout' } });
+  const run = startRun(source, { bot: 'Alice', steps: 'come' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(come\): the walk did not finish in time/);
+  assert.deepEqual(fake.jobWaits, [...Array(18).fill(200), 100]);
+  assert.equal(fake.calls.filter(call => call[0] === 'wait' && call[1] === 'goto').length, 19);
+  assert.deepEqual(fake.calls.at(-1), ['jobStop', 'goto']);
+  assert.equal(ops(fake.calls).some(call => call[0] === 'tp'), false);
+});
+
+test('come fails a walk start refused for another reason without teleporting', async () => {
+  const fake = fakeBot({ refuse: { goto: 'permission denied' } });
+  const run = startRun(source, { bot: 'Alice', steps: 'come' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /step 1\/1 \(come\): permission denied/);
+  assert.deepEqual(fake.calls, [['goto', { target: 'me' }]]);
 });
 
 test('new skill forms and Japanese aliases parse and run', async () => {
@@ -251,7 +318,7 @@ test('a refused or interrupted step ends the chain and names the step', async ()
   let end = await run.done;
   assert.equal(end.type, 'error');
   assert.match(end.message, /Alice stopped at step 2\/3 \(mine diamond_ore\): not_a_target/);
-  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['tp', 'destroy']);
+  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['goto', 'destroy']);
 
   // Someone stopped the Bot (another chain's `stop`, or /bot Alice stop): the attack ended early.
   fake = fakeBot({ ends: { attack: 'stopped' } });
@@ -435,12 +502,23 @@ test('give hands over exactly the amount, or nothing', async () => {
   let end = await run.done;
   assert.equal(end.type, 'error');
   assert.match(end.message, /step 1\/2 \(give oak_log 10\): has 4 oak_log, not 10/);
-  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['tp', 'inventory']);
+  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['goto', 'inventory']);
 
   fake = fakeBot({ slots: [{ slot: '1', name: 'minecraft:oak_log', count: 32 }] });
   run = startRun(source, { bot: 'Alice', steps: 'give oak_log' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls).at(-1), ['drop', { selector: 'minecraft:oak_log', count: 1 }]);
+});
+
+test('give drops nothing and does not teleport when the player target moves or is lost', async () => {
+  for (const reason of ['target moved', 'target lost']) {
+    const fake = fakeBot({ ends: { goto: reason } });
+    const run = startRun(source, { bot: 'Alice', steps: 'give oak_log 2' }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'error', reason);
+    assert.ok(end.message.includes(`step 1/1 (give oak_log 2): ${reason}`), end.message);
+    assert.deepEqual(fake.calls, [['goto', { target: 'me' }], ['wait', 'goto']], reason);
+  }
 });
 
 test('smelt and collect forms and Japanese aliases parse and run', async () => {
@@ -712,7 +790,7 @@ test('an endless hit as the last step keeps the run until the attack is stopped'
   const fake = fakeBot({ ends: { attack: 'stopped' } });
   const run = startRun(source, { bot: 'Alice', steps: 'come; hit' }, fake.options);
   assert.equal((await run.done).type, 'done');
-  assert.deepEqual(ops(fake.calls), [['tp', { target: 'me' }], ['attack', { target: '@nearest', mode: 'continuous' }]]);
+  assert.deepEqual(ops(fake.calls), [['goto', { target: 'me' }], ['attack', { target: '@nearest', mode: 'continuous' }]]);
 });
 
 test('the built-in source fits half the hard source cap with room to spare', () => {

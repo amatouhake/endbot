@@ -1740,10 +1740,15 @@ class GotoExecutorTests(unittest.TestCase):
         self.assertNotIn((self.identity, "goto"), self.service._input_owners)
 
     def test_goto_to_a_player_uses_the_plugin_resolution_and_radius(self):
-        result = self.service.execute(["Alice", "goto", "Steve"])
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        result = self.service.execute(["Alice", "goto", "Steve"], steve)
         self.assertTrue(result.accepted, result.message)
-        self.assertEqual(self.manager.starts[0]["resolved"]["goalRadius"], 1)
-        self.assertEqual(self.manager.starts[0]["resolved"]["targetKind"], "player")
+        started = self.manager.starts[0]
+        self.assertEqual(started["resolved"]["goalRadius"], 1)
+        self.assertEqual(started["resolved"]["targetKind"], "player")
+        self.assertEqual(started["parameters"], {"target": "Steve"})
+        self.assertIs(started["sender"], steve)
 
     def test_an_old_runtime_or_a_plugin_interaction_refusal_prepares_nothing(self):
         result = self.service.execute(["Alice", "goto", "1", "64", "2"])

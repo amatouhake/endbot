@@ -46,7 +46,9 @@ COMMANDED_ENDS = frozenset({"stopped", "replaced", "mining started", "container 
 # job.ended names the operation; both mining operations are one mining job to a script.
 JOB_KINDS = {"destroy": "mining", "destroy continuous": "mining"}
 # Reasons only endbotd's navigation orchestrator knows and only after the runtime accepted that finish.
-DETAILED_GOTO_REASONS = frozenset({"arrived", "no_path", "node_limit", "too_far", "read timeout", "stuck"})
+DETAILED_GOTO_REASONS = frozenset({
+    "arrived", "no_path", "node_limit", "too_far", "read timeout", "stuck", "target moved", "target lost",
+})
 
 
 class RuntimeKinds:

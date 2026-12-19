@@ -2841,7 +2841,7 @@ class BotCommandService:
                 self.jobs.started(result["name"], result["identityId"], "goto", job)
             self._own_input(result["identityId"], "goto", result["name"], job, sender)
             manager.start(name=result["name"], identity=result["identityId"], job=job,
-                          resolved=resolved, source=as_job(sender))
+                          resolved=resolved, source=as_job(sender), parameters=command.parameters, sender=sender)
             return say("walking; see status for the result", result["name"])
         if command.operation == "radius":
             result = control.request("radius", name=command.name, **command.parameters)

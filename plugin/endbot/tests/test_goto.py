@@ -8,8 +8,17 @@ from unittest.mock import patch
 from endbot_core.control import RuntimeControlError
 from endbot_core.events import reason_text
 from endbot_core.pathfinding import OPEN, SOLID, UNKNOWN, PathResult, Terrain
+from endbot_core.principal import Principal
 from endbot_core.terrain_wire import encode_snapshot
-from endbotd.goto import HARD_TIMEOUT_TICKS, GotoManager, _terrain_box, _too_far, _valid_route
+from endbotd.goto import (
+    HARD_TIMEOUT_TICKS,
+    MAX_RETARGETS,
+    GotoManager,
+    _terrain_box,
+    _too_far,
+    _valid_route,
+    standing_cell,
+)
 
 IDENTITY = "11111111-1111-4111-8111-111111111111"
 
@@ -74,6 +83,30 @@ class UnknownReadsWorld(TerrainWorld):
                 tuple(origin), tuple(size), bytes([UNKNOWN]) * (size[0] * size[1] * size[2]),
             ))
         return report
+
+
+class PlayerTargetWorld(TerrainWorld):
+    """A terrain world whose named player destination can change whenever it is resolved again."""
+
+    def __init__(self, goals, *, error=None):
+        super().__init__()
+        self.goals = [tuple(goal) for goal in goals]
+        self.error = error
+        self.resolutions = []
+
+    def resolve_goto(self, identity_id, parameters, sender):
+        index = len(self.resolutions)
+        self.resolutions.append((identity_id, dict(parameters), sender))
+        if self.error is not None:
+            raise self.error
+        goal = self.goals[min(index, len(self.goals) - 1)]
+        return {
+            "dimension": "overworld",
+            "start": list(standing_cell(self.observed)),
+            "goal": list(goal),
+            "goalRadius": 1,
+            "targetKind": "player",
+        }
 
 
 class NavigationControl:
@@ -143,7 +176,8 @@ class Jobs:
 
 
 class GotoHarness:
-    def __init__(self, *, start=(0, 64, 0), goal=(4, 64, 0), radius=0, world=None, control=None):
+    def __init__(self, *, start=(0, 64, 0), goal=(4, 64, 0), radius=0, target_kind="coordinates",
+                 parameters=None, sender=None, world=None, control=None):
         self.clock = [0.0]
         self.events = []
         self.jobs = Jobs()
@@ -155,8 +189,9 @@ class GotoHarness:
         )
         self.manager.start(
             name="Alice", identity=IDENTITY, job=7,
-            resolved={"dimension": "overworld", "start": list(start), "goal": list(goal), "goalRadius": radius},
-            source=None,
+            resolved={"dimension": "overworld", "start": list(start), "goal": list(goal), "goalRadius": radius,
+                      "targetKind": target_kind},
+            source=None, parameters=parameters, sender=sender,
         )
 
     def close(self):
@@ -184,6 +219,13 @@ class GotoManagerTests(unittest.TestCase):
         harness = GotoHarness(**kwargs)
         self.addCleanup(harness.close)
         return harness
+
+    @staticmethod
+    def confirm_current_route(harness):
+        """Put the Bot exactly on the final cell of its newest route and let the runtime confirm it."""
+        final = harness.control.routes[-1][-1]
+        harness.world.observed.update(x=final[0] + 0.5, y=float(final[1]), z=final[2] + 0.5, onGround=True)
+        harness.control.phase = "confirming"
 
     def test_the_terrain_box_uses_the_distance_margins_and_dimension_clip(self):
         self.assertEqual(
@@ -242,6 +284,123 @@ class GotoManagerTests(unittest.TestCase):
         self.assertNotEqual((final[0], final[2]), (4, 0))
         self.assertLessEqual(max(abs(final[0] - 4), abs(final[2] - 0)), 1)
         self.assertEqual(final[1], 64)
+
+    def test_a_player_destination_that_stayed_is_confirmed_once_before_arrival(self):
+        world = PlayerTargetWorld([(4, 64, 0)])
+        sender = object()
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "me"}, sender=sender, world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertEqual(harness.control.finishes, [(7, "arrived")])
+        self.assertEqual(harness.jobs.records, [(IDENTITY, "goto", 7, "arrived")])
+        self.assertEqual(len(world.resolutions), 1)
+        self.assertEqual(world.resolutions[0][1], {"target": "me"})
+        self.assertIs(world.resolutions[0][2], sender)
+        self.assertEqual(harness.control.holds, [])
+        self.assertEqual(len(harness.control.routes), 1)
+
+    def test_a_player_destination_inside_the_arrival_tolerance_is_not_retargeted(self):
+        for moved_goal in ((6, 64, 0), (4, 65, 0)):
+            with self.subTest(moved_goal=moved_goal):
+                world = PlayerTargetWorld([moved_goal])
+                harness = self.make(radius=1, target_kind="player", parameters={"target": "me"},
+                                    sender=object(), world=world)
+                harness.until(lambda harness=harness: len(harness.control.routes) == 1, "the first route")
+                self.confirm_current_route(harness)
+                harness.finish_cycle()
+                self.assertEqual(harness.control.finishes, [(7, "arrived")])
+                self.assertEqual(len(world.resolutions), 1)
+                self.assertEqual(harness.control.holds, [])
+                self.assertEqual(len(harness.control.routes), 1)
+
+    def test_a_player_destination_without_re_resolution_input_keeps_the_old_arrival_behavior(self):
+        world = PlayerTargetWorld([(99, 64, 0)])
+        harness = self.make(radius=1, target_kind="player", world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertEqual(harness.control.finishes, [(7, "arrived")])
+        self.assertEqual(world.resolutions, [])
+
+    def test_a_player_destination_five_blocks_away_is_replanned_then_rechecked(self):
+        world = PlayerTargetWorld([(9, 64, 0), (9, 64, 0)])
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "me"}, sender=object(), world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.until(lambda: len(harness.control.routes) == 2, "the retargeted route")
+        self.assertEqual(harness.control.holds, [7])
+        self.assertEqual(len(harness.world.begins), 2)
+        operation = next(iter(harness.manager._operations.values()))
+        self.assertEqual((operation.retargets, operation.replans), (1, 0))
+        final = harness.control.routes[1][-1]
+        self.assertLessEqual(max(abs(final[0] - 9), abs(final[2] - 0)), 1)
+        self.assertNotEqual((final[0], final[2]), (9, 0))
+
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertEqual(len(world.resolutions), 2)
+        self.assertEqual(harness.control.finishes, [(7, "arrived")])
+        self.assertEqual(harness.jobs.records, [(IDENTITY, "goto", 7, "arrived")])
+
+    def test_a_player_who_keeps_moving_ends_as_target_moved_after_the_retarget_cap(self):
+        world = PlayerTargetWorld([(9 + 5 * index, 64, 0) for index in range(MAX_RETARGETS + 1)])
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "me"}, sender=object(), world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        for route_count in range(2, MAX_RETARGETS + 2):
+            harness.until(lambda route_count=route_count: len(harness.control.routes) == route_count,
+                          f"retargeted route {route_count}")
+            self.confirm_current_route(harness)
+
+        harness.finish_cycle()
+        self.assertEqual(len(world.resolutions), MAX_RETARGETS + 1)
+        self.assertEqual(len(harness.control.routes), MAX_RETARGETS + 1)
+        self.assertEqual(len(harness.control.holds), MAX_RETARGETS)
+        self.assertEqual(harness.control.finishes, [(7, "stuck")])  # the runtime's smaller vocabulary
+        self.assertEqual(harness.jobs.records, [(IDENTITY, "goto", 7, "target moved")])
+        self.assertEqual(reason_text(harness.events[0].data["reason"]), "the player kept moving away")
+
+    def test_a_player_destination_that_cannot_be_resolved_again_is_target_lost(self):
+        world = PlayerTargetWorld([], error=ValueError("player is offline"))
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "me"}, sender=object(), world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        # The runtime's smaller vocabulary; never no_path, which chain treats as "teleport instead".
+        self.assertEqual(harness.control.finishes, [(7, "stuck")])
+        self.assertEqual(harness.jobs.records, [(IDENTITY, "goto", 7, "target lost")])
+        self.assertEqual(reason_text(harness.events[0].data["reason"]), "the player left or changed dimension")
+
+    def test_a_named_player_destination_is_resolved_again_without_the_command_sender(self):
+        world = PlayerTargetWorld([(4, 64, 0)])
+        sender = object()
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "Steve"}, sender=sender, world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertEqual(harness.control.finishes, [(7, "arrived")])
+        self.assertEqual(len(world.resolutions), 1)
+        self.assertIsNot(world.resolutions[0][2], sender)
+        self.assertIsInstance(world.resolutions[0][2], Principal)
+
+    def test_me_is_resolved_again_with_the_command_sender(self):
+        world = PlayerTargetWorld([(4, 64, 0)])
+        sender = object()
+        harness = self.make(radius=1, target_kind="player", parameters={"target": "me"}, sender=sender, world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the first route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertIs(world.resolutions[0][2], sender)
+
+    def test_a_coordinate_destination_is_not_resolved_again_on_arrival(self):
+        world = PlayerTargetWorld([(99, 64, 0)])
+        harness = self.make(parameters={"coordinates": [4, 64, 0]}, sender=object(), world=world)
+        harness.until(lambda: len(harness.control.routes) == 1, "the coordinate route")
+        self.confirm_current_route(harness)
+        harness.finish_cycle()
+        self.assertEqual(harness.control.finishes, [(7, "arrived")])
+        self.assertEqual(world.resolutions, [])
 
     def test_too_far_is_finished_without_a_terrain_read_and_reported_exactly(self):
         harness = self.make(goal=(65, 64, 0))

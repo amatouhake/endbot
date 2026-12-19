@@ -1098,6 +1098,15 @@ class LifecycleTests(unittest.TestCase):
         ):
             detailed = self.host._wait_job(run, {"target": "Alice", "job": goto})
         self.assertEqual(detailed["reason"], "node_limit")
+        self.service.jobs = SimpleNamespace(
+            outcome=lambda bot, kind, job: "target moved" if (bot, kind, job) == (identity, "goto", 7) else None,
+        )
+        with (
+            patch.object(self.raw, "request", side_effect=lambda method, **params: dict(status)),
+            patch.object(self.host, "_wait"),
+        ):
+            detailed = self.host._wait_job(run, {"target": "Alice", "job": goto})
+        self.assertEqual(detailed["reason"], "target moved")
         self.service.jobs = None
         for terminal in ("arrived", "no_path", "too_far", "stuck", "timeout", "died", "disconnected",
                          "dimension changed", "mining started", "container opened"):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import threading
 import time
@@ -15,7 +16,7 @@ from endbot_core.events import Event, reason
 from endbot_core.goto_reasons import GOTO_REASONS
 from endbot_core.pathfinding import UNKNOWN, find_path, simplify
 from endbot_core.pathfinding import standing_cell as feet_cell
-from endbot_core.principal import Principal
+from endbot_core.principal import Principal, names_caller
 from endbot_core.terrain_wire import decode_snapshot
 
 HORIZONTAL_RANGE = 64
@@ -25,6 +26,7 @@ BELOW_MARGIN = 6
 ABOVE_MARGIN = 9
 MAX_NODES = 20_000
 MAX_REPLANS = 2
+MAX_RETARGETS = 4
 MAX_WAYPOINTS = 256
 MAX_COORDINATE = 30_000_000
 READ_TIMEOUT_SECONDS = 15.0
@@ -41,17 +43,23 @@ CORRIDOR_LATERAL_BLOCKS = 0.8
 HARD_TIMEOUT_GRACE_SECONDS = 5.0
 WAYPOINT_TOLERANCE = 0.35
 VERTICAL_TOLERANCE = 0.25
+RETARGET_HORIZONTAL_TOLERANCE = 2
+RETARGET_VERTICAL_TOLERANCE = 1
 DIMENSION_HEIGHTS = {"overworld": (-64, 319), "nether": (0, 127), "the_end": (0, 255)}
 DIMENSION_NAMES = {"overworld": "overworld", "nether": "nether", "theend": "the_end", "the_end": "the_end"}
 
-# The runtime accepts only its own terminal vocabulary. Planner/read failures are still reported to the
-# starter and to job.finished with their exact endbotd reason; the runtime job ends as the nearest class.
+# The runtime accepts only its own terminal vocabulary. Detailed endbotd failures are still reported to the
+# starter and to job.finished with their exact reason; the runtime job ends as the nearest class.
 RUNTIME_FINISH_REASONS = {
     "arrived": "arrived",
     "too_far": "too_far",
     "no_path": "no_path",
     "node_limit": "no_path",
     "read timeout": "no_path",
+    "target moved": "stuck",
+    # Never a chain teleport-fallback class: a wait that reads the runtime end before the detailed reason is
+    # recorded must not teleport after a player who left the dimension.
+    "target lost": "stuck",
     "stuck": "stuck",
 }
 
@@ -136,6 +144,9 @@ class _GotoOperation:
     dimension: str = "overworld"
     goal: tuple[int, int, int] = (0, 0, 0)
     goal_radius: int = 0
+    target_parameters: dict | None = None
+    target_sender: object | None = None
+    retargets: int = 0
     deadline: float = field(default=math.inf)
 
 
@@ -165,18 +176,26 @@ class GotoManager:
         if autostart:
             self._thread.start()
 
-    def start(self, *, name: str, identity: str, job: int, resolved: dict, source=None) -> None:
+    def start(self, *, name: str, identity: str, job: int, resolved: dict, source=None,
+              parameters=None, sender=None) -> None:
         """Begin orchestrating an already prepared runtime navigation job."""
         start, goal = _cell(resolved.get("start")), _cell(resolved.get("goal"))
         goal_radius = resolved.get("goalRadius", 0)
         if type(goal_radius) is not int or goal_radius not in {0, 1}:
             raise ValueError("invalid goto resolution")
+        player_target = resolved.get("targetKind") == "player" and isinstance(parameters, dict)
         now = self.clock()
         operation = _GotoOperation(
             name=name, identity=identity, job=job, resolved=dict(resolved),
             source=Principal() if source is None else source, started=now,
             start=start, goal=goal, goal_radius=goal_radius,
             dimension=canonical_dimension(resolved.get("dimension")),
+            target_parameters=copy.deepcopy(parameters) if player_target else None,
+            # Only `me` needs the command sender again; a named player is looked up by name, so the job keeps
+            # working after the sender logs out, like any other job.
+            target_sender=(
+                (sender if names_caller(parameters.get("target")) else Principal()) if player_target else None
+            ),
             deadline=now + HARD_TIMEOUT_TICKS * TICK_SECONDS + HARD_TIMEOUT_GRACE_SECONDS,
         )
         with self._lock:
@@ -439,9 +458,41 @@ class GotoManager:
                 observed = None
             arrived = self._arrived(observed, operation)
         if arrived:
-            self._finish(operation, "arrived")
+            self._arrive_or_retarget(operation, now)
         elif now - operation.confirm_since >= CONFIRM_TIMEOUT_TICKS * TICK_SECONDS:
             self._replan_or_finish(operation, now)
+
+    def _arrive_or_retarget(self, operation, now: float) -> None:
+        """Finish at a fixed destination, or first make sure a player destination is still there."""
+        if self.world is None or operation.target_parameters is None:
+            self._finish(operation, "arrived")
+            return
+        try:
+            resolved = self.world.resolve_goto(
+                operation.identity, copy.deepcopy(operation.target_parameters), operation.target_sender)
+            start, goal = _cell(resolved.get("start")), _cell(resolved.get("goal"))
+            dimension = canonical_dimension(resolved.get("dimension", operation.dimension))
+            goal_radius = resolved.get("goalRadius", 1)
+            if (resolved.get("targetKind", "player") != "player" or goal_radius != 1
+                    or dimension != operation.dimension):
+                raise ValueError("invalid player goto resolution")
+        except Exception:  # noqa: BLE001 - the target is gone whenever its destination cannot be resolved again
+            self._finish(operation, "target lost")
+            return
+        old = operation.goal
+        if (max(abs(goal[0] - old[0]), abs(goal[2] - old[2])) <= RETARGET_HORIZONTAL_TOLERANCE
+                and abs(goal[1] - old[1]) <= RETARGET_VERTICAL_TOLERANCE):
+            self._finish(operation, "arrived")
+            return
+        if operation.retargets >= MAX_RETARGETS:
+            self._finish(operation, "target moved")
+            return
+        operation.retargets += 1
+        operation.start = start
+        operation.goal = goal
+        operation.goal_radius = goal_radius
+        operation.dimension = dimension
+        self._hold_for_replan(operation, now)
 
     def _off_corridor(self, operation, navigation) -> bool:
         """Whether BDS puts the Bot implausibly beside the active cardinal segment.
@@ -491,13 +542,17 @@ class GotoManager:
             return False
         return horizontal <= WAYPOINT_TOLERANCE and vertical <= VERTICAL_TOLERANCE
 
+    @staticmethod
+    def _hold_for_replan(operation, now: float) -> None:
+        operation.state = "holding"
+        operation.next_action = now
+
     def _replan_or_finish(self, operation, now: float, *, exhausted: str = "stuck") -> None:
         if operation.replans >= MAX_REPLANS:
             self._finish(operation, exhausted)
             return
         operation.replans += 1
-        operation.state = "holding"
-        operation.next_action = now
+        self._hold_for_replan(operation, now)
 
     def _step_holding(self, operation, now: float) -> None:
         try:
@@ -594,6 +649,7 @@ __all__ = [
     "HORIZONTAL_RANGE",
     "MAX_NODES",
     "MAX_REPLANS",
+    "MAX_RETARGETS",
     "READ_TIMEOUT_SECONDS",
     "VERTICAL_RANGE",
     "WALK_BASE_TICKS",

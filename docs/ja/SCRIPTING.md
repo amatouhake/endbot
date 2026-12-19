@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md dd22e7bce90b706b2a0b9c1de15e7bc396e302cf -->
+<!-- source: docs/SCRIPTING.md 4c56e17c15d3ea4596c541c85efe8c1143823761 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -251,12 +251,12 @@ Endbot にはあらかじめ入っているスクリプトがあります。一�
 | スキル | 別名 | すること | 終わるとき |
 | --- | --- | --- | --- |
 | `stop` | `止まって` `止まれ` `止めて` | ボットの続いている入力を止める | すぐ |
-| `come` | `来て` `こっち来て` | 実行した人のところへテレポート（`tp me`） | 着いたとき |
+| `come` | `来て` `こっち来て` | 実行した人のところへ歩いて行く。歩けないときだけテレポート（遠すぎる、道がない、経路探索が大きすぎる、地形の読み取りが時間切れ） | 着いたとき |
 | `hit [entity] [count] [every]` | `殴って` `攻撃して` | そのエンティティ（省略時は一番近いもの）を `every` tick ごとに攻撃 | `count` 回当てたとき |
 | `mine <block> [count]` | `掘って` | その種類のブロックを掘る（省略時 1 個）。ブロックごとに、持っている中でいちばん合う道具に持ち替える（`tool best` と同じ） | `count` 個掘ったとき |
 | `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | 届く範囲で一番近いその種類のブロック（省略時 `furnace`）に、アイテムをその数（省略時 1、最大 64）と十分な燃料を入れる | 両方入ったとき。精錬は待たない |
 | `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | 届く範囲で一番近いその種類のブロック（省略時 `furnace`）の出力を取り出す | 取り出したとき |
-| `give <item> [count]` | `渡して` `ちょうだい` | 実行した人のところへ来てアイテムをその数だけ落とす（省略時 1 個）。足りなければ何も渡さない | 落としたとき |
+| `give <item> [count]` | `渡して` `ちょうだい` | 実行した人のところへ来てアイテムをその数だけ落とす（省略時 1 個）。足りないときやたどり着けないときは何も渡さない | 落としたとき |
 | `look` | `見て` `こっち見て` | 実行した人のほうを向く（`look me`） | すぐ |
 | `jump [count]` | `ジャンプ` `跳んで` | `count` 回跳ぶ（省略時 1 回、最大 64） | `count` 回跳んだとき |
 | `walk <forward\|back\|left\|right> [seconds]` | `歩いて` | その向きに歩く（省略時 1 秒、最大 10 秒） | 歩き終えたとき |
@@ -466,7 +466,7 @@ local stopped = digging:stop()               -- {ok, code, reason, results}
 ```
 
 - `move`、`goto`、`jump`、`attack`、`use`、`interact` (続くモードならどれでも。`hold` 付きの `use` once も含みます)、`destroy`、`tp` がジョブを返します。グループでは、ジョブを始めたすべてのメンバーを 1 つのジョブがまとめます。
-- `tp` のジョブは、Bot がサーバーのテレポートを確認応答すると `arrived` で終わります。`goto` のジョブは、BDS が行き先にいることを確認して初めて `arrived` で終わります。経路探索の失敗には `no_path`、`node_limit`、`read timeout`、`too_far`、`stuck` があります。
+- `tp` のジョブは、Bot がサーバーのテレポートを確認応答すると `arrived` で終わります。`goto` のジョブは、BDS が行き先にいることを確認して初めて `arrived` で終わります。プレイヤーを行き先にするときは、終える直前にそのプレイヤーの位置を確かめ直し、水平2ブロック、垂直1ブロックを超えて動いていれば、歩行の目標を新しい行き先へ最大4回まで変更します。経路探索の失敗には `no_path`、`node_limit`、`read timeout`、`too_far`、`stuck` があります。プレイヤーを目標にした歩行は、`target moved` や `target lost` でも終わります。
 - `destroy` のジョブは、`waitMining` と同じように待ちます。
 
 **どの待機も** `{timeout = ticks}` (既定は 1200) を取り、`ok`、`code`、`reason` を返します。Bot とグループの待機では、さらにメンバーごとに `name`、`identityId`、`ok`、`code`、`reason` を持つ 1 行を返します。

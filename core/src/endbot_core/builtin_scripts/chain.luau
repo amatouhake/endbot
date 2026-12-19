@@ -14,7 +14,9 @@ local a = params {
 
 local MAX_STEPS, MAX_COUNT, MAX_INTERVAL = 16, 1000, 1200
 local MAX_JUMP_COUNT, MAX_WALK_SECONDS, MAX_WAIT_SECONDS, DAY_TICKS = 64, 10, 600, 24000
+local COME_WALK_TICKS = 3700 -- endbotd caps one goto walk at 3600 ticks
 local WAIT_SLICE = 200 -- ticks per job:wait, so a stop or a revoked grant is noticed between slices
+local COME_FALLBACK = {too_far = true, no_path = true, node_limit = true, ["read timeout"] = true}
 
 local ALIASES = {
     stop = "stop", ["止まって"] = "stop", ["止まれ"] = "stop", ["止めて"] = "stop",
@@ -312,10 +314,31 @@ function skills.stop(b)
 end
 
 function skills.come(b)
-    local r = b:tp("me")
-    if not r.ok then return false, r.reason end
+    local function teleport()
+        local r = b:tp("me")
+        if not r.ok then return false, r.reason end
+        if r.job == nil then return true end
+        return awaitEnd(r.job, 200, "arrived", "the teleport was not acknowledged")
+    end
+    local function cannotWalk(why)
+        log(string.format("%s: cannot walk there (%s); teleporting", a.bot, why))
+        return teleport()
+    end
+    local r = b:goto("me")
+    if not r.ok then
+        if COME_FALLBACK[r.reason] then return cannotWalk(r.reason) end
+        return false, r.reason
+    end
     if r.job == nil then return true end
-    return awaitEnd(r.job, 200, "arrived", "the teleport was not acknowledged")
+    local w = await(r.job, COME_WALK_TICKS)
+    if w == nil then
+        r.job:stop()
+        return false, "the walk did not finish in time"
+    end
+    if COME_FALLBACK[w.reason] then return cannotWalk(w.reason) end
+    if not w.ok then return false, w.reason end
+    if w.reason ~= "arrived" then return false, w.reason end
+    return true
 end
 
 function skills.look(b)

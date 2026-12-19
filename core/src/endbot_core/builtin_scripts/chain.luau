@@ -6,21 +6,14 @@
 -- step's work, ends the whole chain and says which step it was. A new chain you start for the
 -- same Bot stops this one (endbotd does that for this built-in), so the latest instruction wins.
 --
--- Skills (Japanese names in brackets are accepted too):
---   stop                         [止まって]  stop what the Bot is doing
---   come                         [来て]      teleport to you (walking is not built yet)
---   hit [entity] [count] [every] [殴って]    attack the nearest entity of that type (default: nearest);
---                                            without count it keeps attacking, so it must be the last step
---   mine <block> [count]         [掘って]    break that many blocks of a type (default 1) with the best tool
---   give <item> [count]          [渡して]    come to you, then drop that many of the item (default 1)
+-- Skills, their Japanese names and limits: docs/SCRIPTING.md, "`chain`: run skills one after another".
 local a = params {
     param.bot "bot",
     param.string "steps",
 }
 
-local MAX_STEPS = 16
-local MAX_COUNT = 1000
-local MAX_INTERVAL = 1200
+local MAX_STEPS, MAX_COUNT, MAX_INTERVAL = 16, 1000, 1200
+local MAX_JUMP_COUNT, MAX_WALK_SECONDS, MAX_WAIT_SECONDS, DAY_TICKS = 64, 10, 600, 24000
 local WAIT_SLICE = 200 -- ticks per job:wait, so a stop or a revoked grant is noticed between slices
 
 local ALIASES = {
@@ -29,9 +22,25 @@ local ALIASES = {
     hit = "hit", ["殴って"] = "hit", ["攻撃して"] = "hit",
     mine = "mine", ["掘って"] = "mine",
     give = "give", ["渡して"] = "give", ["ちょうだい"] = "give",
+    look = "look", ["見て"] = "look", ["こっち見て"] = "look",
+    jump = "jump", ["ジャンプ"] = "jump", ["跳んで"] = "jump",
+    walk = "walk", ["歩いて"] = "walk",
+    hold = "hold", ["持って"] = "hold",
+    drop = "drop", ["捨てて"] = "drop",
+    eat = "eat", ["食べて"] = "eat",
+    wait = "wait", ["待って"] = "wait",
 }
--- Names `drop` treats as something other than one item type; a give step never empties slots or armor.
+-- Names `drop` and `give` treat as something other than one item type; neither empties slots or armor.
 local NOT_ITEMS = {all = true, stack = true, offhand = true, head = true, chest = true, legs = true, feet = true}
+local FOODS = " bread cooked_beef cooked_porkchop cooked_chicken cooked_mutton cooked_rabbit cooked_cod"
+    .. " cooked_salmon apple golden_apple enchanted_golden_apple carrot golden_carrot baked_potato cookie"
+    .. " melon_slice pumpkin_pie sweet_berries glow_berries beetroot beetroot_soup mushroom_stew rabbit_stew"
+    .. " suspicious_stew dried_kelp "
+local DIRECTIONS = {
+    forward = "forward", back = "backward", left = "left", right = "right",
+    ["前"] = "forward", ["後ろ"] = "backward", ["左"] = "left", ["右"] = "right",
+}
+local TIMES = {morning = 0, noon = 6000, evening = 12000, night = 13000}
 
 local function words(text)
     local list = {}
@@ -63,10 +72,13 @@ end
 -- One step's text to {skill, ...arguments}; nil and the reason when it is not a valid step.
 local function parseStep(text)
     local w = words(text)
-    local skill = ALIASES[string.lower(w[1])] or ALIASES[w[1]]
-    if skill == nil then return nil, "unknown skill " .. w[1] .. " (stop, come, hit, mine, give)" end
+    local skill = ALIASES[string.lower(w[1])]
+    if skill == nil then
+        return nil, "unknown skill " .. w[1]
+            .. " (stop, come, hit, mine, give, look, jump, walk, hold, drop, eat, wait)"
+    end
     local rest = table.move(w, 2, #w, 1, {})
-    if skill == "stop" or skill == "come" then
+    if skill == "stop" or skill == "come" or skill == "look" or skill == "eat" then
         if #rest > 0 then return nil, skill .. " takes nothing" end
         return {skill = skill}
     elseif skill == "hit" then
@@ -89,9 +101,39 @@ local function parseStep(text)
         end
         if rest[i] ~= nil then return nil, "hit [entity] [count] [every]" end
         return step
-    else -- mine and give take a type and an optional count
-        if not typeName(rest[1]) then return nil, skill .. " needs " .. (if skill == "mine" then "a block" else "an item") .. " type" end
-        if skill == "give" and NOT_ITEMS[string.lower(rest[1])] then return nil, "give needs one item type, not " .. rest[1] end
+    elseif skill == "jump" then
+        local count = whole(rest[1] or "1", 1, MAX_JUMP_COUNT)
+        if count == nil then return nil, "jump: count must be 1-" .. MAX_JUMP_COUNT end
+        if rest[2] ~= nil then return nil, "jump [count]" end
+        return {skill = "jump", count = count}
+    elseif skill == "walk" then
+        if rest[1] == nil then return nil, "walk needs a direction" end
+        local direction = DIRECTIONS[string.lower(rest[1])]
+        if direction == nil then return nil, "walk: direction must be forward, back, left or right" end
+        local seconds = whole(rest[2] or "1", 1, MAX_WALK_SECONDS)
+        if seconds == nil then return nil, "walk: seconds must be 1-" .. MAX_WALK_SECONDS end
+        if rest[3] ~= nil then return nil, "walk <forward|back|left|right> [seconds]" end
+        return {skill = "walk", direction = direction, seconds = seconds}
+    elseif skill == "hold" then
+        if not typeName(rest[1]) then return nil, "hold needs an item type" end
+        if rest[2] ~= nil then return nil, "hold <item>" end
+        return {skill = "hold", name = qualified(rest[1])}
+    elseif skill == "wait" then
+        if rest[1] == nil then return nil, "wait needs seconds or morning, noon, evening or night" end
+        local word = string.lower(rest[1])
+        local seconds = whole(word, 1, MAX_WAIT_SECONDS)
+        if seconds == nil and TIMES[word] == nil then
+            return nil, "wait: seconds must be 1-" .. MAX_WAIT_SECONDS .. ", or morning, noon, evening or night"
+        end
+        if rest[2] ~= nil then return nil, "wait <seconds|morning|noon|evening|night>" end
+        return {skill = "wait", seconds = seconds, time = TIMES[word]}
+    else -- mine, give and drop take a type and an optional count
+        if not typeName(rest[1]) then
+            return nil, skill .. " needs " .. (if skill == "mine" then "a block" else "an item") .. " type"
+        end
+        if (skill == "give" or skill == "drop") and NOT_ITEMS[string.lower(rest[1])] then
+            return nil, skill .. " needs one item type, not " .. rest[1]
+        end
         local step = {skill = skill, name = qualified(rest[1])}
         if rest[2] ~= nil then
             step.count = whole(rest[2], 1, if skill == "mine" then MAX_COUNT else 10455)
@@ -138,21 +180,137 @@ local function await(job, budget)
     end
 end
 
+local function awaitEnd(job, budget, wanted, timeout)
+    local w = await(job, budget)
+    if w == nil then return false, timeout end
+    if not w.ok then return false, w.reason end
+    if w.reason ~= wanted then return false, w.reason end
+    return true
+end
+
+local function countHeld(inv, name)
+    local held = 0
+    for _, slot in (inv.data and inv.data.slots) or {} do
+        if bare(slot.name) == bare(name) then held += slot.count or 0 end
+    end
+    return held
+end
+
+local function worldTime()
+    local r = world.time()
+    if not r.ok then return nil, r.reason end
+    local value = r.data and r.data.time
+    if type(value) ~= "number" then return nil, "world time was unavailable" end
+    return value % DAY_TICKS
+end
+
 function skills.stop(b)
     local r = b:stop()
-    if not r.ok then return false, r.reason end
-    return true
+    return r.ok, r.reason
 end
 
 function skills.come(b)
     local r = b:tp("me")
     if not r.ok then return false, r.reason end
     if r.job == nil then return true end
-    local w = await(r.job, 200)
-    if w == nil then return false, "the teleport was not acknowledged" end
-    if not w.ok then return false, w.reason end
-    if w.reason ~= "arrived" then return false, w.reason end
-    return true
+    return awaitEnd(r.job, 200, "arrived", "the teleport was not acknowledged")
+end
+
+function skills.look(b)
+    local r = b:look("me")
+    return r.ok, r.reason
+end
+
+function skills.jump(b, step)
+    local count = step.count
+    local r = b:jump({count = count})
+    if not r.ok then return false, r.reason end
+    if r.job == nil then return true end
+    return awaitEnd(r.job, 200 + count * 40, "count reached", "the jumps did not finish in time")
+end
+
+function skills.walk(b, step)
+    local ticks = step.seconds * 20
+    local r = b:move(step.direction, {ticks = ticks})
+    if not r.ok then return false, r.reason end
+    if r.job == nil then return true end
+    return awaitEnd(r.job, 200 + ticks, "duration elapsed", "the walk did not finish in time")
+end
+
+function skills.hold(b, step)
+    local r = b:hold(step.name)
+    return r.ok, r.reason
+end
+
+-- drop gives what it has; a drop or give step that cannot hand over the whole amount drops nothing.
+local function dropExactly(b, step)
+    local count = step.count or 1
+    local inv = b:inventory()
+    if not inv.ok then return false, inv.reason end
+    local held = countHeld(inv, step.name)
+    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
+    local r = b:drop(step.name, {count = count})
+    return r.ok, r.reason
+end
+
+function skills.drop(b, step)
+    return dropExactly(b, step)
+end
+
+function skills.eat(b)
+    local inv = b:inventory()
+    if not inv.ok then return false, inv.reason end
+    local chosen = nil
+    for _, slot in (inv.data and inv.data.slots) or {} do
+        if string.find(FOODS, " " .. bare(slot.name) .. " ", 1, true) and (slot.count or 0) > 0 then
+            chosen = slot
+            break
+        end
+    end
+    if chosen == nil then return false, "no food to eat" end
+    local before = countHeld(inv, chosen.name)
+    local held = b:hold(chosen.name)
+    if not held.ok then return false, held.reason end
+    local r = b:use({hold = 40})
+    if not r.ok then return false, r.reason end
+    local w = nil
+    if r.job ~= nil then w = await(r.job, 200) end
+    local after = b:inventory()
+    if not after.ok then return false, after.reason end
+    if countHeld(after, chosen.name) < before then return true end
+    if r.job ~= nil and w == nil then return false, "eating did not finish in time" end
+    if w ~= nil and (not w.ok or w.reason ~= "completed") then return false, w.reason end
+    return false, "could not eat (full?)"
+end
+
+function skills.wait(b, step)
+    if step.seconds ~= nil then
+        local left = step.seconds * 20
+        while left > 0 do
+            local slice = math.min(WAIT_SLICE, left)
+            wait(slice)
+            left -= slice
+        end
+        return true
+    end
+    local start, why = worldTime()
+    if start == nil then return false, why end
+    local needed = (step.time - start) % DAY_TICKS
+    if needed == 0 then return true end
+    -- Sum the time between reads: world time may run ahead of a wait and wrap past the start.
+    local now, waited, passed = start, 0, 0
+    while true do
+        if passed >= needed then return true end
+        -- With the daylight cycle off the time never comes; give up after a day.
+        if waited > DAY_TICKS + WAIT_SLICE then return false, "the time of day is not passing" end
+        local slice = math.min(WAIT_SLICE, math.max(needed - passed, 20))
+        wait(slice)
+        waited += slice
+        local previous = now
+        now, why = worldTime()
+        if now == nil then return false, why end
+        passed += (now - previous) % DAY_TICKS
+    end
 end
 
 function skills.hit(b, step)
@@ -169,13 +327,10 @@ function skills.hit(b, step)
         if not w.ok then return false, w.reason end
         return true
     end
-    local w = await(r.job, 200 + step.count * math.max(step.interval or 20, 20) * 2)
     -- No explicit stop on a timeout: the chain ends, and the run's cleanup stops only the inputs this run
     -- still owns, never a command someone started since.
-    if w == nil then return false, "no " .. step.entity .. " was hit in time" end
-    if not w.ok then return false, w.reason end
-    if w.reason ~= "count reached" then return false, w.reason end
-    return true
+    return awaitEnd(r.job, 200 + step.count * math.max(step.interval or 20, 20) * 2, "count reached",
+        "no " .. step.entity .. " was hit in time")
 end
 
 function skills.mine(b, step)
@@ -199,18 +354,7 @@ end
 function skills.give(b, step)
     local ok, why = skills.come(b)
     if not ok then return false, why end
-    local count = step.count or 1
-    -- drop gives what it has; a give step that cannot hand over the whole amount gives nothing.
-    local inv = b:inventory()
-    if not inv.ok then return false, inv.reason end
-    local held = 0
-    for _, slot in (inv.data and inv.data.slots) or {} do
-        if bare(slot.name) == bare(step.name) then held += slot.count or 0 end
-    end
-    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
-    local r = b:drop(step.name, {count = count})
-    if not r.ok then return false, r.reason end
-    return true
+    return dropExactly(b, step)
 end
 
 local steps = parse(a.steps)

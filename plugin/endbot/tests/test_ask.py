@@ -38,6 +38,22 @@ def target_response(questions: ask.Questions, selected: str) -> ask.Answers:
     return questions.read(response({"target": choice(questions.questions["target"], selected, 0.91)}))
 
 
+def interpret_with_target(sentence: str, bots: list[str], skill: str, candidates, target_type: str | None = None):
+    extracted = ask.extract(sentence, bots)
+    questions = ask.first_questions(extracted, bots)
+    first = first_response(questions, skill)
+    target_questions = ask.target_questions(skill, candidates, extracted)
+    second = None
+    if target_questions is not None:
+        if target_type is None:
+            selected = "any" if skill == "hit" else "t001"
+        else:
+            selected = next(key for key, type_id in target_questions.target_keys.items() if type_id == target_type)
+        second = target_response(target_questions, selected)
+    result = ask.interpret(extracted, first, second, threshold=0.5, candidates=candidates)
+    return extracted, result
+
+
 class ExtractionTests(unittest.TestCase):
     def test_units_positions_and_full_width_digits(self):
         sentence = "Alice ２０秒おきに １００回殴って"
@@ -110,6 +126,33 @@ class ExtractionTests(unittest.TestCase):
                 read = sum(len(str(abs(number.value))) for number in extracted.numbers)
                 self.assertTrue(extracted.refusal == "decimal_number" or read == digits, extracted)
 
+    def test_written_counts_never_disappear_without_a_refusal(self):
+        sentences = (
+            "Alice hit cow 3 times",
+            "Alice 牛を三回殴って",
+            "Alice 牛を二十五回殴って",
+            "Alice hit cow five times",
+            "Alice hit cow twenty-five times",
+            "Alice hit cow two hundred times",
+            "Alice ushi wo sankai nagutte",
+            "Alice ushi wo san kai nagutte",
+            "Alice ushi wo ikkai nagutte",
+            "Alice ushi wo ippon nagutte",
+            "Alice ushi wo nijukkai nagutte",
+            "Alice ushi wo sanjuppon nagutte",
+            "Alice ushi wo hyakkai nagutte",
+            "Alice ushi wo hyakunijuugoko nagutte",
+            "Alice hit cow minus five times",
+        )
+        candidates = (("minecraft:cow", "Cow"),)
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                if extracted.numbers:
+                    continue
+                _, result = interpret_with_target(sentence, ["Alice"], "hit", candidates, "minecraft:cow")
+                self.assertIsInstance(result, ask.Refusal)
+
     def test_spelled_out_counts_are_read_like_digits(self):
         cases = (
             ("Alice tuti wo goko hotte", ((5, "ko", "count", 1),), ("goko",)),
@@ -139,13 +182,13 @@ class ExtractionTests(unittest.TestCase):
                          "Alice 十分掘って", "Alice 一度来て", "Alice 千年", "Alice 百科", "Alice 一万回",
                          "Alice 二万五千回", "Alice one thousand cows", "Alice one thousand two hundred cows",
                          "Alice two hundred thousand cows", "Alice eleven hundred cows",
-                         "Alice twenty five hundred cows", "Alice ni  byou hotte"):
+                         "Alice twenty five hundred cows", "Alice ni  byou hotte", "Alice nihyakko hotte"):
             with self.subTest(sentence=sentence):
                 self.assertEqual(ask.extract(sentence, ["Alice"]).numbers, ())
 
     def test_kanji_numerals_use_the_positional_reading(self):
         cases = (
-            ("〇", 0), ("十", 10), ("十五", 15), ("二十", 20), ("二十五", 25), ("百", 100),
+            ("〇", 0), ("零", 0), ("十", 10), ("十五", 15), ("二十", 20), ("二十五", 25), ("百", 100),
             ("三百五", 305), ("千二百", 1200), ("九千九百九十九", 9999),
         )
         for surface, value in cases:
@@ -186,6 +229,25 @@ class ExtractionTests(unittest.TestCase):
                 number = extracted.numbers[0]
                 self.assertEqual(sentence[number.position:number.digit_span[1]], phrase)
 
+    def test_spelled_negative_numbers_keep_their_sign(self):
+        english = ("-five times", "−five times", "－five times", "minus five times", "negative five times",
+                   "マイナスfive times")
+        for phrase in english:
+            sentence = f"Alice hit cow {phrase}"
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                                 [(-5, "times", "count")])
+        japanese = ("-五回", "−五回", "－五回", "マイナス五回", "minus 五回")
+        for phrase in japanese:
+            sentence = f"Alice 牛を{phrase}殴って"
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                                 [(-5, "回", "count")])
+        compound = ask.extract("Alice hit cow twenty-five times", ["Alice"])
+        self.assertEqual(compound.numbers[0].value, 25)
+
     def test_bare_one_is_conservative_but_not_always_skipped(self):
         for sentence in ("Alice mine one dirt", "Alice hit one cow", "Alice mine one"):
             with self.subTest(sentence=sentence):
@@ -200,6 +262,14 @@ class ExtractionTests(unittest.TestCase):
             ("roppiki", 6, "piki", "count", 1), ("happiki", 8, "piki", "count", 1),
             ("jippiki", 10, "piki", "count", 1), ("shichikai", 7, "kai", "count", 1),
             ("juurokko", 16, "ko", "count", 1), ("hyakujukkai", 110, "kai", "count", 1),
+            ("ippun", 1, "pun", "every", 1200), ("sanpun", 3, "pun", "every", 1200),
+            ("yonpun", 4, "pun", "every", 1200), ("roppun", 6, "pun", "every", 1200),
+            ("happun", 8, "pun", "every", 1200), ("juppun", 10, "pun", "every", 1200),
+            ("jippun", 10, "pun", "every", 1200), ("hyakko", 100, "ko", "count", 1),
+            ("hyappon", 100, "pon", "count", 1), ("hyappiki", 100, "piki", "count", 1),
+            ("hyakkai", 100, "kai", "count", 1), ("nijukkai", 20, "kai", "count", 1),
+            ("sanjuppon", 30, "pon", "count", 1), ("kyuujukko", 90, "ko", "count", 1),
+            ("hyakunijukkai", 120, "kai", "count", 1), ("nijuppun", 20, "pun", "every", 1200),
             ("ni byou", 2, "byou", "every", 20),
         )
         for surface, value, unit, role, multiplier in cases:
@@ -217,6 +287,12 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(extracted.mentioned_bots, ())
         self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
                          [(5, "ko", None)])
+
+    def test_a_bot_mention_splits_a_kanji_number_run(self):
+        extracted = ask.extract("五三回殴って", ["五"])
+        self.assertEqual(extracted.bot, "五")
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(3, "回", "count")])
 
     def test_casefolded_unicode_does_not_shift_ascii_bot_positions(self):
         sentence = "Grüße, es ist groß, heiß und süß, Bob"
@@ -381,6 +457,33 @@ class SuccessfulInterpretationTests(unittest.TestCase):
                          ("Alice", None, 100, 20, "hit 100 20"))
         self.assertEqual(plan.confidence, 0.91)
         self.assertEqual(ask.command(plan), '/botscript run chain Alice "hit 100 20"')
+
+    def test_romaji_tens_and_sound_changes_reach_the_validated_plan(self):
+        candidates = (("minecraft:cow", "Cow"),)
+        hit_cases = (
+            ("Alice ushi wo nijukkai nagutte", 20, None),
+            ("Alice ippun oki ni sankai nagutte", 3, 1200),
+        )
+        for sentence, count, every in hit_cases:
+            with self.subTest(sentence=sentence):
+                _, plan = interpret_with_target(sentence, ["Alice"], "hit", candidates, "minecraft:cow")
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.count, plan.every), (count, every))
+        _, mined = interpret_with_target("Alice tsuchi wo hyakko hotte", ["Alice"], "mine", ask.MINE_CANDIDATES, "dirt")
+        self.assertIsInstance(mined, ask.Plan)
+        self.assertEqual((mined.count, mined.every), (100, None))
+
+    def test_a_number_word_that_is_a_bot_name_is_a_hard_boundary(self):
+        candidates = (("minecraft:cow", "Cow"),)
+        cases = (
+            ("Twenty five times hit cow", ["Twenty", "Alice"], "Twenty", 5),
+            ("Five hit cow three times", ["Five", "Alice"], "Five", 3),
+        )
+        for sentence, bots, bot, count in cases:
+            with self.subTest(sentence=sentence):
+                _, plan = interpret_with_target(sentence, bots, "hit", candidates, "minecraft:cow")
+                self.assertIsInstance(plan, ask.Plan)
+                self.assertEqual((plan.bot, plan.count, plan.every), (bot, count, None))
 
     def test_scope_contributes_yes_probability_not_its_separate_confidence_field(self):
         extracted = ask.extract("Alice come", ["Alice"])
@@ -607,6 +710,24 @@ class RefusalTests(unittest.TestCase):
 
     def test_a_negative_count_is_not_reinterpreted_as_positive(self):
         result = self.interpreted("Alice hit zombie -5 times", ["Alice"], "hit")
+        self.assertIsInstance(result, ask.Refusal)
+        self.assertEqual(result.reason, "invalid_number")
+
+    def test_spelled_negative_counts_are_refused_instead_of_becoming_positive(self):
+        sentences = (
+            "Alice hit cow -five times",
+            "Alice hit cow minus five times",
+            "Alice 牛を-五回殴って",
+            "Alice 牛をマイナス五回殴って",
+        )
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                result = self.interpreted(sentence, ["Alice"], "hit")
+                self.assertIsInstance(result, ask.Refusal)
+                self.assertEqual(result.reason, "invalid_number")
+
+    def test_a_zero_kanji_count_is_refused_instead_of_an_endless_hit(self):
+        result = self.interpreted("Alice 牛を零回殴って", ["Alice"], "hit")
         self.assertIsInstance(result, ask.Refusal)
         self.assertEqual(result.reason, "invalid_number")
 

@@ -650,6 +650,17 @@ class ScriptService:
         code = "ok" if ok else next(row["code"] for row in results if not row["ok"]) if results else "not_found"
         return {"ok": ok, "code": code, "reason": reason, "results": results}
 
+    def _job_end_reason(self, status, kind, expected, *, missing="ended"):
+        """The ended job's reason, with endbotd's detail when the runtime's vocabulary is coarser."""
+        ended = (status.get("ended") or {}).get(kind) or {}
+        reason = ended.get("reason") if ended.get("job") == expected else missing
+        outcomes = getattr(getattr(self.service, "jobs", None), "outcome", None)
+        if callable(outcomes):
+            detailed = outcomes(status.get("identityId"), kind, expected)
+            if isinstance(detailed, str):
+                return detailed
+        return reason
+
     def _wait_job(self, run, event):
         """Wait until the job an operation returned ends on every member, or the timeout."""
         job = event.get("job")
@@ -674,11 +685,10 @@ class ScriptService:
                 return True, False, "timeout" if expired else "active"
             if (status.get("running") or {}).get(kind) == expected:
                 return True, False, "timeout" if expired else "active"
-            ended = (status.get("ended") or {}).get(kind) or {}
             # A later job of the same channel may have ended since; its reason is not this job's.
-            return False, True, ended.get("reason") if ended.get("job") == expected else "ended"
+            return False, True, self._job_end_reason(status, kind, expected)
 
-        return self._wait_status(run, event, settle)
+        return self._wait_status(run, event, settle, members=set(ids))
 
     def _wait_mining(self, run, event):
         job = event.get("job")
@@ -706,9 +716,9 @@ class ScriptService:
                 return False, True, "ended"
             return False, ended.get("state") != "failed", ended.get("reason")
 
-        return self._wait_status(run, event, settle, "mining")
+        return self._wait_status(run, event, settle, "mining", members=set(ids) if ids is not None else None)
 
-    def _wait_status(self, run, event, settle, detail=None):
+    def _wait_status(self, run, event, settle, detail=None, members=None):
         """Poll the target's status until ``settle`` reports nothing pending, or the timeout.
 
         ``settle(status, expired)`` returns (pending, ok, reason) for one online member. The result is the common
@@ -738,7 +748,12 @@ class ScriptService:
             expired = time.monotonic() >= end
             for row in rows:
                 status = row.get("data") or {}
-                if not row["ok"]:
+                identity = status.get("identityId", row.get("identityId"))
+                unstarted = (members is not None and type(row.get("index")) is int
+                             and identity is not None and identity not in members)
+                if unstarted:
+                    reason, ok, code = "no job", True, "ok"
+                elif not row["ok"]:
                     reason, ok, code = row.get("reason") or "status failed", False, row.get("code") or "unavailable"
                 elif status.get("connectionState") != "online":
                     reason, ok, code = "offline", False, "conflict"
@@ -790,7 +805,11 @@ class ScriptService:
             for row in rows:
                 status = row.get("data") or {}
                 detail = {"mining": status.get("mining") or {}} if kind == "mining" else {}
-                if not row["ok"]:
+                identity = status.get("identityId", row.get("identityId"))
+                unstarted = type(row.get("index")) is int and identity is not None and identity not in ids
+                if unstarted:
+                    reason, ok, code = "no job", True, "ok"
+                elif not row["ok"]:
                     reason, ok, code = row.get("reason") or "status failed", False, row.get("code") or "unavailable"
                 elif status.get("connectionState") != "online":
                     reason, ok, code = "offline", False, "conflict"
@@ -800,17 +819,31 @@ class ScriptService:
                     if expected is None:
                         reason, ok, code = "no job", False, "conflict"
                     elif running == expected:
-                        if kind == "move":
-                            operation, params = "move", {"direction": "stop"}
-                        elif kind == "mining":
-                            operation, params = "destroy", {"mode": "stop"}
+                        if kind == "goto":
+                            # Navigation is composite; the public stop would also cancel unrelated primitive inputs.
+                            try:
+                                self.inputs.request(
+                                    "navigate", name=row["name"], expectedIdentityId=status["identityId"],
+                                    mode="stop", job=expected,
+                                )
+                            except (RuntimeError, ValueError) as error:
+                                stopped = {"ok": False, "code": error_code(error),
+                                           "reason": localize_error(error, "en")}
+                            else:
+                                stopped = {"ok": True}
                         else:
-                            operation, params = kind, {"mode": "stop"}
-                        stop_target = row["name"]
-                        if group is not None and type(row.get("index")) is int:
-                            stop_target = f"#{group[1]}[{row['index']}]"
-                        stop = {"type": "operation", "target": stop_target, "operation": operation, "params": params}
-                        stopped = self._operation(run, stop)["result"]
+                            if kind == "move":
+                                operation, params = "move", {"direction": "stop"}
+                            elif kind == "mining":
+                                operation, params = "destroy", {"mode": "stop"}
+                            else:
+                                operation, params = kind, {"mode": "stop"}
+                            stop_target = row["name"]
+                            if group is not None and type(row.get("index")) is int:
+                                stop_target = f"#{group[1]}[{row['index']}]"
+                            stop = {"type": "operation", "target": stop_target, "operation": operation,
+                                    "params": params}
+                            stopped = self._operation(run, stop)["result"]
                         if stopped["ok"]:
                             reason, ok, code = "stopped", True, "ok"
                         else:
@@ -819,9 +852,8 @@ class ScriptService:
                     elif running is not None:
                         reason, ok, code = "replaced", True, "ok"
                     else:
-                        ended = (status.get("ended") or {}).get(kind) or {}
-                        reason = ended.get("reason") if ended.get("job") == expected else None
-                        reason, ok, code = reason or "already ended", True, "ok"
+                        reason = self._job_end_reason(status, kind, expected, missing=None) or "already ended"
+                        ok, code = True, "ok"
                 results.append({"name": row["name"], "identityId": status.get("identityId", row.get("identityId")),
                                 "ok": ok, "code": code, "reason": reason, **detail})
             return self._member_outcome(results)

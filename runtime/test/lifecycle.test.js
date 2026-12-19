@@ -1170,6 +1170,8 @@ test('movement mining containers and disconnect end navigation with the interact
   job = prepare()
   assert.equal(lifecycle.status('Alice').inputs.movement, null)
   assert.deepEqual(lifecycle.status('Alice').inputs.ended.move, { job: 2, reason: 'replaced' })
+  lifecycle.move('Alice', 'stop', undefined, 2)
+  assert.equal(lifecycle.status('Alice').inputs.navigation.job, job)
   lifecycle.move('Alice', 'stop')
   assert.deepEqual(lifecycle.status('Alice').inputs.ended.goto, { job, reason: 'stopped' })
 

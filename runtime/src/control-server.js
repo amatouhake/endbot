@@ -122,7 +122,7 @@ export class ControlServer {
       case 'despawn': return this.lifecycle.despawn(params.name)
       case 'forget': return this.lifecycle.forget(params.name)
       case 'rename': return this.lifecycle.rename(params.name, params.newName)
-      case 'move': return this.lifecycle.move(params.name, params.direction, params.durationTicks)
+      case 'move': return this.lifecycle.move(params.name, params.direction, params.durationTicks, params.job)
       case 'navigate': return this.lifecycle.navigate(params.name, params)
       case 'look': return this.lifecycle.look(params.name, params.yaw, params.pitch)
       case 'action': return this.lifecycle.action(params.name, params.action, params.mode, params.intervalTicks, params.durationTicks,

@@ -1,7 +1,7 @@
 """Terrain snapshots for stage-1 walking pathfinding.
 
 A snapshot is ``{"origin": (x, y, z), "size": (dx, dy, dz), "cells": bytes}``. Cell values are
-``OPEN``, ``SOLID``, ``HAZARD``, ``LIQUID`` or ``UNKNOWN``, and the local index is
+``OPEN``, ``SOLID``, ``HAZARD``, ``LIQUID``, ``UNKNOWN`` or ``TALL_SOLID``, and the local index is
 ``(y * dz + z) * dx + x``. ``UNKNOWN`` is reserved for cells the plugin did not read: outside the
 dimension's height or in a chunk that was not loaded when the reader passed it.
 
@@ -41,6 +41,7 @@ SOLID = 1
 HAZARD = 2
 LIQUID = 3
 UNKNOWN = 4
+TALL_SOLID = 5
 
 MAX_WIDTH = 129
 MAX_HEIGHT = 48
@@ -57,7 +58,8 @@ _EXTRA_HAZARD_BLOCKS = frozenset({
     "minecraft:wither_rose",
     "minecraft:powder_snow",
 })
-_SOLID_SUFFIXES = ("_slab", "_stairs", "_fence", "_wall", "_door", "_trapdoor")
+_SOLID_SUFFIXES = ("_slab", "_stairs", "_door", "_trapdoor")
+_TALL_SOLID_SUFFIXES = ("_fence", "_wall")
 _MEASURE_WIDTH = 32
 _MEASURE_DEPTH = 32
 
@@ -77,9 +79,11 @@ def classify(block_type: str) -> int:
     if block_type in _WATER_BLOCKS:
         return LIQUID
     name = block_type.removeprefix("minecraft:")
-    # Stage 1 does not model partial-height movement. Fences and walls are taller than one block, and
-    # doors, trapdoors and fence gates may be open, so the search must avoid all of them as obstacles.
-    if (name in {"fence", "trapdoor"} or name.endswith("fence_gate") or name.endswith(_SOLID_SUFFIXES)):
+    # Stage 1 does not model partial-height movement. Fences, walls and fence gates are taller than one
+    # block and are not a floor even for a one-block step; doors and trapdoors may be open, so both are obstacles.
+    if name in {"fence", "wall"} or name.endswith("fence_gate") or name.endswith(_TALL_SOLID_SUFFIXES):
+        return TALL_SOLID
+    if name == "trapdoor" or name.endswith(_SOLID_SUFFIXES):
         return SOLID
     if _passable(block_type):
         return OPEN

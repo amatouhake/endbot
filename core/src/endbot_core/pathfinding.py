@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import heapq
+import math
 from dataclasses import dataclass
 from itertools import count
 
@@ -11,12 +12,37 @@ SOLID = 1
 HAZARD = 2
 LIQUID = 3
 UNKNOWN = 4
+TALL_SOLID = 5
 
 WALK_COST = 5
 STEP_UP_COST = 10
 DROP_COST = 2
 
 _HORIZONTAL = ((1, 0), (0, 1), (-1, 0), (0, -1))
+
+# Authoritative positions can land one or a few floating-point ulps below an exact block top. Treat only
+# that noise as the top; genuinely lower fractional positions (slabs, farmland or a fall) keep their lower cell.
+BLOCK_TOP_EPSILON = 1e-6
+
+
+def standing_cell(feet) -> list[int]:
+    """The integer lower-body cell for an authoritative feet position.
+
+    Horizontal coordinates use ordinary cell containment (``floor``). The vertical coordinate uses
+    ``floor(y + BLOCK_TOP_EPSILON)`` so a position infinitesimally below an exact block top still names
+    the cell above that block, while a real fractional feet height names the cell the feet are in.
+    """
+    if not isinstance(feet, (list, tuple)) or len(feet) != 3:
+        raise ValueError("feet must be three coordinates")
+    if any(isinstance(value, bool) for value in feet):
+        raise ValueError("feet must be numeric coordinates")
+    try:
+        x, y, z = (float(value) for value in feet)
+    except (TypeError, ValueError):
+        raise ValueError("feet must be numeric coordinates") from None
+    if not all(math.isfinite(value) for value in (x, y, z)):
+        raise ValueError("feet must be finite coordinates")
+    return [math.floor(x), math.floor(y + BLOCK_TOP_EPSILON), math.floor(z)]
 
 
 @dataclass(frozen=True)
@@ -96,12 +122,13 @@ def _heuristic(x: int, z: int, goal_x: int, goal_z: int, goal_radius: int) -> in
 
 
 def find_path(terrain: Terrain, start: tuple[int, int, int], goal: tuple[int, int, int], *,
-              max_nodes: int = 20000, goal_radius: int = 0) -> PathResult:
+              max_nodes: int = 20000, goal_radius: int = 0, exclude_goal: bool = False) -> PathResult:
     """Find a minimum-cost walking path, or report why none was produced.
 
     Positions are standing cells: the lower body cell. If ``start`` is not
     standable, one cell below it is tried once for a feet position rounded up
-    from a fractional position.
+    from a fractional position. ``exclude_goal`` keeps the goal column itself
+    out of the route while ``goal_radius`` still accepts its neighbours.
     """
     start_x, start_y, start_z = start
     goal_x, goal_y, goal_z = goal
@@ -121,10 +148,14 @@ def find_path(terrain: Terrain, start: tuple[int, int, int], goal: tuple[int, in
 
     start_position = (start_x, start_y, start_z)
 
+    def excluded_goal_cell(position: tuple[int, int, int]) -> bool:
+        x, y, z = position
+        return exclude_goal and x == goal_x and z == goal_z and abs(y - goal_y) <= 1
+
     def is_goal(position: tuple[int, int, int]) -> bool:
         x, y, z = position
         return (max(abs(x - goal_x), abs(z - goal_z)) <= goal_radius
-                and abs(y - goal_y) <= 1)
+                and abs(y - goal_y) <= 1 and not excluded_goal_cell(position))
 
     def neighbors(position: tuple[int, int, int]):
         x, y, z = position
@@ -172,6 +203,8 @@ def find_path(terrain: Terrain, start: tuple[int, int, int], goal: tuple[int, in
             return PathResult("found", tuple(cells), position_cost, expanded)
 
         for neighbor, move_cost in neighbors(position):
+            if excluded_goal_cell(neighbor):
+                continue
             new_cost = position_cost + move_cost
             if new_cost >= costs.get(neighbor, 1 << 62):
                 continue
@@ -201,13 +234,16 @@ def simplify(path: tuple[tuple[int, int, int], ...]) -> tuple[tuple[int, int, in
 
 
 __all__ = [
+    "BLOCK_TOP_EPSILON",
     "HAZARD",
     "LIQUID",
     "OPEN",
     "SOLID",
+    "TALL_SOLID",
     "UNKNOWN",
     "PathResult",
     "Terrain",
     "find_path",
     "simplify",
+    "standing_cell",
 ]

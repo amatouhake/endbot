@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from endbot_core import areas, tools
 from endbot_core.control import RuntimeControlError, bot_profiles
+from endbot_core.goto_reasons import GOTO_REASONS
 from endbot_core.i18n import LocalizedError, Text, localize_error, tr
 from endbot_core.limits import BotLimits
 from endbot_core.link import error_from_wire
@@ -350,6 +351,17 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         "walk a Bot in a direction",
         ("move forward|backward|left|right|stop", "move forward|backward|left|right for <ticks>"),
         ("Movement acts as held input; stop halts it. for stops it after that many ticks.",),
+    ),
+    "goto": HelpTopic(
+        "goto",
+        "walk to a player or fixed coordinates",
+        ("goto <player>", "goto <x> <y> <z>"),
+        (
+            "The destination is fixed when the command is accepted; goto does not follow a moving player.",
+            "~ coordinates are relative to the command source.",
+            "Walking is limited to 64 blocks horizontally and 24 vertically; stop or another movement cancels it.",
+            "A riding, sneaking or container-using Bot must leave that state first.",
+        ),
     ),
     "look": HelpTopic(
         "look",
@@ -696,7 +708,7 @@ def _with_area(command: BotCommand, area: dict) -> BotCommand:
 
 HELP_PAGES: tuple[tuple[str, ...], ...] = (
     ("spawn", "resume", "reconnect", "despawn", "status", "teleport"),
-    ("move", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
+    ("move", "goto", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
     ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put", "craft",
      "radius", "rename", "forget", "visibility", "owner"),
     ("entities", "entity", "target", "block", "blocks", "dismount"),
@@ -1409,6 +1421,14 @@ def parse_command(arguments: list[str]) -> BotCommand:
         return BotCommand(operation, name, {"visibility": remaining[0].lower()})
     if operation == "tp":
         return _teleport(name, remaining)
+    if operation == "goto":
+        if len(remaining) == 1:
+            return BotCommand("goto", name, {"target": remaining[0]})
+        if len(remaining) == 3:
+            coordinates, unused = _position(remaining)
+            assert not unused
+            return BotCommand("goto", name, coordinates)
+        raise CommandSyntaxError("Use goto <player> or goto <x> <y> <z>")
     if operation == "move" and remaining and remaining[0].lower() in {"forward", "backward", "left", "right", "stop"}:
         direction = remaining[0].lower()
         if len(remaining) == 1:
@@ -2073,6 +2093,10 @@ class BotCommandService:
                             self.jobs.finished(identity, channel, job, cause)
                         if channel == "move":
                             self.control.request("move", name=name, direction="stop")
+                        elif channel == "goto":
+                            self.control.request(
+                                "navigate", name=name, expectedIdentityId=identity, mode="stop", job=job,
+                            )
                         else:
                             self.control.request("action", name=name, action=channel, mode="stop")
                     notices.append(Event(source, "job.ended", {"bot": name, "job": channel, "reason": reason(cause),
@@ -2680,7 +2704,7 @@ class BotCommandService:
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
             owned = self._owned(status["identityId"], sender)
-            summary = self._status_reply(status, observed, lang, owned)
+            summary = self._status_reply(status, observed, lang, owned, goto_reason=self._goto_end_reason(status))
             if reserved(status["name"]):
                 summary += "\n" + tr(lang, "{name} is a reserved name; rename this Bot", name=status["name"])
             return CommandResult(True, data={"menu": "bot", "name": status["name"], "status": status,
@@ -2706,10 +2730,13 @@ class BotCommandService:
             status = control.request("status", name=command.name)
             observed = self.world.observe(status["identityId"]) if self.world else None
             owned = self._owned(status["identityId"], sender)
-            data = self.script_status(status, observed)
+            goto_reason = self._goto_end_reason(status)
+            data = self.script_status(status, observed, goto_reason=goto_reason)
             if owned is not None:
                 data.update(owner=owned["owner"], visibility=owned["visibility"])
-            return CommandResult(True, (self._status_reply(status, observed, lang, owned),), data=data)
+            return CommandResult(
+                True, (self._status_reply(status, observed, lang, owned, goto_reason=goto_reason),), data=data,
+            )
         if command.operation == "spawn":
             existing = None
             try:
@@ -2788,6 +2815,34 @@ class BotCommandService:
                 if self.jobs is not None:
                     self.jobs.started(status["name"], status["identityId"], "tp", arrived + 1)
             return say("teleported to {location}", status["name"], location=location)
+        if command.operation == "goto":
+            if self.world is None:
+                raise ValueError("Bot is not present in the world")
+            manager = getattr(self, "goto", None)
+            if manager is None:
+                raise LocalizedError("goto is unavailable because endbotd navigation orchestration is not running")
+            status = control.request("status", name=command.name)
+            if self.jobs is not None:
+                self.jobs.superseding(status["name"], "goto", lambda: status)
+            capabilities = control.request("capabilities")
+            if capabilities.get("navigation") is not True:
+                raise LocalizedError("goto requires the matching updated Endbot runtime")
+            resolved = self.world.resolve_goto(status["identityId"], command.parameters, sender)
+            result = control.request(
+                "navigate", name=command.name, expectedIdentityId=status["identityId"],
+                mode="prepare", timeoutTicks=3600,
+            )
+            job = self.input_job(result, "goto")
+            if result.get("current") is not True or type(job) is not int:
+                raise RuntimeError("navigation preparation was not acknowledged")
+            started.update(name=result["name"], identityId=result["identityId"],
+                           job={"kind": "goto", "id": job})
+            if self.jobs is not None:
+                self.jobs.started(result["name"], result["identityId"], "goto", job)
+            self._own_input(result["identityId"], "goto", result["name"], job, sender)
+            manager.start(name=result["name"], identity=result["identityId"], job=job,
+                          resolved=resolved, source=as_job(sender))
+            return say("walking; see status for the result", result["name"])
         if command.operation == "radius":
             result = control.request("radius", name=command.name, **command.parameters)
             data = {"name": result["name"], "chunkRadius": result["chunkRadius"],
@@ -3212,9 +3267,21 @@ class BotCommandService:
         """A Bot's owner name, visibility and whether it is ``sender``'s; None while ownership is not kept."""
         return None if self.ownership is None else self.ownership.shown("bots", identity, sender)
 
+    def _goto_end_reason(self, status) -> object:
+        """The last goto end reason, refined by endbotd's detailed outcome record when it has one."""
+        end = ((status.get("inputs") or {}).get("ended") or {}).get("goto")
+        if not isinstance(end, dict):
+            return None
+        detailed = end.get("reason")
+        job = end.get("job")
+        outcome = getattr(self.jobs, "outcome", None)
+        if type(job) is int and outcome is not None:
+            detailed = outcome(status.get("identityId"), "goto", job) or detailed
+        return detailed
+
     @classmethod
     def _status_reply(cls, status: dict[str, object], observed: dict[str, object] | None, lang: str = "en",
-                      owned: dict | None = None) -> str:
+                      owned: dict | None = None, goto_reason: object = None) -> str:
         """The status reply line; the Bot menu form shows the same text."""
         fields = [
             tr(lang, str(status["connectionState"])),
@@ -3230,7 +3297,7 @@ class BotCommandService:
             fields.append(f"{ERROR}{tr(lang, 'error={error}', error=status['lastError'])}{RESET}")
         if "chunkRadius" in status:
             fields.append(cls._radius_summary(status, lang))
-        timed = cls._timed_inputs_summary(status.get("inputs") or {}, lang)
+        timed = cls._timed_inputs_summary(status.get("inputs") or {}, lang, goto_reason=goto_reason)
         if timed:
             fields.append(timed)
         if status.get("mining"):
@@ -3266,8 +3333,8 @@ class BotCommandService:
         )
 
     @staticmethod
-    def _timed_inputs_summary(inputs: dict[str, object], lang: str = "en") -> str | None:
-        """Every input that is running: movement, each action, sprint and sneak, with what is left of them."""
+    def _timed_inputs_summary(inputs: dict[str, object], lang: str = "en", goto_reason: object = None) -> str | None:
+        """Every input that is running: movement, navigation, each action, sprint and sneak."""
         parts = []
         if inputs.get("movementRemainingTicks") is not None:
             parts.append(
@@ -3280,6 +3347,19 @@ class BotCommandService:
             )
         elif inputs.get("movement"):
             parts.append(f"move {inputs['movement']}")
+        navigation = inputs.get("navigation") or {}
+        if navigation:
+            phase = str(navigation.get("phase") or "")
+            if navigation.get("waypoints") and navigation.get("waypoint") is not None:
+                parts.append(tr(
+                    lang,
+                    "goto {phase} (waypoint {waypoint} of {waypoints})",
+                    phase=phase,
+                    waypoint=navigation["waypoint"],
+                    waypoints=navigation["waypoints"],
+                ))
+            else:
+                parts.append(tr(lang, "goto {phase}", phase=phase))
         for action, state in (inputs.get("actions") or {}).items():
             target = state.get("target")
             words = [action]
@@ -3296,6 +3376,15 @@ class BotCommandService:
                 words.append(tr(lang, "{ticks} ticks left", ticks=state["remainingTicks"]))
             parts.append(" ".join(words))
         parts.extend(flag for flag in ("sprint", "sneak") if inputs.get(flag))
+        ended_goto = ((inputs.get("ended") or {}).get("goto") or {})
+        end_reason = goto_reason if goto_reason is not None else ended_goto.get("reason")
+        if end_reason:
+            template = GOTO_REASONS.get(str(end_reason), str(end_reason))
+            shown = str(end_reason)
+            localized = tr(lang, template)
+            if localized != shown:
+                shown = f"{shown} ({localized})"
+            parts.append(tr(lang, "last goto: {reason}", reason=shown))
         return tr(lang, "inputs: {inputs}", inputs=", ".join(parts)) if parts else None
 
     def _look_angles(self, control, identity_id: str, name: str, parameters: dict,
@@ -3346,14 +3435,16 @@ class BotCommandService:
 
     @staticmethod
     def input_job(status, channel):
-        """The id of the job ``channel`` (move or an action) is running in a runtime status, or None."""
+        """The id of the job ``channel`` (goto, move or an action) is running in a runtime status, or None."""
         inputs = status.get("inputs") or {}
         if channel == "move":
             return inputs.get("movementJob")
+        if channel == "goto":
+            return (inputs.get("navigation") or {}).get("job")
         return ((inputs.get("actions") or {}).get(channel) or {}).get("job")
 
     @staticmethod
-    def script_status(status, observed=None):
+    def script_status(status, observed=None, goto_reason=None):
         """Stable script fields: runtime state and jobs, plus BDS observation when the Bot is in the world."""
         observed = observed or {}
         vitals = status.get("vitals") or {}
@@ -3365,6 +3456,9 @@ class BotCommandService:
         running = {channel: BotCommandService.input_job(status, channel) for channel in INPUT_JOBS}
         if active and mining.get("job") is not None:
             running["mining"] = mining["job"]
+        ended = dict(inputs.get("ended") or {})
+        if goto_reason is not None and isinstance(ended.get("goto"), dict):
+            ended["goto"] = {**ended["goto"], "reason": goto_reason}
         return {
             "name": status["name"], "identityId": status["identityId"],
             "connectionState": status["connectionState"],
@@ -3384,7 +3478,7 @@ class BotCommandService:
             # Running jobs by kind and the last end of each, for job:wait().
             "running": running,
             "teleports": inputs.get("teleports"),
-            "ended": dict(inputs.get("ended") or {}),
+            "ended": ended,
             "mining": {
                 "active": active,
                 "mode": ("continuous" if continuous else "once") if mining else None,

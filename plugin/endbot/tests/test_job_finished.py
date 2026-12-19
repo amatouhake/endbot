@@ -159,6 +159,34 @@ class JobFinishedTests(unittest.TestCase):
         self.kinds.sample_jobs()
         self.assertEqual([item["reason"] for item in self.items(finished)], ["duration elapsed", "duration elapsed"])
 
+    def test_goto_finishes_with_the_runtime_end_reason(self):
+        finished = self.watch({"job": "goto"})
+        self.kinds.started("Alice", ALICE, "goto", 7)
+        inputs = self.runtime.bots["Alice"]["inputs"]
+        inputs["navigation"] = {"job": 7, "phase": "walking"}
+        self.kinds.sample_jobs()
+        self.assertEqual(self.items(finished), [])
+        inputs.pop("navigation")
+        inputs["ended"]["goto"] = {"job": 7, "reason": "stuck"}
+        self.kinds.sample_jobs()
+        self.assertEqual(self.items(finished),
+                         [{"kind": "job.finished", "bot": "Alice", "job": "goto", "reason": "stuck"}])
+
+    def test_goto_interaction_endings_are_reported_unlike_commanded_stops(self):
+        finished = self.watch({"job": "goto"})
+        inputs = self.runtime.bots["Alice"]["inputs"]
+        for reason in ("mining started", "container opened"):
+            with self.subTest(reason=reason):
+                self.kinds.started("Alice", ALICE, "goto", 7)
+                inputs["navigation"] = {"job": 7, "phase": "walking"}
+                inputs["ended"].pop("goto", None)
+                self.kinds.sample_jobs()
+                inputs.pop("navigation")
+                inputs["ended"]["goto"] = {"job": 7, "reason": reason}
+                self.kinds.sample_jobs()
+                self.assertEqual(self.items(finished),
+                                 [{"kind": "job.finished", "bot": "Alice", "job": "goto", "reason": reason}])
+
     def test_tp_finishes_when_the_bot_has_acknowledged_the_teleport(self):
         finished = self.watch({"job": "tp"})
         result = self.run_command("Alice", "tp", "1", "64", "2")

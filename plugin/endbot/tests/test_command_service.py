@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from endbot_core.commands import UNREACHABLE_POLL_LIMIT, WAITING_NOTICE_POLLS, strip_colors
+from endbot_core.commands import ENTITY_WATCH_POLLS, UNREACHABLE_POLL_LIMIT, WAITING_NOTICE_POLLS, strip_colors
 from endbot_core.control import RuntimeControlError
 from endbot_core.i18n import LocalizedError
 from endbot_core.limits import BotLimits
@@ -111,6 +111,15 @@ class FakeWorld:
             "yaw": 0.0,
             "pitch": 20.0,
             "dimension": "Overworld",
+        }
+
+    def resolve_goto(self, identity_id, parameters, sender):
+        return {
+            "dimension": "overworld",
+            "start": [0, 64, 0],
+            "goal": [8, 64, 0],
+            "goalRadius": 1 if "target" in parameters else 0,
+            "targetKind": "player" if "target" in parameters else "coordinates",
         }
 
     def resolve_mining_batch(self, requests):
@@ -1619,6 +1628,143 @@ class MiningBatchPollTests(unittest.TestCase):
         self.assertEqual(self.service.poll_mining(lambda _: True), [])
         self.assertEqual(calls, [])
         self.assertEqual(len(self.mine_calls("continue")), len(self.names))
+
+
+class GotoControl(FakeControl):
+    def __init__(self, *, navigation=True):
+        super().__init__()
+        self.navigation = navigation
+        self.next_goto_job = 7
+
+    def request(self, operation, **parameters):
+        if operation in {"capabilities", "navigate"}:
+            self.calls.append((operation, parameters))
+        if operation == "capabilities":
+            return {"navigation": True} if self.navigation else {}
+        if operation == "navigate":
+            bot = self.bots[parameters["name"]]
+            inputs = bot.setdefault("inputs", {})
+            if parameters.get("mode") == "prepare":
+                job = self.next_goto_job
+                inputs["navigation"] = {"job": job, "phase": "preparing", "waypoint": 0, "waypoints": 0}
+                return {**bot, "connectionState": "online", "current": True}
+            job = parameters.get("job")
+            current = (inputs.get("navigation") or {}).get("job") == job
+            if current and parameters.get("mode") in {"stop", "finish"}:
+                reason = "stopped" if parameters["mode"] == "stop" else parameters["reason"]
+                inputs.setdefault("ended", {})["goto"] = {"job": job, "reason": reason}
+                inputs.pop("navigation", None)
+            return {**bot, "connectionState": "online", "current": current}
+        return super().request(operation, **parameters)
+
+
+class GotoExecutorTests(unittest.TestCase):
+    def setUp(self):
+        self.control = GotoControl()
+        self.world = FakeWorld()
+        self.service = PlainCommandService(self.control, self.world)
+        self.manager = type(
+            "GotoStarts", (), {"starts": [], "start": lambda self, **kwargs: self.starts.append(kwargs)},
+        )()
+        self.service.goto = self.manager
+        result = self.service.execute(["Alice", "spawn"])
+        self.assertTrue(result.accepted, result.message)
+        self.control.bots["Alice"].update(connectionState="online", inputs={})
+        self.identity = self.control.bots["Alice"]["identityId"]
+
+    def test_goto_prepares_the_public_job_records_it_and_starts_orchestration(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        result = self.service.execute(["Alice", "goto", "10", "64", "-2"], steve)
+        self.assertTrue(result.accepted, result.message)
+        self.assertEqual(result.message, "Endbot: Alice: walking; see status for the result")
+        self.assertEqual(result.data["job"], {"kind": "goto", "id": 7})
+        navigate = [parameters for operation, parameters in self.control.calls if operation == "navigate"]
+        self.assertEqual(len(navigate), 1)
+        self.assertEqual(navigate[0]["mode"], "prepare")
+        self.assertEqual(navigate[0]["timeoutTicks"], 3600)
+        self.assertEqual(len(self.manager.starts), 1)
+        started = self.manager.starts[0]
+        self.assertEqual((started["name"], started["identity"], started["job"]), ("Alice", self.identity, 7))
+        self.assertEqual(started["resolved"]["targetKind"], "coordinates")
+        self.assertIn((self.identity, "goto"), self.service._input_owners)
+        status = self.control.bots["Alice"]
+        self.assertEqual(self.service.input_job(status, "goto"), 7)
+        self.assertEqual(self.service.script_status(status)["running"]["goto"], 7)
+
+    def test_status_shows_a_running_goto_and_the_detailed_end_reason(self):
+        class Outcomes:
+            @staticmethod
+            def outcome(identity, kind, job):
+                return "node_limit"
+
+            @staticmethod
+            def superseding(name, kind, status):
+                return None
+
+            @staticmethod
+            def started(name, identity, kind, job):
+                return None
+
+        self.service.jobs = Outcomes()
+        self.assertTrue(self.service.execute(["Alice", "goto", "1", "64", "2"]).accepted)
+        running = self.service.execute(["Alice", "status"])
+        self.assertIn("goto preparing", running.message)
+        self.assertNotIn("waypoint", running.message)
+
+        inputs = self.control.bots["Alice"]["inputs"]
+        inputs["navigation"] = {"job": 7, "phase": "walking", "waypoint": 2, "waypoints": 5}
+        walking = self.service.execute(["Alice", "status"])
+        self.assertIn("goto walking (waypoint 2 of 5)", walking.message)
+        self.assertEqual(walking.data["running"]["goto"], 7)
+
+        inputs.pop("navigation")
+        inputs["ended"] = {"goto": {"job": 7, "reason": "no_path"}}
+        ended = self.service.execute(["Alice", "status"])
+        self.assertIn("last goto: node_limit (the walking path search grew too large)", ended.message)
+        self.assertNotIn("last goto: no_path", ended.message)
+        self.assertEqual(ended.data["ended"]["goto"], {"job": 7, "reason": "node_limit"})
+
+    def test_revoking_permission_stops_only_the_owned_goto_job(self):
+        steve = Principal("player", name="Steve", xuid="2535400000000001",
+                          player_id="0000000a-0000-4000-8000-00000000000b")
+        self.assertTrue(self.service.execute(["Alice", "goto", "1", "64", "2"], steve).accepted)
+        notices = [notice for _ in range(ENTITY_WATCH_POLLS) for notice in self.service.poll_inputs(lambda _: False)]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("goto stopped: control permission revoked", notices[0][2])
+        stops = [parameters for operation, parameters in self.control.calls
+                 if operation == "navigate" and parameters.get("mode") == "stop"]
+        self.assertEqual(stops, [
+            {"name": "Alice", "expectedIdentityId": self.identity, "mode": "stop", "job": 7},
+        ])
+        self.assertNotIn((self.identity, "goto"), self.service._input_owners)
+
+    def test_goto_to_a_player_uses_the_plugin_resolution_and_radius(self):
+        result = self.service.execute(["Alice", "goto", "Steve"])
+        self.assertTrue(result.accepted, result.message)
+        self.assertEqual(self.manager.starts[0]["resolved"]["goalRadius"], 1)
+        self.assertEqual(self.manager.starts[0]["resolved"]["targetKind"], "player")
+
+    def test_an_old_runtime_or_a_plugin_interaction_refusal_prepares_nothing(self):
+        result = self.service.execute(["Alice", "goto", "1", "64", "2"])
+        self.assertTrue(result.accepted, result.message)  # baseline in this fixture
+
+        self.control.navigation = False
+        refused = self.service.execute(["Alice", "goto", "1", "64", "2"])
+        self.assertFalse(refused.accepted)
+        self.assertIn("goto requires the matching updated Endbot runtime", refused.message)
+        self.control.navigation = True
+
+        def riding(identity_id, parameters, sender):
+            raise LocalizedError("Bot is riding; dismount before walking")
+
+        self.world.resolve_goto = riding
+        busy = self.service.execute(["Alice", "goto", "1", "64", "2"])
+        self.assertFalse(busy.accepted)
+        self.assertIn("Bot is riding; dismount before walking", busy.message)
+        prepares = [parameters for operation, parameters in self.control.calls
+                    if operation == "navigate" and parameters.get("mode") == "prepare"]
+        self.assertEqual(len(prepares), 1)  # only the baseline command
 
 
 if __name__ == "__main__":

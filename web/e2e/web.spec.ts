@@ -316,9 +316,10 @@ test("every operation in the registry is reachable from its category", async ({ 
     for (const name of await page.locator(".choices.operations button").allTextContents()) reached.add(name.trim());
     if (await page.locator(".choices.operations").count() === 0) reached.add((await categories.nth(index).textContent())!.trim().toLowerCase());
   }
-  // Look and Teleport are categories of one operation, whose panel opens by itself.
-  reached.add("tp");
-  reached.delete("teleport");
+  // Look is a category of one operation, whose panel opens by itself.
+  await page.getByRole("group", { name: "Categories" }).getByRole("button", { name: "Teleport", exact: true }).click();
+  await page.locator(".choices.operations").getByRole("button", { name: "goto", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Walk to me" })).toBeVisible();
   const registry = JSON.parse(readFileSync(resolve("../core/src/endbot_core/operations.json"), "utf-8"));
   const left = Object.keys(registry.operations).filter((name) => !reached.has(name));
   expect(left.sort()).toEqual(["help", "list", "menu", "owner", "ping"]);
@@ -454,6 +455,7 @@ test("a Bot's state is laid out, and operations ask only what the command needs"
   await tab(page, "Bots");
 
   await category("Teleport").click();
+  await operations.getByRole("button", { name: "tp", exact: true }).click();
   await expect(panel.getByRole("button", { name: "To my position" })).toBeVisible();
   await panel.getByRole("button", { name: "x y z" }).click();
   await expect(panel.getByLabel(/^dimension/).locator("option")).toHaveText(["—", "overworld", "nether", "end"]);

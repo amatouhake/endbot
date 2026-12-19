@@ -12,6 +12,11 @@ from endbot_core.control import RuntimeControlError
 from endbot_core.operations import INPUT_CHANNELS
 
 
+def _cleanup_order(items):
+    """Composite navigation first, otherwise insertion order: it must end before primitive inputs replace it."""
+    return sorted(items, key=lambda item: 0 if item[0][1] == "goto" else 1)
+
+
 class OwnedInputs:
     def __init__(self, control):
         self.control = control
@@ -39,7 +44,7 @@ class OwnedInputs:
             name = params.get("name")
             if isinstance(name, str) and name.casefold() in scope[2] and "expectedIdentityId" not in params:
                 params = {**params, "expectedIdentityId": scope[2][name.casefold()]}
-            if method in {"move", "action", "flag", "mine", "stop"} and "expectedIdentityId" not in params:
+            if method in {"move", "action", "flag", "mine", "navigate", "stop"} and "expectedIdentityId" not in params:
                 # Pin literal Bot targets too, before submitting a continuing input.
                 # This also lets a lost acknowledgement retain cleanup ownership.
                 identity = self.control.request("status", name=name)["identityId"]
@@ -124,6 +129,12 @@ class OwnedInputs:
     def _record(self, method, params, result, scope, *, uncertain=False):
         if not isinstance(result, dict):
             return
+        if (method == "navigate" and params.get("mode") == "prepare"
+                and type(((result.get("inputs") or {}).get("navigation") or {}).get("job")) is not int):
+            # Without its allocated id a prepare cannot be canceled selectively later. Do not turn cleanup
+            # into an unconditional navigation stop that can hit someone else's replacement; the runtime's
+            # bounded navigation timeout is the backstop for this rare uncertain or malformed answer.
+            return
         identity = result.get("identityId") or params.get("expectedIdentityId")
         if not identity:
             return
@@ -134,14 +145,22 @@ class OwnedInputs:
         channels = []
         if method == "move":
             channels = ["move"]
+            if not uncertain and (params.get("direction") != "stop" or params.get("job") is None):
+                # Directional movement and an unconditional stop replace navigation in the runtime. A job-bearing
+                # stop can be stale, so keep the goto record conservatively: a later stale stop is harmless.
+                self._owners.pop((identity, "goto"), None)
         elif method == "action":
             channels = [params["action"]]
         elif method == "flag":
             channels = [params["flag"]]
+        elif method == "navigate" and params.get("mode") in {"prepare", "stop", "finish"}:
+            channels = ["goto"]
+            if params.get("mode") == "prepare" and not uncertain:
+                self._owners.pop((identity, "move"), None)
         elif method == "mine" and params.get("mode") != "continue":
             channels = ["mine"]
             if params.get("mode") != "stop" and not uncertain:
-                for cleared in ("move", "attack", "use", "interact"):
+                for cleared in ("goto", "move", "attack", "use", "interact"):
                     self._owners.pop((identity, cleared), None)
         elif method in {"stop", "despawn", "reconnect", "forget", "rename"}:
             channels = list(INPUT_CHANNELS)
@@ -155,10 +174,12 @@ class OwnedInputs:
             )
             or (method == "flag" and not params.get("value"))
             or (method == "mine" and params.get("mode") == "stop")
+            or (method == "navigate" and params.get("mode") in {"stop", "finish"})
         ):
             owner = None
         if uncertain and owner is None:
             return  # An unacknowledged stop/one-shot cannot prove an earlier input ended.
+        inputs = result.get("inputs") or {}
         for channel in channels:
             if owner is None:
                 self._owners.pop((identity, channel), None)
@@ -166,7 +187,9 @@ class OwnedInputs:
                 self._owners[(identity, channel)] = (
                     owner,
                     result.get("name", params.get("name")),
-                    (result.get("mining") or {}).get("loopId"),
+                    ((inputs.get("navigation") or {}).get("job") if channel == "goto"
+                     else inputs.get("movementJob") if channel == "move"
+                     else (result.get("mining") or {}).get("loopId")),
                 )
 
     @staticmethod
@@ -175,6 +198,12 @@ class OwnedInputs:
         method = "action"
         if channel == "move":
             method, params["direction"] = "move", "stop"
+            if entry[2] is not None:
+                params["job"] = entry[2]
+        elif channel == "goto":
+            method, params["mode"] = "navigate", "stop"
+            if entry[2] is not None:
+                params["job"] = entry[2]
         elif channel == "mine":
             method, params["mode"] = "mine", "stop"
             if entry[2]:
@@ -187,7 +216,7 @@ class OwnedInputs:
 
     def cleanup(self, run_id):
         failures = []
-        for (identity, channel), entry in tuple(self._owners.items()):
+        for (identity, channel), entry in _cleanup_order(tuple(self._owners.items())):
             if entry[0] != run_id:
                 continue
             key = (identity, channel)
@@ -228,7 +257,7 @@ class OwnedInputs:
         retried = 0
         dropped = 0
         changed = False
-        for (identity, channel), entry in tuple(self._owners.items()):
+        for (identity, channel), entry in _cleanup_order(tuple(self._owners.items())):
             if retried >= limit:
                 break
             if not self._is_stopping(entry):

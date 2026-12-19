@@ -22,6 +22,7 @@ the [validation status](COMPATIBILITY.md#bot-operations).
   - [Teleport](#teleport)
   - [Chunk loading range](#chunk-loading-range)
 - [Movement and actions](#movement-and-actions)
+  - [Walking to a destination](#walking-to-a-destination)
   - [Moving, sprinting and stopping](#moving-sprinting-and-stopping)
   - [Looking](#looking)
   - [Jump, attack and use](#jump-attack-and-use)
@@ -225,7 +226,7 @@ Category names follow Minecraft's control settings. An online Bot has:
 | Button | What it holds |
 | --- | --- |
 | Stop everything | `stop` |
-| Movement | move, jump, sprint / sneak |
+| Movement | move, goto, jump, sprint / sneak |
 | Look | look |
 | Teleport | tp |
 | Gameplay | attack, use item, destroy, interact, nearby entities (**Look around...**), interact with entity, dismount |
@@ -260,6 +261,7 @@ repeats:
 - A blank optional clause is left out: a blank `for` means until stopped, a blank `count` means no limit.
 - Use item `once` opens a form because it accepts `hold`.
 - Move opens one form for `move <direction> [for <ticks>]`; a quick single tap of movement is left to the command.
+- Go to opens one form for `goto <player>` or `goto <x> <y> <z>`.
 
 Example: three charged bow shots are Use item, `interval...`, with interval 30, hold 20, count 3.
 
@@ -443,6 +445,41 @@ The range does not change the server's simulation distance, move the Bot, or gua
 ## Movement and actions
 
 Walking, looking, jumping, attacking and using items, and how long an action lasts (help page 2).
+
+### Walking to a destination
+
+Ask the Bot to walk around obstacles to a player or to fixed coordinates.
+
+```text
+/bot <name> goto <player>
+/bot <name> goto <x> <y> <z>
+```
+
+Example:
+
+```text
+/bot Alice goto me
+/bot Alice goto Steve
+/bot Alice goto 100 64 -20
+```
+
+- A player destination is where that player stands when the command is accepted; the Bot does not keep following a
+  moving player. Going to a player finishes beside them rather than inside their position.
+- Coordinate destinations use the same `~` forms as `tp`, relative to the command source. `goto me` needs a player
+  command source.
+- The walk is limited to 64 blocks horizontally and 24 vertically. The Bot walks, steps up one block and drops at
+  most three; it does not fly, dig, place blocks or use doors deliberately.
+- The destination is planned over the terrain when the command is accepted. If the Bot becomes stuck or the first
+  route proves wrong, Endbot reads the terrain again and replans at most twice.
+- Planning uses a snapshot of static blocks. It does not predict moving players, mobs, temporary obstructions or
+  doors opening; those can make the Bot stuck and consume one of the replans.
+- A riding or sneaking Bot, or one using a container, cannot start `goto`. Starting continuous mining or opening a
+  container ends the walk; `stop`, `move stop`, another `goto` or a directional `move` replaces or stops it.
+- The reply means the walk started. Its result appears as a job end: `arrived`, `no safe walking path was found`,
+  `the destination is too far to walk`, `the walking path search grew too large`, `the terrain could not be read in
+  time`, `the Bot could not make progress` or `the walk timed out`.
+- The whole job times out after three minutes, including terrain reads and replanning. Death, disconnect or a
+  dimension change ends it without resuming.
 
 ### Moving, sprinting and stopping
 
@@ -948,8 +985,8 @@ Once endbotd has started renewing the runtime's controller lease, every continui
 `jump`, `use`, `sprint` or `sneak` goes on; end it with `stop`.
 
 Like mining, every input a player started ends when that player's control permission is revoked, or when the Bot
-becomes private to someone else: `move`, `jump`, `attack`, `use`, `interact`, and `sprint` and `sneak`, which are
-turned off. This is noticed within about a second, and the player is told once per input
+becomes private to someone else: `goto`, `move`, `jump`, `attack`, `use`, `interact`, and `sprint` and `sneak`,
+which are turned off. This is noticed within about a second, and the player is told once per input
 (`move stopped: control permission revoked`). An input that someone else replaced since, or stopped, is theirs and
 goes on. The console's inputs never end this way. Endbot remembers who started an input until endbotd restarts;
 after a restart, end a revoked player's leftover inputs with `stop`.
@@ -1449,6 +1486,8 @@ Every syntax on one screen, and the limits of command autocomplete.
 
 ```text
 /bot Alice move forward|backward|left|right|stop
+/bot Alice goto <player>
+/bot Alice goto <x> <y> <z>
 /bot Alice look <yaw> <pitch>
 /bot Alice look at <x> <y> <z>
 /bot Alice look at <player>

@@ -403,7 +403,7 @@ class EventRegistryTests(unittest.TestCase):
         self.assertEqual(EVENTS["bot.offline"]["payload"], {"bot": "string", "reason": "string?"})
         self.assertEqual(EVENTS["job.finished"]["filters"],
                          {"bot": {"type": "bot"}, "job": {"type": "string", "choices": [
-                             "move", "jump", "attack", "use", "interact", "tp", "mining"]}})
+                             "move", "jump", "attack", "use", "interact", "tp", "goto", "mining"]}})
         self.assertEqual(EVENTS["job.finished"]["payload"],
                          {"bot": "string", "job": "string", "reason": "string"})
         self.assertEqual((EVENTS["server.started"]["filters"], EVENTS["server.started"]["payload"]), ({}, {}))
@@ -606,7 +606,9 @@ class RegistrySchemaTests(unittest.TestCase):
         self.types = set(self.schema["$defs"]["field"]["properties"]["type"]["enum"])
 
     def test_the_input_channels_are_the_shared_stop_list(self):
-        self.assertEqual(INPUT_CHANNELS, ("move", "jump", "attack", "use", "interact", "sprint", "sneak", "mine"))
+        self.assertEqual(
+            INPUT_CHANNELS, ("goto", "move", "jump", "attack", "use", "interact", "sprint", "sneak", "mine"),
+        )
 
     def test_the_registry_follows_its_schema(self):
         check(operations.REGISTRY, self.schema, self.schema)

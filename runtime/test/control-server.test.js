@@ -390,6 +390,26 @@ test('supply passes a job and its one click to the lifecycle', async () => {
   assert.deepEqual(calls, [['Alice', { job: 7, block, entity: undefined }]])
 })
 
+test('a movement stop passes its conditional job to the lifecycle', async t => {
+  const calls = []
+  const token = 'm'.repeat(43)
+  const lifecycle = {
+    move: (name, direction, durationTicks, job) => {
+      calls.push([name, direction, durationTicks, job])
+      return { name, connectionState: 'online' }
+    }
+  }
+  const server = new ControlServer({ token, port: 0, lifecycle })
+  await server.listen()
+  t.after(() => server.close())
+
+  const response = await request(server.port, {
+    version: 1, id: 'move', token, method: 'move', params: { name: 'Alice', direction: 'stop', job: 7 }
+  })
+  assert.equal(response.ok, true)
+  assert.deepEqual(calls, [['Alice', 'stop', undefined, 7]])
+})
+
 test('navigation capability and control dispatch reach the lifecycle without joining group input batches', async t => {
   const calls = []
   const token = 'n'.repeat(43)

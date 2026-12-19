@@ -36,6 +36,29 @@ class BotCommandServiceTests(unittest.TestCase):
             with self.subTest(table=table), self.assertRaises(ValueError):
                 BotLimits.from_config(table)
 
+    def test_goto_parses_one_player_or_three_coordinates(self):
+        self.assertEqual(
+            parse_command(["Alice", "goto", "Steve"]),
+            BotCommand("goto", "Alice", {"target": "Steve"}),
+        )
+        self.assertEqual(
+            parse_command(["Alice", "goto", "10", "64", "-2"]).parameters,
+            {"coordinates": [10.0, 64.0, -2.0]},
+        )
+        self.assertEqual(
+            parse_command(["Alice", "goto", "~", "~-1", "~2"]).parameters,
+            {"coordinates": [("relative", 0.0), ("relative", -1.0), ("relative", 2.0)]},
+        )
+        for arguments in (
+            ["goto"],
+            ["goto", "1", "64"],
+            ["goto", "1", "64", "2", "extra"],
+        ):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(
+                ValueError, r"Use goto <player> or goto <x> <y> <z>"
+            ):
+                parse_command(["Alice", *arguments])
+
     def test_timed_use_keeps_its_meaning(self):
         self.assertEqual(
             parse_command(["Alice", "use", "for", "20"]).parameters,

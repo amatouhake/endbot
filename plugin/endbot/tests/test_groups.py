@@ -27,7 +27,17 @@ class GroupControl(FakeControl):
             if profile is None or profile["identityId"] != parameters["expectedIdentityId"]:
                 raise RuntimeControlError("identity_changed", "Bot identity changed; group operation canceled")
         if operation == "capabilities":
-            return {"identityPinnedRequests": True, "groupInputBatch": True}
+            return {"identityPinnedRequests": True, "groupInputBatch": True, "navigation": True}
+        if operation == "navigate":
+            self.calls.append((operation, parameters))
+            profile = self.bots[parameters["name"]]
+            if parameters.get("mode") == "prepare":
+                job = getattr(self, "next_goto_job", 20)
+                self.next_goto_job = job + 1
+                profile.setdefault("inputs", {})["navigation"] = {
+                    "job": job, "phase": "preparing", "waypoint": 0, "waypoints": 0,
+                }
+            return {**profile, "connectionState": "online", "current": True}
         if operation == "groupInputBatch":
             self.calls.append((operation, parameters))
             results = []
@@ -620,6 +630,26 @@ class GroupServiceTests(unittest.TestCase):
             self.assertEqual([entry["params"]["expectedIdentityId"] for entry in entries],
                              list(self.store.get("miners").members))
         self.assertEqual(len(self.world.look_targets), 2)
+
+    def test_group_goto_fans_out_member_by_member_without_input_batching(self):
+        starts = []
+
+        class Manager:
+            def start(self, **kwargs):
+                starts.append(kwargs)
+
+        self.service.goto = Manager()
+        result = self.service.execute(["#miners", "goto", "10", "64", "-2"])
+        self.assertIn("accepted 2, failed 0", messages(result))
+        self.assertEqual([parameters for operation, parameters in self.control.calls
+                          if operation == "groupInputBatch"], [])
+        prepares = [parameters for operation, parameters in self.control.calls
+                    if operation == "navigate" and parameters.get("mode") == "prepare"]
+        self.assertEqual([parameters["name"] for parameters in prepares], ["Alice", "Bob"])
+        self.assertTrue(all(parameters["timeoutTicks"] == 3600 for parameters in prepares))
+        self.assertEqual([start["name"] for start in starts], ["Alice", "Bob"])
+        self.assertEqual(sorted(start["job"] for start in starts), [20, 21])
+        self.assertEqual(sorted(row["kind"] for row in result.data["jobs"]), ["goto", "goto"])
 
     def test_a_group_count_reaches_every_member(self):
         for arguments, expected in (

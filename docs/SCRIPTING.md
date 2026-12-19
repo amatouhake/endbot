@@ -522,9 +522,11 @@ local digging = bot("Alice"):destroy("stone", {count = 64}).job
 local stopped = digging:stop()               -- {ok, code, reason, results}
 ```
 
-- `move`, `jump`, `attack`, `use` and `interact` (any mode that keeps running, including `use` once with `hold`),
-  `destroy` and `tp` return a job. On a Group the job covers every member that started one.
-- A `tp` job ends with `arrived` once the Bot has acknowledged the server teleport.
+- `move`, `goto`, `jump`, `attack`, `use` and `interact` (any mode that keeps running, including `use` once with
+  `hold`), `destroy` and `tp` return a job. On a Group the job covers every member that started one.
+- A `tp` job ends with `arrived` once the Bot has acknowledged the server teleport. A `goto` job ends with `arrived`
+  only after BDS confirms the Bot at the destination; pathing failures include `no_path`, `node_limit`,
+  `read timeout`, `too_far` and `stuck`.
 - A `destroy` job waits like `waitMining`.
 
 **Every wait** takes `{timeout = ticks}` (default 1200) and returns `ok`, `code`, `reason` and, for Bot and Group waits, one row per
@@ -537,10 +539,15 @@ member with `name`, `identityId`, `ok`, `code` and `reason`.
 | Member offline | `ok=false, code="conflict", reason="offline"` |
 | Member no longer running, and its end overwritten by a later job of the same kind | `ended` |
 
+For a job that came from a Group, only the members whose ids are in the job handle count. A member whose operation
+never started is listed as `ok=true, reason="no job"` and does not make a wait or stop fail, even when that member is
+offline now.
+
 **`job:stop`.** `job:stop()` takes no options and returns the same common shape with one row per member. For a member
 whose status still shows this job running, it sends only that kind's ordinary stop: `move stop` for movement,
-`jump stop`, `attack stop`, `use stop` or `interact stop` for that action, or `destroy stop` for a destroy job. It
-never uses the Bot-wide `stop`, and the row is `ok=true, reason="stopped"` when the stop is accepted. If the job
+`jump stop`, `attack stop`, `use stop` or `interact stop` for that action, or `destroy stop` for a destroy job. A
+`goto` job is stopped through navigation control for its own job id. It never uses the Bot-wide `stop`, and the row
+is `ok=true, reason="stopped"` when the stop is accepted. If the job
 already ended, the row is `ok=true` with the job's own end reason when one is recorded, otherwise `already ended`.
 If a different job of that kind is running, nothing is stopped and the row is `ok=true, reason="replaced"`; the
 replacement is left running. An offline member is `ok=false, code="conflict", reason="offline"`. The outer `ok`,
@@ -612,7 +619,7 @@ if s.mining.active then log("still mining " .. s.mining.blocksBroken) end
 | `data.mining.blockCount` | Continuous count limit, or nil when unlimited/no job |
 | `data.mining.reason` | Nil while active; otherwise the runtime's terminal reason, or nil with no job |
 | `data.mining.target` | `{x, y, z, type}` of the block being broken while `state` is `active`, else nil |
-| `data.running` | Running input job ids by kind (`move`, `jump`, `attack`, `use`, `interact`); nil when none runs |
+| `data.running` | Running input job ids by kind (`move`, `goto`, `jump`, `attack`, `use`, `interact`); nil when none runs |
 | `data.ended` | The last end of each input kind: `{job, reason}` |
 | `data.teleports` | Server teleports the Bot has acknowledged since the runtime started |
 
@@ -831,7 +838,7 @@ Filters by kind:
 | `world.time` | optional `phase`: `day`, `sunset`, `night` or `sunrise` |
 | `player.join`, `player.leave`, `player.chat` | optional `player` |
 | `bot.online`, `bot.offline`, `bot.died` | optional `bot` |
-| `job.finished` | optional `bot`, `job` (`move`, `jump`, `attack`, `use`, `interact`, `tp` or `mining`) |
+| `job.finished` | optional `bot`, `job` (`move`, `jump`, `attack`, `use`, `interact`, `tp`, `goto` or `mining`) |
 | `server.started` | none |
 
 - `watch(kind, filter)` checks the kind, every filter name and value, the required filters, and the kind's capability
@@ -1121,6 +1128,8 @@ combinations are checked exactly as for the typed command. Methods are available
 | `:tp()` | target: player | none |
 | `:tp()` | x: coordinate, y: coordinate, z: coordinate | yaw: number, pitch: number, dimension: string, facing: player, facingX: coordinate, facingY: coordinate, facingZ: coordinate |
 | `:move()` | direction: forward / backward / left / right / stop | ticks: integer |
+| `:goto()` | target: player | none |
+| `:goto()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:look()` | yaw: number, pitch: number | none |
 | `:look()` | x: coordinate, y: coordinate, z: coordinate | none |
 | `:look()` | target: player | none |

@@ -490,6 +490,20 @@ b:destroy(vector.create(1, 64, 2), "down")`;
   }
 });
 
+test('goto typed API emits its player and coordinate overloads', async () => {
+  const events = [];
+  const source = `params{}
+local b = bot("Alice")
+b:goto("Steve")
+b:goto(10, 64, -2)`;
+  const run = startRun(source, {}, { onOperation: e => { events.push(e); return { ok: true }; } });
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(events.map(e => [e.operation, e.params]), [
+    ['goto', { target: 'Steve' }],
+    ['goto', { x: 10, y: 64, z: -2 }],
+  ]);
+});
+
 test('typed API rejects surplus options, bad types and command-string escape attempts before IPC', async () => {
   for (const call of ['bot("A"):move("forward",{raw="stop"})', 'bot("A"):look(true,0)',
     'bot("A"):tp("Player",{raw="stop"})', 'bot("A"):command("stop")']) {

@@ -13,9 +13,10 @@ if "endstone.level" not in sys.modules:
     sys.modules["endstone.level"] = level
 
 from endbot_core.i18n import LocalizedError
+from endbot_core.pathfinding import BLOCK_TOP_EPSILON, standing_cell
 
 import endstone_endbot.world as world_module
-from endstone_endbot.world import BLOCK_TOP_EPSILON, EYE_HEIGHT, EndstoneWorld, standing_cell
+from endstone_endbot.world import EYE_HEIGHT, EndstoneWorld
 
 
 class FakeLocation:

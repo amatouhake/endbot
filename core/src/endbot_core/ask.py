@@ -352,19 +352,20 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
             "type": "noul",
             # Measured against gemini-decision-2 (2026-12-19): without the imperative hint, "Alice hit the cow" read as
             # a past-tense statement (P(yes) 0.03); without the count hint, "3 times" read as several actions;
-            # without the romaji hint, "Alice kite" (come here) scored 0.08.
+            # without the romaji hint, "Alice kite" (come here) scored 0.08. Two targets or a sequence of the same
+            # kind ("mine stone and then mine dirt") must stay out: 0.01 with the "one step" wording.
             "instructions": "The input was typed by a player as a command to a Minecraft Bot, usually starting with "
                             "the Bot's name, so read 'Alice hit the cow' as the command 'Alice, hit the cow', not as "
                             "a past-tense statement. Japanese may be written in romaji, such as 'Alice kite' "
-                            "(come here) or 'tomatte' (stop). Does it ask the Bot to do exactly one of these kinds "
-                            "of action: "
-                            "stop, come, hit/attack, mine/break/collect, or give/hand over? A count, a repetition or "
-                            "an interval (3 times, every 2 seconds) is still one kind of action.",
+                            "(come here) or 'tomatte' (stop). Does it ask the Bot to do exactly one step, using one "
+                            "of these kinds of action: stop, come, hit/attack, mine/break/collect, or give/hand over? "
+                            "A count, a repetition or an interval on one target (3 times, every 2 seconds) is still "
+                            "one step; two targets or a sequence (mine stone and then dirt) are separate steps.",
             "criteria": {
-                "true_description": "One kind of Bot action from that list, with or without a count or interval, "
+                "true_description": "One step of one kind from that list, with or without a count or interval, "
                                     "even if details are uncertain.",
-                "false_description": "Conversation, a question, a different kind of action, or two different kinds "
-                                     "of action.",
+                "false_description": "Conversation, a question, a different kind of action, or two or more steps, "
+                                     "even of the same kind.",
             },
         },
         "skill": _choice(

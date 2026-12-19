@@ -95,7 +95,7 @@ them, so a managed instance runs with these defaults. Only a developer who runs 
 | `slice-ms` | 100 | Cooperative VM deadline between yields |
 | `interrupt-budget` | 1000000 | Safepoint callbacks per VM slice between yields, not exact instructions |
 | `operations-per-second` | 20 | Sliding one-second limit on host operations; an operation over it waits for a free slot |
-| `max-script-bytes` | 32768 | UTF-8 source limit on save and run; at most 65536 (the protocol bound) |
+| `max-script-bytes` | 32768 | UTF-8 source limit on save and run for player-written and file scripts; built-in scripts are not counted against it. At most 65536 (the protocol bound) |
 | `max-scripts` | 64 | Stored-script creation limit |
 | `memory-bytes` | 33554432 (32 MiB) | VM allocator bound, at least 1 MiB. Excludes compiler and process allocations, which `process-memory-bytes` covers |
 

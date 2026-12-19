@@ -179,6 +179,14 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(extracted.mentioned_bots, ("Kai",))
         self.assertEqual(extracted.bot, "Kai")
 
+    def test_a_bot_name_after_a_number_stays_the_bot_and_the_number_loses_the_unit(self):
+        extracted = ask.extract("mine dirt 5 Fun", ["Fun", "Alice"])
+        self.assertEqual(extracted.bot, "Fun")
+        self.assertEqual([(n.value, n.unit, n.role) for n in extracted.numbers], [(5, None, None)])
+        attached = ask.extract("Alice mine dirt 5fun", ["Fun", "Alice"])
+        self.assertEqual(attached.bot, "Alice")
+        self.assertEqual([(n.value, n.unit, n.role) for n in attached.numbers], [(5, "fun", "every")])
+
     def test_a_romaji_unit_spelled_like_another_bot_is_not_a_mention(self):
         extracted = ask.extract("Alice tsuchi wo 5 ko hotte", ["Ko", "Alice"])
         self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
@@ -582,6 +590,23 @@ class CandidateAndSafetyTests(unittest.TestCase):
         self.assertEqual([plan.bot for plan in result.plans], ["A", "B", "C"])
         self.assertEqual([plan.step for plan in result.plans], ["come", "come", "come"])
         self.assertEqual(result.confidence, 0.4)
+
+    def test_catch_alls_do_not_use_up_bot_alternative_slots(self):
+        extracted = ask.extract("come here", ["Alice", "Bob", "Cara"])
+        questions = ask.first_questions(extracted, ["Alice", "Bob", "Cara"])
+        first = response({
+            "scope": noul(0.99),
+            "skill": choice(questions.questions["skill"], "come", 0.98),
+            "bot": {
+                "type": "choice",
+                "choice": "b01",
+                "probabilities": {"b01": 0.41, "unnamed": 0.29, "b02": 0.17, "b03": 0.12, "other": 0.01},
+                "confidence": 0.41,
+            },
+        })
+        result = ask.interpret(extracted, first, None, threshold=0.8)
+        self.assertIsInstance(result, ask.Candidates)
+        self.assertEqual([plan.bot for plan in result.plans], ["Alice", "Bob", "Cara"])
 
     def test_a_low_confidence_listed_bot_does_not_hide_better_skill_alternatives(self):
         bots = ["Alice", "Bob"]

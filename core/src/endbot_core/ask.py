@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from endbot_core.tool_table import BLOCKS
@@ -349,13 +349,34 @@ def extract(sentence: str, bots: Sequence[str]) -> Extracted:
     mention_cells = [(start, end) for start, end, _ in mentions]
     numbers = () if refusal == "decimal_number" else tuple(
         number for number in _numbers(capped) if not _overlaps(*number.digit_span, mention_cells))
-    # "Kai zombie wo 3 kai nagutte": the unit `kai` is not a second mention of the Bot Kai.
-    unit_cells = [(number.digit_span[1], number.end) for number in numbers]
-    mentions = tuple(mention for mention in mentions if not _overlaps(mention[0], mention[1], unit_cells))
+    numbers, mentions = _settle_unit_mentions(numbers, mentions)
     mentioned = tuple(dict.fromkeys(name for _, _, name in mentions))
     fixed = mentioned[0] if len(mentioned) == 1 else None
     literals = _literal_words(capped, bot_tuple, mentions, numbers)
     return Extracted(capped, bot_tuple, numbers, mentioned, fixed, literals, refusal)
+
+
+def _settle_unit_mentions(numbers: tuple[NumberMention, ...], mentions: Sequence[tuple[int, int, str]]):
+    """Decide each word that is both a unit and a Bot name.
+
+    When the sentence names a Bot somewhere else ("Kai zombie wo 3 kai nagutte", or "Alice ... 5 ko" with a Bot
+    named Ko), the word stays the unit and is not a mention. When it is the only Bot name ("mine dirt 5 Fun"), it
+    stays the Bot and the number loses the unit: the model then assigns its role, instead of a Bot name silently
+    turning 5 into an interval of 5 minutes.
+    """
+    kept_numbers = []
+    unit_cells = []
+    for number in numbers:
+        cell = (number.digit_span[1], number.end)
+        overlapping = [mention for mention in mentions if _overlaps(mention[0], mention[1], [cell])]
+        bot_named_elsewhere = any(not _overlaps(other[0], other[1], [cell]) for other in mentions)
+        if overlapping and not bot_named_elsewhere:
+            kept_numbers.append(replace(number, unit=None, role=None, multiplier=1, end=number.digit_span[1]))
+        else:
+            kept_numbers.append(number)
+            unit_cells.append(cell)
+    kept_mentions = tuple(mention for mention in mentions if not _overlaps(mention[0], mention[1], unit_cells))
+    return tuple(kept_numbers), kept_mentions
 
 
 def _choice(instructions: str, criteria: Mapping[str, str]) -> dict[str, Any]:
@@ -852,11 +873,11 @@ def interpret(extracted: Extracted, first_answers: AnswerInput, second_answers: 
     seen = {(best.bot, best.skill, best.target, best.count, best.every, best.step)}
     if answer.kind == "choice":
         ranked = sorted(answer.probabilities, key=lambda item: (-item[1], item[0]))
-        for option, _ in ranked[1:3]:
+        # Drop the catch-alls and the chosen option before taking two, so they never use up a slot.
+        alternatives = [option for option, _ in ranked if option not in {"other", "unnamed", answer.choice}]
+        for option in alternatives[:2]:
             if len(plans) >= 3:
                 break
-            if option in {"other", "unnamed"} or option == answer.choice:
-                continue
             if least == "skill" and option in TARGET_SKILLS and option != best.skill:
                 continue
             # hit and give candidates were read from the chosen Bot (its surroundings, its inventory); another

@@ -110,6 +110,114 @@ class ExtractionTests(unittest.TestCase):
                 read = sum(len(str(abs(number.value))) for number in extracted.numbers)
                 self.assertTrue(extracted.refusal == "decimal_number" or read == digits, extracted)
 
+    def test_spelled_out_counts_are_read_like_digits(self):
+        cases = (
+            ("Alice tuti wo goko hotte", ((5, "ko", "count", 1),), ("goko",)),
+            ("Alice 土を五個掘って", ((5, "個", "count", 1),), ("五",)),
+            ("Alice 牛を二十五回殴って", ((25, "回", "count", 1),), ("二十五",)),
+            ("Alice mine five dirt", ((5, None, None, 1),), ("five",)),
+            ("Alice hit the cow twice", ((2, None, "count", 1),), ("twice",)),
+            ("Alice hit cow three times every two seconds",
+             ((3, "times", "count", 1), (2, "seconds", "every", 20)), ("three", "two")),
+            ("Alice nibyou oki ni sankai nagutte",
+             ((2, "byou", "every", 20), (3, "kai", "count", 1)), ("nibyou", "sankai")),
+            ("Alice 十秒ごとに三回殴って",
+             ((10, "秒", "every", 20), (3, "回", "count", 1)), ("十", "三")),
+        )
+        for sentence, expected, surfaces in cases:
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                actual = [(number.value, number.unit, number.role, number.multiplier)
+                          for number in extracted.numbers]
+                self.assertEqual(actual, list(expected))
+                for number, surface in zip(extracted.numbers, surfaces, strict=True):
+                    self.assertEqual(number.position, sentence.index(surface))
+                    self.assertLessEqual(number.end, len(sentence))
+
+    def test_spelled_out_number_lookalikes_are_not_read(self):
+        for sentence in ("Alice 一緒に来て", "Alice one of the cows", "Alice ni kite", "Alice go", "Alice san",
+                         "Alice 十分掘って", "Alice 一度来て", "Alice 千年", "Alice 百科", "Alice 一万回",
+                         "Alice 二万五千回", "Alice one thousand cows", "Alice one thousand two hundred cows",
+                         "Alice two hundred thousand cows", "Alice eleven hundred cows",
+                         "Alice twenty five hundred cows", "Alice ni  byou hotte"):
+            with self.subTest(sentence=sentence):
+                self.assertEqual(ask.extract(sentence, ["Alice"]).numbers, ())
+
+    def test_kanji_numerals_use_the_positional_reading(self):
+        cases = (
+            ("〇", 0), ("十", 10), ("十五", 15), ("二十", 20), ("二十五", 25), ("百", 100),
+            ("三百五", 305), ("千二百", 1200), ("九千九百九十九", 9999),
+        )
+        for surface, value in cases:
+            sentence = f"Alice {surface}回殴って"
+            with self.subTest(surface=surface):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                                 [(value, "回", "count")])
+
+    def test_kanji_tsu_counters_and_the_juubun_exception(self):
+        for surface, value in (("一つ", 1), ("二つ", 2), ("九つ", 9)):
+            with self.subTest(surface=surface):
+                extracted = ask.extract(f"Alice {surface}拾って", ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                                 [(value, "つ", "count")])
+        digit_equivalent = ask.extract("Alice 3つ拾って", ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role) for number in digit_equivalent.numbers],
+                         [(3, "つ", "count")])
+        sentence = "Alice 十分おきに三回殴って"
+        extracted = ask.extract(sentence, ["Alice"])
+        self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                          for number in extracted.numbers],
+                         [(10, "分", "every", 1200), (3, "回", "count", 1)])
+        self.assertEqual(extracted.numbers[0].end, sentence.index("おきに") + len("おきに"))
+
+    def test_english_number_words_include_compounds_and_hundreds(self):
+        cases = (
+            ("twenty-five", 25), ("twenty five", 25), ("Twenty Five", 25), ("a hundred", 100),
+            ("one hundred", 100), ("two hundred fifty", 250), ("two hundred and fifty", 250),
+            ("nine hundred ninety-nine", 999), ("zero", 0),
+        )
+        for phrase, value in cases:
+            sentence = f"Alice hit cow {phrase} times"
+            with self.subTest(phrase=phrase):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                                 [(value, "times", "count")])
+                number = extracted.numbers[0]
+                self.assertEqual(sentence[number.position:number.digit_span[1]], phrase)
+
+    def test_bare_one_is_conservative_but_not_always_skipped(self):
+        for sentence in ("Alice mine one dirt", "Alice hit one cow", "Alice mine one"):
+            with self.subTest(sentence=sentence):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                                 [(1, None, None)])
+
+    def test_romaji_numbers_include_compounds_sound_changes_and_one_space(self):
+        cases = (
+            ("nijuugoko", 25, "ko", "count", 1), ("hyakuko", 100, "ko", "count", 1),
+            ("hyakunijuugoko", 125, "ko", "count", 1), ("ippon", 1, "pon", "count", 1),
+            ("roppiki", 6, "piki", "count", 1), ("happiki", 8, "piki", "count", 1),
+            ("jippiki", 10, "piki", "count", 1), ("shichikai", 7, "kai", "count", 1),
+            ("juurokko", 16, "ko", "count", 1), ("hyakujukkai", 110, "kai", "count", 1),
+            ("ni byou", 2, "byou", "every", 20),
+        )
+        for surface, value, unit, role, multiplier in cases:
+            sentence = f"Alice {surface} hotte"
+            with self.subTest(surface=surface):
+                extracted = ask.extract(sentence, ["Alice"])
+                self.assertEqual([(number.value, number.unit, number.role, number.multiplier)
+                                  for number in extracted.numbers], [(value, unit, role, multiplier)])
+
+    def test_spelled_numbers_use_the_bot_overlap_and_unit_ambiguity_pipeline(self):
+        mentioned = ask.extract("Five come", ["Five"])
+        self.assertEqual(mentioned.bot, "Five")
+        self.assertEqual(mentioned.numbers, ())
+        extracted = ask.extract("mine dirt go ko", ["Ko", "Alice"])
+        self.assertEqual(extracted.mentioned_bots, ())
+        self.assertEqual([(number.value, number.unit, number.role) for number in extracted.numbers],
+                         [(5, "ko", None)])
+
     def test_casefolded_unicode_does_not_shift_ascii_bot_positions(self):
         sentence = "Grüße, es ist groß, heiß und süß, Bob"
         extracted = ask.extract(sentence, ["Bob"])

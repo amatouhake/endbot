@@ -389,3 +389,36 @@ test('supply passes a job and its one click to the lifecycle', async () => {
   assert.equal(response.result.current, true)
   assert.deepEqual(calls, [['Alice', { job: 7, block, entity: undefined }]])
 })
+
+test('navigation capability and control dispatch reach the lifecycle without joining group input batches', async t => {
+  const calls = []
+  const token = 'n'.repeat(43)
+  const lifecycle = {
+    identityOf: name => name,
+    navigate: (name, params) => { calls.push([name, params]); return { name, current: true } },
+    stop: name => ({ name, connectionState: 'online' })
+  }
+  const server = new ControlServer({ token, port: 0, lifecycle })
+  await server.listen()
+  t.after(() => server.close())
+
+  const capabilities = await request(server.port, { version: 1, id: 'caps', token, method: 'capabilities' })
+  assert.equal(capabilities.result.navigation, true)
+  const params = { name: 'Alice', expectedIdentityId: 'Alice', mode: 'prepare', timeoutTicks: 3600 }
+  const staleIdentity = await request(server.port, { version: 1, id: 'stale-nav', token, method: 'navigate', params: {
+    ...params, expectedIdentityId: 'replacement'
+  } })
+  assert.equal(staleIdentity.ok, false)
+  assert.equal(staleIdentity.error.code, 'identity_changed')
+  assert.equal(calls.length, 0)
+  const response = await request(server.port, { version: 1, id: 'nav', token, method: 'navigate', params })
+  assert.equal(response.ok, true)
+  assert.equal(response.result.current, true)
+  assert.deepEqual(calls, [['Alice', params]])
+
+  const batch = await request(server.port, { version: 1, id: 'batch', token, method: 'groupInputBatch', params: {
+    requests: [{ method: 'navigate', params }]
+  } })
+  assert.equal(batch.ok, false)
+  assert.equal(calls.length, 1)
+})

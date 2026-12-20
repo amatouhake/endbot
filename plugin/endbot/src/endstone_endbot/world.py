@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from uuid import UUID
 
 from endbot_core import areas
@@ -963,27 +964,34 @@ class EndstoneWorld:
                 radius = min(BLOCKS_RANGE, math.ceil(max(math.dist(feet, corner) for corner in corners) + 1))
         return self._find(location, block_type, radius, limit, area)
 
-    def _find(self, location, block_type: str, radius: int, limit: int, area: dict | None,
-              block_types: tuple[str, ...] | None = None) -> list[dict]:
+    def _scan_candidates(self, location, radius: int, limit: int | None, area: dict | None,
+                         wanted: Callable[[str], bool]) -> list[dict]:
+        """Exposed cells accepted by ``wanted`` under the shared feet-to-centre candidate filter."""
         dimension = location.dimension
-        wanted = block_types or (block_type,)
         low, high = DIMENSION_HEIGHTS.get(dimension.name, (-64, 319))
         feet = self._coordinates(location)
         origin = [math.floor(value) for value in feet]
         found = []
         # Nearest cells first; stop once no farther cell can beat the limit-th match.
         for cell_distance, dx, dy, dz in _search_offsets(radius):
-            if len(found) >= limit and cell_distance - CELL_SLACK > found[limit - 1]["exact"]:
+            if limit is not None and len(found) >= limit and cell_distance - CELL_SLACK > found[limit - 1]["exact"]:
                 break
             x, y, z = origin[0] + dx, origin[1] + dy, origin[2] + dz
             if not low <= y <= high or not areas.contains(area, (x, y, z)):
                 continue
-            if str(dimension.get_block_at(x, y, z).type) not in wanted:
+            if not wanted(str(dimension.get_block_at(x, y, z).type)):
                 continue
             distance = math.dist(feet, (x + 0.5, y + 0.5, z + 0.5))
             if distance <= radius and _exposed(dimension, x, y, z):
                 found.append({"x": x, "y": y, "z": z, "distance": round(distance, 1), "exact": distance})
                 found.sort(key=lambda entry: entry["exact"])
+        return found
+
+    def _find(self, location, block_type: str, radius: int, limit: int, area: dict | None,
+              block_types: tuple[str, ...] | None = None) -> list[dict]:
+        wanted = block_types or (block_type,)
+        found = self._scan_candidates(location, radius, limit, area, wanted.__contains__)
+        dimension = location.dimension
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         return [{**{key: value for key, value in entry.items() if key != "exact"},
                  "reachable": self._reach(dimension, eye, [entry["x"], entry["y"], entry["z"]])["reachable"]}
@@ -992,34 +1000,32 @@ class EndstoneWorld:
     def visible_block_types(self, identity_id: str, limit: int = SEARCH_LIMIT_MAX) -> list[str]:
         """Mineable block types the Bot can target where it stands, nearest first and without coordinates.
 
-        This is the typed ``destroy`` target search generalised to every type: the scan is the
-        targeting reach, and a type is listed only when the same reach/line-of-sight rule accepts
-        its nearest exposed occurrence. Air, liquids and unbreakable blocks are not mining targets.
+        This is the typed ``destroy`` target search generalised to every type: candidates come from the
+        same scan as ``find_blocks``/``reachable_block``, and a type is listed only when the same
+        reach/line-of-sight rule accepts one occurrence. Air, liquids and unbreakable blocks are out.
         """
         bot = self._bot(identity_id)
         if type(limit) is not int or not 1 <= limit <= SEARCH_LIMIT_MAX:
             raise ValueError(f"limit must be 1-{SEARCH_LIMIT_MAX}")
         location = bot.location
         dimension = location.dimension
+
+        def mineable(block_type: str) -> bool:
+            return block_type not in NON_MINING_TARGETS and block_type not in UNBREAKABLE
+
+        entries = self._scan_candidates(location, math.ceil(REACH) + 1, None, None, mineable)
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
-        origin = [math.floor(value) for value in self._coordinates(location)]
-        low, high = DIMENSION_HEIGHTS.get(dimension.name, (-64, 319))
         found = []
         seen = set()
-        for _distance, dx, dy, dz in _search_offsets(math.ceil(REACH) + 1):
+        for entry in entries:
+            cell = [entry["x"], entry["y"], entry["z"]]
+            block_type = str(dimension.get_block_at(*cell).type)
+            if block_type in seen or not self._reach(dimension, eye, cell)["reachable"]:
+                continue
+            seen.add(block_type)
+            found.append(block_type)
             if len(found) >= limit:
                 break
-            x, y, z = origin[0] + dx, origin[1] + dy, origin[2] + dz
-            if not low <= y <= high:
-                continue
-            block_type = str(dimension.get_block_at(x, y, z).type)
-            if block_type in seen or block_type in NON_MINING_TARGETS or block_type in UNBREAKABLE:
-                continue
-            if not _exposed(dimension, x, y, z):
-                continue
-            if self._reach(dimension, eye, [x, y, z])["reachable"]:
-                seen.add(block_type)
-                found.append(block_type)
         return found
 
     def resolve_dismount(self, identity_id: str, vehicle_runtime_id: str | None) -> dict[str, float] | None:

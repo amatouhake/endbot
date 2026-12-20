@@ -178,6 +178,16 @@ class WorldTests(unittest.TestCase):
         })
         self.assertEqual(self.world.visible_block_types(identity), ["minecraft:stone"])
 
+    def test_visible_block_types_use_the_reachable_block_feet_to_centre_candidate_filter(self):
+        identity = str(self.alice.unique_id)
+        self.alice.location.x = 0.5
+        self.alice.location.z = 0.5
+        self.mining_blocks({(0, 71, 0): "crafting_table"})
+        self.assertEqual(self.world.visible_block_types(identity), [])
+        self.server.create_block_data = lambda _block_type: SimpleNamespace()
+        with self.assertRaises(LocalizedError):
+            self.world.reachable_block(identity, "minecraft:crafting_table", 6.0)
+
     def test_the_time_of_day_is_the_level_time_modulo_24000_with_its_phase(self):
         # #306 Q-C10 a: the fields a world.time occurrence carries.
         for level_time, expected in ((0, {"time": 0, "phase": "day"}), (12500, {"time": 12500, "phase": "sunset"}),

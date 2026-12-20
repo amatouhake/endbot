@@ -12,7 +12,7 @@ import shlex
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 from endbot_core import ask, ask_llm
@@ -145,16 +145,33 @@ def _chain_command(bot: str, steps: list[str]) -> str:
 
 
 def _unknown_vocative(extracted: ask.Extracted) -> str | None:
-    """A capitalized leading Bot name followed by a request word, when it is not a visible Bot."""
+    """A capitalized leading Bot name explicitly punctuated as a vocative, when it is not a visible Bot."""
     if extracted.mentioned_bots:
         return None
-    match = re.match(r"\s*([A-Z][A-Za-z0-9_]{1,15})\s*[,:]?\s+([A-Za-z]+)", extracted.sentence)
+    match = re.match(r"\s*([A-Z][A-Za-z0-9_]{1,15})\s*[,:]\s*([A-Za-z]+)", extracted.sentence)
     if match is None:
         return None
     name, following = match.group(1), match.group(2).lower()
     if name.lower() in REQUEST_WORDS or following not in REQUEST_WORDS:
         return None
     return name
+
+
+def _leading_bot_name(sentence: str, names: Sequence[str]) -> str | None:
+    """The visible Bot named as the sentence's leading vocative, if one is."""
+    text = sentence.lstrip()
+    for name in sorted((name for name in names if name), key=len, reverse=True):
+        if name.isascii():
+            if text[:len(name)].casefold() != name.casefold():
+                continue
+        elif not text.startswith(name):
+            continue
+        rest = text[len(name):]
+        if name.isascii() and rest and rest[0].isascii() and (rest[0].isalnum() or rest[0] == "_"):
+            continue
+        if not rest or rest[0].isspace() or rest[0] in ",:、，" or rest.startswith(("に", "は", "が")):
+            return name
+    return None
 
 
 class WorldReadError(RuntimeError):
@@ -590,10 +607,12 @@ class AskService:
         chosen = extracted.bot
         if chosen is None and _unknown_vocative(extracted) is not None:
             return ask.Refusal("unknown_bot")
-        if chosen is None:
-            if len(names) == 1:
+        if len(names) == 1:
+            if chosen is None:
                 chosen = names[0]
-            else:
+        else:
+            chosen = _leading_bot_name(extracted.sentence, names)
+            if chosen is None:
                 return ask.Refusal("no_bot")
 
         folded = chosen.casefold()

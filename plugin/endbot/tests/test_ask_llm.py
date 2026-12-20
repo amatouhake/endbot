@@ -55,6 +55,7 @@ class ContextTests(unittest.TestCase):
         text = prompt_text(context, "make light")
         self.assertIn("## Step language", text)
         self.assertIn("make <item> [count]", text)
+        self.assertIn("write it as minecraft:chest / minecraft:barrel", text)
         self.assertLess(text.index("## Context"), text.index("## Request"))
         encoded = text.split("## Context\n", 1)[1].split("\n\n## Request", 1)[0]
         self.assertEqual(json.loads(encoded), context)

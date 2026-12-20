@@ -273,11 +273,19 @@ class AskServiceLlmTests(unittest.TestCase):
         self.assertEqual(harness.runs, [])
         self.assertIn("outcome=done", harness.logs[-1][1])
 
+    def test_a_namespaced_chest_is_an_item_through_the_planner_path(self):
+        harness = self.harness(llm=FakeLlm(answer_steps("give minecraft:chest 1")))
+        harness.world.slots.append({"slot": "3", "name": "minecraft:chest", "count": 1})
+        self.assertTrue(harness.service.submit("give me one chest", harness.principal))
+        self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+        self.assertEqual(harness.runs, [(["run", "chain", 'Alice "give minecraft:chest 1"'], harness.principal)])
+        self.assertTrue(harness.finish())
+
     def test_several_bots_need_a_name_and_an_unknown_vocative_is_refused_before_the_llm(self):
         bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
         for sentence, reason in (
             ("come here", REFUSAL_LINES["no_bot"].format(bots="Alice, Bob")),
-            ("Goldie come here", REFUSAL_LINES["unknown_bot"].format(bots="Alice, Bob")),
+            ("Goldie, come here", REFUSAL_LINES["unknown_bot"].format(bots="Alice, Bob")),
         ):
             with self.subTest(sentence=sentence):
                 harness = self.harness(bots=bots)
@@ -286,6 +294,38 @@ class AskServiceLlmTests(unittest.TestCase):
                 self.assertEqual(harness.last_chat(), quoted_chat(sentence, reason))
                 self.assertEqual(harness.llm.calls, [])
                 self.assertEqual(harness.runs, [])
+
+    def test_a_leading_visible_vocative_selects_among_several_bots(self):
+        bots = [bot_profile("Alice"), bot_profile("Bob", IDENTITY2)]
+        for sentence in ("Alice, come", "Aliceに砂を掘らせて"):
+            with self.subTest(sentence=sentence):
+                harness = self.harness(bots=bots)
+                self.assertTrue(harness.service.submit(sentence, harness.principal))
+                self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+                self.assertEqual(harness.runs, [(["run", "chain", 'Alice "come"'], harness.principal)])
+                self.assertEqual(len(harness.llm.calls), 1)
+                self.assertTrue(harness.finish())
+
+    def test_a_bot_name_that_is_only_an_item_word_does_not_select_among_several_bots(self):
+        bots = [bot_profile("Alice"), bot_profile("Apple", IDENTITY2)]
+        sentence = "Put an apple into the chest"
+        harness = self.harness(bots=bots)
+        self.assertTrue(harness.service.submit(sentence, harness.principal))
+        self.assertTrue(harness.finish())
+        reason = REFUSAL_LINES["no_bot"].format(bots="Alice, Apple")
+        self.assertEqual(harness.last_chat(), quoted_chat(sentence, reason))
+        self.assertEqual(harness.llm.calls, [])
+        self.assertEqual(harness.runs, [])
+
+    def test_leading_adverbs_are_not_unknown_bot_names_with_one_bot(self):
+        for sentence in ("Now come here", "First walk right, then come back"):
+            with self.subTest(sentence=sentence):
+                harness = self.harness()
+                self.assertTrue(harness.service.submit(sentence, harness.principal))
+                self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+                self.assertEqual(harness.runs, [(["run", "chain", 'Alice "come"'], harness.principal)])
+                self.assertEqual(len(harness.llm.calls), 1)
+                self.assertTrue(harness.finish())
 
     def test_chain_command_quoting_round_trips_a_spaced_bot_name_and_joined_steps(self):
         command = _chain_command('A "Bot" Name', ["walk right 30", "come"])

@@ -41,6 +41,7 @@ forever steps and hit without a count never end, so they must be last. 1分 / 1 
 - Cannot: place or build blocks, go to coordinates or named places, react to future events ("when you are hungry"),
   affect the server or other players, or create items from nothing. Refuse those briefly. Unclear: ask one question.
 - If the player wants something the Bot already carries, give it; do not make it again.
+- When an item id is chest or barrel in give/drop/hold/put/take, write it as minecraft:chest / minecraft:barrel.
 ## Examples (context differs)
 砂を8個掘って持ってきて → {"steps": ["mine sand 8", "give sand 8"], "note": "砂を8個掘って渡します。"}
 30秒右に歩いてからこっち来て → {"steps": ["walk right 30", "come"], "note": "30秒右に歩いてから行きます。"}

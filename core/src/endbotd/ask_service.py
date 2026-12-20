@@ -169,7 +169,7 @@ def _leading_bot_name(sentence: str, names: Sequence[str]) -> str | None:
         rest = text[len(name):]
         if name.isascii() and rest and rest[0].isascii() and (rest[0].isalnum() or rest[0] == "_"):
             continue
-        if not rest or rest[0].isspace() or rest[0] in ",:、，" or rest.startswith(("に", "は", "が")):
+        if not rest or rest[0].isspace() or rest[0] in ",:、，：" or rest.startswith(("に", "は", "が")):
             return name
     return None
 

@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md c799086e8182797bad6aab6dbe067c3525e43b3b -->
+<!-- source: docs/COMMANDS.md c28e4c818bcabc4bcf4168a4e8dad80d701089ee -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -32,6 +32,7 @@
   - [swap と hold](#swap-and-hold)
   - [アイテムを落とす](#dropping-items)
   - [コンテナ](#containers)
+  - [レシピ](#recipes)
   - [クラフト](#crafting)
 - [ブロックとエンティティ](#blocks-and-entities)
   - [対象: 照準、座標、ブロックの種類、`@` のエンティティ](#targets-crosshair-coordinates-block-types-and--entities)
@@ -231,7 +232,7 @@ Bot についての返事は、エラーや書き方の誤りも含めて、す�
 | 向きを変える (look) | look |
 | テレポート | tp |
 | ゲームプレイ | 攻撃、アイテムを使う、ブロックを壊す、ブロックを操作、近くのエンティティ (**周囲を確認...**)、エンティティを操作、降りる |
-| インベントリ | 持ち物を表示、hotbar、hold、swap、drop、コンテナ、クラフト |
+| インベントリ | 持ち物を表示、レシピ、hotbar、hold、swap、drop、コンテナ、クラフト |
 | Bot | resume / spawn、reconnect、確認つきの despawn、radius と状態 |
 
 - オフラインの Bot では、resume / spawn、radius、Bot の設定の分類が使えます。
@@ -758,6 +759,36 @@ Bot の持ち物と、手に持っているスロットを確かめます。
 - フォームでは、**インベントリ... / コンテナ...** に 3 つともあります。
 - グループでは、`container` は[問い合わせ](#queries)で、`take` と `put` はメンバーが 1 人ずつ順に実行します。それぞれが動かした個数は `/botgroup result #group` で見られます。
 
+<a id="recipes"></a>
+### レシピ
+
+アイテムの作り方を、実際にはクラフトも精錬もせずに調べます。
+
+```text
+/bot <name> recipe <item>
+```
+
+例:
+
+```text
+/bot Alice recipe iron_pickaxe
+/bot Alice recipe iron_ingot
+```
+
+返事はレシピごとに 1 行です:
+
+```text
+Endbot: Alice: iron_pickaxe: 3 iron_ingot + 2 stick (作業台) -> 1
+Endbot: Alice: raw_iron を furnace で精錬 -> iron_ingot 1 個
+```
+
+- アイテムは正確な ID で、`iron_pickaxe` でも `minecraft:iron_pickaxe` でも指定できます。大文字と小文字は区別しません。
+- クラフトの行では、矢印の後ろが 1 回にできる個数です。`(table)` は Bot 自身の 2x2 のマスに入らないレシピで、`craft` には作業台が必要です。日本語の返事では `(作業台)` と表示します。
+- かまど、溶鉱炉、燻製器の行は、材料とできる個数を示します。タグの材料は `any planks` や `any logs` のように表示し、スクリプトにはそれに合うアイテム名も返します。
+- レシピは Bot が参加したときに BDS から届いたもので、`craft` が実際に使えるクラフトレシピに限ります。使えるレシピのないアイテムには `<item>: レシピはありません` と返します。
+- ログイン後に BDS からレシピが届くまでは `blocked` です。それ以降は読むだけなので、アイテムは動かず、ウィンドウは開かず、Bot は実行中のことを止めません。
+- フォームでは、**インベントリ... / レシピ...** でアイテムを指定します。グループでは、`recipe` は[問い合わせ](#queries)です。
+
 <a id="crafting"></a>
 ### クラフト
 
@@ -1208,7 +1239,7 @@ Bot の近くに何があるかを調べます。どれも BDS を読むだけ�
 <a id="queries"></a>
 #### 問い合わせ
 
-`/bot #miners status`、`inventory`、`hotbar`、`container`、`radius` は、各メンバーの結果を `#group[index]` と Bot の名前を付けて表示します。
+`/bot #miners status`、`inventory`、`recipe`、`hotbar`、`container`、`radius` は、各メンバーの結果を `#group[index]` と Bot の名前を付けて表示します。
 
 - 失敗はそのメンバーの行に入り、残りのメンバーも引き続き問い合わせます。
 - 番号付きの問い合わせも同じです。
@@ -1333,6 +1364,7 @@ Luau のスクリプトを実行し、イベントで始めます。スクリプ
 /bot Alice sprint on|off
 /bot Alice sneak on|off
 /bot Alice inventory
+/bot Alice recipe <item>
 /bot Alice hotbar
 /bot Alice hotbar <1-9>
 /bot Alice swap <a> <b>

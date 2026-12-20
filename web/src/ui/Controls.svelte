@@ -28,7 +28,7 @@
     { key: "catLook", operations: ["look"] },
     { key: "catTp", operations: ["tp", "goto"] },
     { key: "catAct", operations: ["attack", "destroy", "use", "interact", "dismount"] },
-    { key: "catInventory", operations: ["inventory", "hotbar", "hold", "swap", "drop", "container", "take", "put", "craft"] },
+    { key: "catInventory", operations: ["inventory", "recipe", "hotbar", "hold", "swap", "drop", "container", "take", "put", "craft"] },
     { key: "catInfo", operations: ["status", "target", "block", "blocks", "entities", "entity"] },
     { key: "catBot", operations: ["spawn", "resume", "reconnect", "despawn", "radius", "rename", "visibility", "forget"] },
   ];

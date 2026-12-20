@@ -10,7 +10,9 @@ import { discoverServer } from './discovery.js'
 import { InventoryObservation, INVENTORY_EVENT, sameItem } from './inventory-sync.js'
 import { dropPlan } from './inventory-drops.js'
 import { checkVisit, ContainerVisit, itemFacts } from './containers.js'
-import { checkCraft, fits, GRIDS, readRecipes, readSmeltingRecipes, recipesWith } from './crafting.js'
+import {
+  checkCraft, fits, GRIDS, readRecipes, readSmeltingOutputs, readSmeltingRecipes, recipeAnswer, recipesWith
+} from './crafting.js'
 import { loadBedrockProtocol } from './bedrock-protocol-loader.js'
 import { createLocalBotAuth } from './local-identity.js'
 import {
@@ -109,9 +111,10 @@ export class BedrockSession extends EventEmitter {
     this.attributes = {}
     this.openWindow = undefined
     this.containerVisit = undefined
-    // Crafting recipes by the item they make, and smelting inputs by furnace block, from `crafting_data`.
+    // Crafting and smelting recipes by the item they make, plus smelting inputs by furnace block.
     this.recipes = undefined
     this.smeltingRecipes = undefined
+    this.smeltingOutputs = undefined
     this.stackRequestId = -1
   }
 
@@ -757,6 +760,18 @@ export class BedrockSession extends EventEmitter {
     }, move)
   }
 
+  // How `item` can be made, from the recipes BDS sent. This reads the books only: no window, input or movement.
+  recipe (item) {
+    if (typeof item !== 'string' || !/^(?:minecraft:)?[a-z0-9_./-]+$/.test(item)) {
+      throw new Error('Invalid recipe item identifier')
+    }
+    const identifier = item.startsWith('minecraft:') ? item : `minecraft:${item}`
+    if (!this.recipes || !this.smeltingOutputs) {
+      throw Object.assign(new Error('The server has not sent its recipes'), { code: 'blocked' })
+    }
+    return recipeAnswer(identifier, this.recipes, this.smeltingOutputs, [...this.itemPalette.keys()])
+  }
+
   // Craft `count` of `item` in the Bot's own 2x2 grid, or at the crafting table when a block is given. `with` names
   // one ingredient the craft must use.
   async craft ({ item, count = 1, with: ingredient, blockPosition, blockRuntimeId, face, blockName }) {
@@ -900,6 +915,7 @@ export class BedrockSession extends EventEmitter {
       const names = new Map([...this.itemPalette].map(([name, id]) => [id, name]))
       this.recipes = readRecipes(packet, id => names.get(id))
       this.smeltingRecipes = readSmeltingRecipes(packet)
+      this.smeltingOutputs = readSmeltingOutputs(packet, id => names.get(id))
     })
     this.#onPacket('script_custom_event', packet => {
       if (packet.event_name === GROUND_EVENT) return this.#acceptUnsupported(packet.event_data)

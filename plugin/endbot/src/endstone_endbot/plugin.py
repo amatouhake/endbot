@@ -70,7 +70,7 @@ COMMAND_USAGES = [
     "/bot <command: string> <page: int>",
     (
         "/bot (help)<command: EndbotHelpTopic> (status|spawn|resume|reconnect|despawn|forget|rename|tp|move|look|"
-        "jump|attack|use|sprint|sneak|inventory|hotbar|swap|hold|interact|destroy|drop|radius|stop|menu)"
+        "jump|attack|use|sprint|sneak|inventory|recipe|hotbar|swap|hold|interact|destroy|drop|radius|stop|menu)"
         "<topic: EndbotHelpTopicName>"
     ),
     "/bot <name: string> <operation: string>",
@@ -80,6 +80,7 @@ COMMAND_USAGES = [
     # which hid status/resume/reconnect/despawn/forget/stop from suggestions.
     "/bot <name: string> (status)<operation: EndbotStatus>",
     "/bot <name: string> (inventory)<operation: EndbotInventory>",
+    "/bot <name: string> (recipe)<operation: EndbotRecipe> <item: string>",
     "/bot <name: string> (entities)<operation: EndbotEntities>",
     "/bot <name: string> (dismount)<operation: EndbotDismount>",
     "/bot <name: string> (target)<operation: EndbotTarget>",

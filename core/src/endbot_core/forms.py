@@ -338,6 +338,7 @@ def bot_screen(
                     Button(label("Swap slots..."), Show(swap_modal(name, lang))),
                     Button(label("Drop item..."), Show(drop_screen(name, lang))),
                     Button(label("Containers..."), Show(container_screen(name, lang))),
+                    Button(label("Recipe..."), Show(recipe_modal(name, lang))),
                     Button(label("Craft..."), Show(craft_modal(name, lang))),
                 ),
             ),
@@ -929,6 +930,18 @@ def container_screen(name: str, lang: str = "en") -> ActionScreen:
             Button(tr(lang, "Take items..."), Show(mover("take", "from"))),
             Button(tr(lang, "Put items in..."), Show(mover("put", "into"))),
         ))
+
+
+def recipe_modal(name: str, lang: str = "en") -> ModalScreen:
+    """``/bot <name> recipe <item>``: a read-only lookup, so it needs no crafting-table place."""
+    def build(values):
+        item = _text(values[0]).lower()
+        if not re.fullmatch(r"(?:minecraft:)?[a-z0-9_./-]+", item):
+            raise FormResponseError("Enter one item identifier")
+        return ((name, "recipe", item),)
+
+    return ModalScreen(f"{name}: recipe", (TextInput(tr(lang, "Item identifier"), "iron_pickaxe"),),
+                       build, tr(lang, "Run"))
 
 
 def craft_modal(name: str, lang: str = "en") -> ModalScreen:

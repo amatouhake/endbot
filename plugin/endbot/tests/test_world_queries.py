@@ -468,6 +468,75 @@ class FeedbackTests(unittest.TestCase):
         inventory = service.execute(["Alice", "inventory"])
         self.assertIn("iron_pickaxe x1 (210/250)", inventory.messages[0])
 
+    def test_recipe_reply_has_one_line_per_recipe_and_the_query_data(self):
+        recipes = {
+            "minecraft:iron_pickaxe": {
+                "item": "minecraft:iron_pickaxe",
+                "crafting": [{
+                    "makes": 1,
+                    "table": True,
+                    "ingredients": [
+                        {"item": "minecraft:iron_ingot", "count": 3},
+                        {"item": "minecraft:stick", "count": 2},
+                    ],
+                }],
+                "smelting": [],
+            },
+            "minecraft:iron_ingot": {
+                "item": "minecraft:iron_ingot",
+                "crafting": [],
+                "smelting": [
+                    {"block": "furnace", "input": {"item": "minecraft:raw_iron"}, "makes": 1},
+                    {"block": "blast_furnace", "input": {"item": "minecraft:raw_iron"}, "makes": 1},
+                ],
+            },
+            "minecraft:stick": {
+                "item": "minecraft:stick",
+                "crafting": [{
+                    "makes": 4,
+                    "table": False,
+                    "ingredients": [{
+                        "tag": "minecraft:planks", "count": 2, "items": ["minecraft:oak_planks"], "more": 0,
+                    }],
+                }],
+                "smelting": [],
+            },
+        }
+
+        class Control:
+            def __init__(self):
+                self.calls = []
+
+            def request(self, method, **params):
+                self.calls.append((method, params))
+                if method == "recipe":
+                    return {**BOT, "recipe": recipes.get(params["item"], {
+                        "item": params["item"], "crafting": [], "smelting": []})}
+                return BOT
+
+        control = Control()
+        service = PlainCommandService(control)
+        pickaxe = service.execute(["Alice", "recipe", "Iron_Pickaxe"])
+        self.assertEqual(control.calls[0], ("recipe", {"name": "Alice", "item": "minecraft:iron_pickaxe"}))
+        self.assertEqual(pickaxe.data, recipes["minecraft:iron_pickaxe"])
+        self.assertEqual(pickaxe.messages,
+                         ("Endbot: Alice: iron_pickaxe: 3 iron_ingot + 2 stick (table) -> 1",))
+        ingot = service.execute(["Alice", "recipe", "iron_ingot"])
+        self.assertEqual(ingot.messages, (
+            "Endbot: Alice: smelt raw_iron in furnace -> 1 iron_ingot",
+            "Endbot: Alice: smelt raw_iron in blast_furnace -> 1 iron_ingot",
+        ))
+        self.assertEqual(service.execute(["Alice", "recipe", "stick"]).messages,
+                         ("Endbot: Alice: stick: 2 any planks -> 4",))
+        self.assertEqual(service.execute(["Alice", "recipe", "diamond"]).messages,
+                         ("Endbot: Alice: diamond: no recipe",))
+
+        class Japanese:
+            language = "ja"
+
+        japanese = service.execute(["Alice", "recipe", "iron_pickaxe"], Japanese()).messages[0]
+        self.assertIn("2 stick (作業台) -> 1", japanese)
+
 
 class SelectorTests(unittest.TestCase):
     def test_target_forms_parse_alike(self):

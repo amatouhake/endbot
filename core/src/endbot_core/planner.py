@@ -2,9 +2,13 @@
 
 The module is pure: it reads the world and recipe data it is given, never asks Endbot or the filesystem.
 ``make`` is the only step understood here that ``chain`` itself does not know. The ``recipes`` callback is asked
-with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation. As a known limit,
-choosing a tag member that a later ``make`` needs is not optimized across the whole plan; such a plan is conservatively
-refused, never accepted incorrectly.
+with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation.
+
+Known limits:
+- Tag members and fuel are not chosen across the whole plan, and a smelting recipe that makes several items per input
+  is batched with a conservative fuel estimate. Such plans are refused, never accepted incorrectly.
+- Inventory space is not modelled. A full inventory can still stop a plan at run time (mining, ``take`` or a
+  ``collect`` before the next batch), and ``chain`` then names the step.
 """
 
 from __future__ import annotations

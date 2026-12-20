@@ -562,8 +562,9 @@ Not run:
   platforms, beyond the unit and OS probes;
 - for the UI pack: the field on a mobile client, a fresh achievement unlock with the pack active, and serving the pack
   as a server resource pack instead of a global one ([#277](https://github.com/amatouhake/endbot/issues/277)).
-- in game: a player target re-checked after the player moved away, and these `chain` skills: `look`, `jump`, `walk`, `hold`, `drop`, `eat`, `wait`, `smelt` and `collect`, and
-  `give` actually dropping items. They have only unit tests against a fake host. `eat` cannot work on peaceful.
+- in game: a player target re-checked after the player moved away; `give` actually dropping items; and the `chain`
+  skills `look`, `jump`, `walk`, `hold`, `drop`, `eat`, `wait`, `smelt` and `collect`. These have only unit tests
+  against a fake host. `eat` cannot work on peaceful.
 
 ### Permissions and endbotd
 

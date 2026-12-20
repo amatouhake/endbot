@@ -468,8 +468,7 @@ end
 
 function skills.craft(b, step)
     local r = b:craft(step.name, {count = step.count})
-    if not r.ok and r.code == "invalid_argument"
-        and string.find(r.reason or "", "needs a crafting table", 1, true) then
+    if not r.ok and r.data and r.data.reason == "needs_crafting_table" then
         r = b:craft(step.name, {count = step.count, at = "crafting_table"})
     end
     if not r.ok then return false, r.reason end
@@ -697,7 +696,8 @@ function skills.mine(b, step)
         now, why = worldTime()
         if now == nil then return false, why end
         needed = (target - now) % DAY_TICKS
-        if needed == 0 then return true end
+        -- Already night (13000-22999): the condition holds, so the step is done.
+        if needed == 0 or (step.condition == "night" and now >= 13000 and now < 23000) then return true end
     end
     local before = nil
     while true do

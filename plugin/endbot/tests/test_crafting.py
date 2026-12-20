@@ -158,6 +158,8 @@ class CraftTests(unittest.TestCase):
                     result = self.run_command("craft stick", language, made=0, **found)
                     self.assertEqual((result.accepted, result.code), (False, code))
                     self.assertIn(text, result.message)
+                    if found["reason"] == "needs_crafting_table":
+                        self.assertEqual(result.data, {"reason": "needs_crafting_table"})
         self.control.error = RuntimeControlError("blocked", "The crafting table did not open")
         for language in ("en", "ja"):
             result = self.service.execute(["Alice", "craft", "stick", "at", "crafting_table"],

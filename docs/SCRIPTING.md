@@ -319,7 +319,8 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
   nothing. A partial move (usually a full container) fails and names how many went in.
 - `take` fails when nothing of the item is there. Fewer than a number fails and names how many came out; `all` is
   the container API's best-effort all, so a partial `take ... all` still succeeds when something moved.
-- `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `full` means all 36
+- `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
+  at night (13000-22999) ends at once without mining. `full` means all 36
   main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as
   cobblestone from stone), so a full inventory costs one batch whose drops stay on the ground. Running out of reachable blocks ends
   successfully after at least one block, otherwise fails as `mine` does; a frozen daylight cycle gives up after a day.

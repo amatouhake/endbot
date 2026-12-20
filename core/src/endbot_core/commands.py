@@ -2466,6 +2466,8 @@ class BotCommandService:
             elif reason == "needs_crafting_table":
                 error = LocalizedError("{item} needs a crafting table: add at crafting_table", item=short)
                 error.code = "invalid_argument"
+                # Scripts decide on the untranslated reason, since the message is in the caller's language.
+                error.data = {"reason": reason}
             elif reason == "missing":
                 takes = ", ".join(
                     (tr(lang, "any {item}", item=entry["item"].removeprefix("any ")) if entry["item"].startswith("any ")

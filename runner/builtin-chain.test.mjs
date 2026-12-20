@@ -974,8 +974,9 @@ test('craft uses the grid, retries a table recipe at a table, and reports shortf
   fake = fakeBot({ craft(params) {
     craftCalls.push(params);
     if (!params.at) {
-      return { ok: false, code: 'invalid_argument',
-        reason: 'iron_pickaxe needs a crafting table: add at crafting_table' };
+      // The message is in the caller's language; only the data reason decides the retry.
+      return { ok: false, code: 'invalid_argument', reason: 'iron_pickaxe には作業台が必要です',
+        data: { reason: 'needs_crafting_table' } };
     }
     return { ok: true, code: 'ok', data: { made: 1, crafts: 1, asked: 1 } };
   } });
@@ -1147,6 +1148,13 @@ test('mine until night and morning check world time between batches', async () =
   run = startRun(source, { bot: 'Alice', steps: 'mine stone until night' }, clock.options);
   assert.equal((await run.done).type, 'done');
   assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 2);
+
+  // Already night: nothing is mined and the step ends at once.
+  fake = fakeBot();
+  clock = clockedRun(fake, 18000);
+  run = startRun(source, { bot: 'Alice', steps: 'mine stone until night' }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 0);
 
   fake = fakeBot();
   clock = clockedRun(fake, 23980);

@@ -1,8 +1,8 @@
-"""The endbotd side of ``/botask``: one natural-language sentence to one validated chain step.
+"""The endbotd side of ``/botask``: validated chain plans from a natural-language sentence.
 
-The link's ordered thread only checks, queues and answers the submission. Every Decisions API
-call and world read runs on this service's small executor, and every player-facing answer goes
-back through endbotd's ordered delivery callback. The sentence itself is never logged.
+The link's ordered thread only checks, queues and answers the submission. Every API call and
+world read runs on this service's small executor, and every player-facing answer goes back
+through endbotd's ordered delivery callback. The sentence, model text and steps are never logged.
 """
 
 from __future__ import annotations
@@ -12,14 +12,16 @@ import shlex
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-from endbot_core import ask
+from endbot_core import ask, ask_llm
 from endbot_core.commands import strip_colors
 from endbot_core.forms import ActionScreen, Button, Run
 from endbot_core.i18n import tr
+from endbot_core.planner import PlanProblem, World, expand
 from endbotd.decisions import DecisionsClient, DecisionsError
+from endbotd.llm import LlmClient, LlmError
 
 MAX_ASK_WORKERS = 4
 RATE_WINDOW_SECONDS = 60.0
@@ -30,6 +32,29 @@ QUOTED_LINE = '"{sentence}": {reason}'
 QUOTED_SENTENCE = '"{sentence}"'
 MAX_QUOTED_SENTENCE = 60
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+LLM_FALLBACK_CODES = {"rate_limited", "unavailable", "bad_response"}
+
+# These blocks are the ones chain's crafting, smelting and container steps target. A lit furnace
+# is the same container block in another state.
+REACHABLE_BLOCKS = {
+    "crafting_table": "crafting_table",
+    "furnace": "furnace",
+    "lit_furnace": "furnace",
+    "blast_furnace": "blast_furnace",
+    "lit_blast_furnace": "blast_furnace",
+    "smoker": "smoker",
+    "lit_smoker": "smoker",
+    "chest": "chest",
+    "barrel": "barrel",
+}
+
+# An unknown Bot can only be inferred locally when it is written as a capitalized vocative before
+# a request word ("Goldie, come here"). Ordinary capitalized requests must never become Bot names.
+REQUEST_WORDS = {
+    "attack", "break", "bring", "can", "collect", "come", "could", "craft", "dig", "drop", "eat", "follow",
+    "gather", "get", "give", "hello", "hey", "hi", "hit", "hold", "jump", "look", "make", "mine", "please",
+    "put", "smelt", "stop", "take", "teleport", "tp", "wait", "walk", "would",
+}
 
 PRECHECK_LINES = {
     "not_player": "/botask is available only to players",
@@ -102,16 +127,55 @@ def _choice(response, key: str) -> str | None:
 
 
 def _command_argv(text: str) -> list[str]:
-    """Argv whose typed-equivalent text shlex-splits to the same bot and step as ``ask.command``."""
+    """Argv whose typed-equivalent text shlex-splits to the same bot and steps as its command."""
     prefix = "/botscript run chain "
     tokens = shlex.split(text)
     if not text.startswith(prefix) or len(tokens) != 5 or tokens[:3] != ["/botscript", "run", "chain"]:
-        raise ValueError("not a one-step chain command")
+        raise ValueError("not a chain command")
     return ["run", "chain", text[len(prefix):]]
 
 
+def _chain_command(bot: str, steps: list[str]) -> str:
+    """The `/botscript` command for validated steps, quoted as shlex reads it."""
+    bot_text = str(bot)
+    if not bot_text or any(character.isspace() or character in "\"'\\" for character in bot_text):
+        bot_text = '"' + bot_text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    chain = "; ".join(steps).replace("\\", "\\\\").replace('"', '\\"')
+    return f'/botscript run chain {bot_text} "{chain}"'
+
+
+def _unknown_vocative(extracted: ask.Extracted) -> str | None:
+    """A capitalized leading Bot name explicitly punctuated as a vocative, when it is not a visible Bot."""
+    if extracted.mentioned_bots:
+        return None
+    match = re.match(r"\s*([A-Z][A-Za-z0-9_]{1,15})\s*[,:]\s*([A-Za-z]+)", extracted.sentence)
+    if match is None:
+        return None
+    name, following = match.group(1), match.group(2).lower()
+    if name.lower() in REQUEST_WORDS or following not in REQUEST_WORDS:
+        return None
+    return name
+
+
+def _leading_bot_name(sentence: str, names: Sequence[str]) -> str | None:
+    """The visible Bot named as the sentence's leading vocative, if one is."""
+    text = sentence.lstrip()
+    for name in sorted((name for name in names if name), key=len, reverse=True):
+        if name.isascii():
+            if text[:len(name)].casefold() != name.casefold():
+                continue
+        elif not text.startswith(name):
+            continue
+        rest = text[len(name):]
+        if name.isascii() and rest and rest[0].isascii() and (rest[0].isalnum() or rest[0] == "_"):
+            continue
+        if not rest or rest[0].isspace() or rest[0] in ",:、，：" or rest.startswith(("に", "は", "が")):
+            return name
+    return None
+
+
 class WorldReadError(RuntimeError):
-    """A Bot surroundings or inventory read failed before the second decision could be made."""
+    """A Bot surroundings or inventory read failed before a plan could be checked."""
 
 
 class AskService:
@@ -135,6 +199,7 @@ class AskService:
         deliver: Callable[..., None],
         log: Callable[[str, str], None],
         decisions=None,
+        llm=None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.config = config
@@ -148,6 +213,9 @@ class AskService:
         self._log = log
         self._decisions = (decisions if decisions is not None else
                            DecisionsClient(config.ask_key_path, config.ask_model, config.ask_timeout))
+        self._llm = (llm if llm is not None else
+                     LlmClient(config.ask_key_path, getattr(config, "ask_llm_model", "gemini-3.5-flash-lite"),
+                               config.ask_timeout))
         self._clock = clock
         self._executor = ThreadPoolExecutor(max_workers=MAX_ASK_WORKERS, thread_name_prefix="endbotd-ask")
         self._lock = threading.Lock()
@@ -210,6 +278,9 @@ class AskService:
             return False
         return True
 
+    def _mode(self) -> str:
+        return getattr(self.config, "ask_mode", "decision")
+
     def _precheck_refusal(self, principal, started: float, code: str) -> None:
         self._chat(principal, PRECHECK_LINES[code])
         self._record(principal, started, "refusal", code=code)
@@ -248,6 +319,9 @@ class AskService:
                 self._in_flight.discard(key)
 
     def _complete(self, sentence: str, principal, bots: list[dict], started: float) -> None:
+        if self._mode() == "llm":
+            self._complete_llm(sentence, principal, bots, started)
+            return
         try:
             outcome = self._interpret(sentence, bots, principal)
         except DecisionsError as error:
@@ -258,7 +332,236 @@ class AskService:
             self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
             self._record(principal, started, "refusal", code="surroundings")
             return
+        self._decision_outcome(outcome, sentence, principal, bots, started)
 
+    def _complete_llm(self, sentence: str, principal, bots: list[dict], started: float) -> None:
+        try:
+            selected = self._llm_context(sentence, principal, bots)
+        except WorldReadError:
+            self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
+            self._record(principal, started, "refusal", code="surroundings")
+            return
+        if isinstance(selected, ask.Refusal):
+            self._bot_refusal(selected, sentence, principal, bots, started)
+            return
+        bot, context = selected
+        contents = [{"role": "user", "parts": [{"text": ask_llm.prompt_text(context, sentence)}]}]
+        try:
+            text = self._llm.generate(contents)
+            answer = ask_llm.parse_answer(text)
+        except LlmError as error:
+            self._llm_error(error, sentence, principal, bots, started)
+            return
+        except ask_llm.BadAnswer:
+            self._fallback_decisions(sentence, principal, bots, started)
+            return
+
+        if answer.refuse is not None or answer.ask is not None:
+            raw_text = answer.refuse if answer.refuse is not None else answer.ask
+            model_text = ask_llm.sanitize_model_text(raw_text)
+            if not model_text:
+                self._fallback_decisions(sentence, principal, bots, started)
+                return
+            self._quoted_chat(principal, sentence, "{text}", text=model_text)
+            self._record(
+                principal, started, "refusal" if answer.refuse is not None else "question",
+                code="model_refuse" if answer.refuse is not None else "model_ask",
+            )
+            return
+
+        expanded, note, repaired = self._expand_repairing(
+            answer, text, contents, bot, context, sentence, principal, bots, started
+        )
+        if expanded is None:
+            return
+        self._run_plan(expanded, note, bot, sentence, principal, started, repaired=repaired)
+
+    def _llm_error(self, error: LlmError, sentence: str, principal, bots: list[dict], started: float,
+                   *, repaired: bool = False) -> None:
+        if error.code in LLM_FALLBACK_CODES:
+            self._fallback_decisions(sentence, principal, bots, started, repaired=repaired)
+            return
+        self._quoted_chat(principal, sentence, DECISION_LINES.get(error.code, DECISION_LINES["unavailable"]))
+        self._record(principal, started, "error", code=error.code, repaired=repaired)
+
+    def _fallback_decisions(self, sentence: str, principal, bots: list[dict], started: float,
+                            *, repaired: bool = False) -> None:
+        try:
+            outcome = self._interpret(sentence, bots, principal)
+        except DecisionsError as error:
+            self._quoted_chat(principal, sentence, DECISION_LINES.get(error.code, DECISION_LINES["unavailable"]))
+            self._record(principal, started, "error", code=error.code, fallback=True, repaired=repaired)
+            return
+        except WorldReadError:
+            self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
+            self._record(principal, started, "refusal", code="surroundings", fallback=True, repaired=repaired)
+            return
+        self._decision_outcome(outcome, sentence, principal, bots, started, fallback=True, repaired=repaired)
+
+    def _expand_repairing(
+        self,
+        answer: ask_llm.Answer,
+        text: str,
+        contents: list[dict],
+        bot: str,
+        context: dict,
+        sentence: str,
+        principal,
+        bots: list[dict],
+        started: float,
+    ) -> tuple[list[str] | None, str, bool]:
+        """Expand steps, with exactly one model repair turn after a ``PlanProblem``."""
+        world = World(
+            inventory=dict(context["inventory"]),
+            visible_blocks=frozenset(context["visible_blocks_nearby"]),
+            reachable=frozenset(context["within_reach"]),
+            entities=frozenset(context["entities_nearby"]),
+        )
+        recipes = self._recipes(bot)
+        try:
+            return expand(list(answer.steps), world, recipes), answer.note, False
+        except WorldReadError:
+            self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
+            self._record(principal, started, "refusal", code="surroundings")
+            return None, "", False
+        except PlanProblem as first_problem:
+            problem = ask_llm.sanitize_model_text(str(first_problem))
+
+        repair_contents = [
+            *contents,
+            {"role": "model", "parts": [{"text": text}]},
+            {"role": "user", "parts": [{"text": f"That plan cannot run: {problem}. Reply with corrected JSON only."}]},
+        ]
+        try:
+            repaired_text = self._llm.generate(repair_contents)
+            repaired_answer = ask_llm.parse_answer(repaired_text)
+        except LlmError as error:
+            self._llm_error(error, sentence, principal, bots, started, repaired=True)
+            return None, "", True
+        except ask_llm.BadAnswer:
+            self._fallback_decisions(sentence, principal, bots, started, repaired=True)
+            return None, "", True
+
+        if repaired_answer.steps:
+            try:
+                return expand(list(repaired_answer.steps), world, recipes), repaired_answer.note, True
+            except WorldReadError:
+                self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
+                self._record(principal, started, "refusal", code="surroundings", repaired=True)
+                return None, "", True
+            except PlanProblem as error:
+                problem_text = ask_llm.sanitize_model_text(str(error))
+                self._quoted_chat(
+                    principal, sentence, "I could not make a plan that works: {problem}", problem=problem_text
+                )
+                self._record(principal, started, "refusal", code="bad_plan", repaired=True)
+                return None, "", True
+        raw_text = repaired_answer.refuse if repaired_answer.refuse is not None else repaired_answer.ask
+        model_text = ask_llm.sanitize_model_text(raw_text or "")
+        if model_text:
+            self._quoted_chat(principal, sentence, "{text}", text=model_text)
+            self._record(
+                principal, started, "refusal" if repaired_answer.refuse is not None else "question",
+                code="model_refuse" if repaired_answer.refuse is not None else "model_ask", repaired=True,
+            )
+        else:
+            self._fallback_decisions(sentence, principal, bots, started, repaired=True)
+        return None, "", True
+
+    def _recipes(self, bot: str):
+        """A per-request caching ``recipes(item)`` for ``planner.expand``."""
+        cache = {}
+
+        def recipes(item: str) -> dict:
+            key = item.lower().removeprefix("minecraft:")
+            if key in cache:
+                return cache[key]
+            qualified = item if ":" in item else f"minecraft:{item}"
+            try:
+                result = self._control.request("recipe", name=bot, item=qualified)
+                recipe = result.get("recipe") if isinstance(result, dict) else None
+                if not isinstance(recipe, dict):
+                    raise TypeError("recipe result is malformed")
+            except Exception as error:
+                raise WorldReadError() from error
+            cache[key] = recipe
+            return recipe
+
+        return recipes
+
+    def _run_plan(
+        self,
+        steps: list[str],
+        note: str,
+        bot: str,
+        sentence: str,
+        principal,
+        started: float,
+        *,
+        repaired: bool = False,
+    ) -> None:
+        if not steps:
+            text = ask_llm.sanitize_model_text(note) or tr(principal.language, "Already done.")
+            self._chat(principal, "{text}", text=text)
+            self._record(principal, started, "done", code="ok", repaired=repaired)
+            return
+        command = _chain_command(bot, steps)
+        try:
+            argv = _command_argv(command)
+        except (ValueError, TypeError):
+            self._quoted_chat(principal, sentence, "the answer could not be read")
+            self._record(principal, started, "refusal", code="bad_answer", steps=len(steps), repaired=repaired)
+            return
+        if len(steps) == 1:
+            self._chat(principal, "Running {command}", command=command)
+            if not self._run(argv, principal):
+                self._quoted_chat(principal, sentence, "command service is unavailable")
+                self._record(principal, started, "error", code="command_unavailable", steps=1, repaired=repaired)
+                return
+            self._record(principal, started, "plan", code="ok", steps=1, repaired=repaired)
+            return
+
+        quoted = tr(principal.language, QUOTED_SENTENCE, sentence=_quoted_sentence(sentence))
+        lines = [quoted]
+        clean_note = ask_llm.sanitize_model_text(note)
+        if clean_note:
+            lines.extend(("", clean_note))
+        lines.extend(f"{index}. {step}" for index, step in enumerate(steps, 1))
+        buttons = (
+            Button(tr(principal.language, "Run"), Run((tuple(argv),), command="botscript")),
+            Button(tr(principal.language, "Cancel"), Run((), command="botscript")),
+        )
+        screen = ActionScreen(tr(principal.language, "Run this plan?"), "\n".join(lines), buttons)
+        self._deliver(principal.player_id, [], screen)
+        self._record(principal, started, "plan", code="ok", steps=len(steps), repaired=repaired)
+
+    def _bot_refusal(
+        self,
+        refusal: ask.Refusal,
+        sentence: str,
+        principal,
+        bots: list[dict],
+        started: float,
+        *,
+        fallback: bool = False,
+        repaired: bool = False,
+    ) -> None:
+        template = REFUSAL_LINES.get(refusal.reason, REFUSAL_LINES["bad_answer"])
+        names = [str(bot["name"]) for bot in bots]
+        self._quoted_chat(principal, sentence, template, bot=refusal.bot or "?", bots=", ".join(names[:3]))
+        self._record(principal, started, "refusal", code=refusal.reason, fallback=fallback, repaired=repaired)
+
+    def _decision_outcome(
+        self,
+        outcome,
+        sentence: str,
+        principal,
+        bots: list[dict],
+        started: float,
+        *,
+        fallback: bool = False,
+        repaired: bool = False,
+    ) -> None:
         if isinstance(outcome, ask.Plan):
             text = ask.command(outcome)
             try:
@@ -266,15 +569,16 @@ class AskService:
             except (ValueError, TypeError):
                 self._quoted_chat(principal, sentence, "the answer could not be read")
                 self._record(principal, started, "refusal", skill=outcome.skill,
-                             confidence=outcome.confidence, code="bad_answer")
+                             confidence=outcome.confidence, code="bad_answer", fallback=fallback, repaired=repaired)
                 return
             self._chat(principal, "Running {command}", command=text)
             if not self._run(argv, principal):
                 self._quoted_chat(principal, sentence, "command service is unavailable")
-                self._record(principal, started, "error", skill=outcome.skill,
-                             confidence=outcome.confidence, code="command_unavailable")
+                self._record(principal, started, "error", skill=outcome.skill, confidence=outcome.confidence,
+                             code="command_unavailable", fallback=fallback, repaired=repaired)
                 return
-            self._record(principal, started, "plan", skill=outcome.skill, confidence=outcome.confidence, code="ok")
+            self._record(principal, started, "plan", skill=outcome.skill, confidence=outcome.confidence,
+                         code="ok", steps=1, fallback=fallback, repaired=repaired)
             return
 
         if isinstance(outcome, ask.Candidates):
@@ -289,19 +593,95 @@ class AskService:
             self._deliver(principal.player_id, [], screen)
             first = outcome.plans[0]
             self._record(principal, started, "candidates", skill=first.skill, confidence=outcome.confidence,
-                         code="ok")
+                         code="ok", steps=1, fallback=fallback, repaired=repaired)
             return
 
-        template = REFUSAL_LINES.get(outcome.reason, REFUSAL_LINES["bad_answer"])
+        self._bot_refusal(outcome, sentence, principal, bots, started, fallback=fallback, repaired=repaired)
+
+    def _llm_context(self, sentence: str, principal, bots: list[dict]) -> tuple[str, dict] | ask.Refusal:
+        """Choose the Bot and read only the bounded planning context."""
         names = [str(bot["name"]) for bot in bots]
-        self._quoted_chat(
-            principal,
-            sentence,
-            template,
-            bot=outcome.bot or "?",
-            bots=", ".join(names[:3]),
+        extracted = ask.extract(sentence, names)
+        if extracted.refusal is not None:
+            return ask.Refusal(extracted.refusal)
+        chosen = extracted.bot
+        if chosen is None and _unknown_vocative(extracted) is not None:
+            return ask.Refusal("unknown_bot")
+        if len(names) == 1:
+            if chosen is None:
+                chosen = names[0]
+        else:
+            chosen = _leading_bot_name(extracted.sentence, names)
+            if chosen is None:
+                return ask.Refusal("no_bot")
+
+        folded = chosen.casefold()
+        try:
+            # Read the visible Bots again right before reading one's surroundings: ownership or visibility
+            # may have changed while the request waited for its worker.
+            visible = list(self._bots(principal))
+        except Exception as error:
+            raise WorldReadError() from error
+        profile = next((bot for bot in visible if str(bot.get("name", "")).casefold() == folded), None)
+        if profile is None:
+            return ask.Refusal("unknown_bot")
+        bot_name = str(profile["name"])
+        try:
+            inventory_result = self._world.inventory(bot_name, profile["identityId"])
+            slots = inventory_result.get("slots") if isinstance(inventory_result, dict) else None
+            if not isinstance(slots, list):
+                raise TypeError("inventory result is malformed")
+            inventory = {}
+            for slot in slots:
+                if not isinstance(slot, dict) or not str(slot.get("slot", "")).isdecimal():
+                    continue
+                item = slot.get("name")
+                if not isinstance(item, str):
+                    continue
+                try:
+                    count = int(slot.get("count", 0))
+                except (TypeError, ValueError):
+                    continue
+                if count > 0:
+                    inventory[item] = inventory.get(item, 0) + count
+
+            visible_blocks = self._world.visible_block_types(profile["identityId"], ENTITY_CANDIDATE_LIMIT)
+            if not isinstance(visible_blocks, list):
+                raise TypeError("visible blocks result is malformed")
+            visible_names = [block for block in visible_blocks if isinstance(block, str)]
+            reachable = sorted({
+                REACHABLE_BLOCKS[block.removeprefix("minecraft:")]
+                for block in visible_names
+                if block.removeprefix("minecraft:") in REACHABLE_BLOCKS
+            })
+
+            result = self._control.request("entities", name=bot_name, limit=ENTITY_CANDIDATE_LIMIT)
+            entities_result = result.get("entities") if isinstance(result, dict) else None
+            if not isinstance(entities_result, list):
+                raise TypeError("entities result is malformed")
+            entities = []
+            for entity in entities_result:
+                if not isinstance(entity, dict) or not isinstance(entity.get("type"), str):
+                    continue
+                if entity["type"].casefold() != "minecraft:player":
+                    entities.append(entity["type"])
+
+            found_time = self._world.world_time()
+            phase = found_time.get("phase") if isinstance(found_time, dict) else None
+            if phase not in {"day", "sunset", "night", "sunrise"}:
+                raise TypeError("world time result is malformed")
+        except Exception as error:
+            raise WorldReadError() from error
+
+        context = ask_llm.build_context(
+            bot=bot_name,
+            time_of_day=phase,
+            inventory=inventory,
+            visible_blocks=visible_names,
+            within_reach=reachable,
+            entities=entities,
         )
-        self._record(principal, started, "refusal", code=outcome.reason)
+        return bot_name, context
 
     def _interpret(self, sentence: str, bots: list[dict], principal):
         """The extract/questions/decide/interpret pipeline; DecisionsError and WorldReadError escape."""
@@ -407,11 +787,15 @@ class AskService:
         code: str = "-",
         level: str = "info",
         detail: str = "",
+        steps: int = 0,
+        fallback: bool = False,
+        repaired: bool = False,
     ) -> None:
         elapsed = max(0, int((self._clock() - started) * 1000))
         extra = f" error={detail}" if detail else ""
         self._log(
             level,
             f"/botask {_safe_name(principal.name)}: outcome={outcome} skill={skill} "
-            f"confidence={confidence:.2f} code={code} elapsed={elapsed}ms{extra}",
+            f"confidence={confidence:.2f} code={code} elapsed={elapsed}ms mode={self._mode()} steps={steps} "
+            f"fallback={'yes' if fallback else 'no'} repair={'yes' if repaired else 'no'}{extra}",
         )

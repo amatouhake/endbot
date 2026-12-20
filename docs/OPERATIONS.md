@@ -408,7 +408,8 @@ endbot ask clear-key
 
 - `set-key` prompts without echoing or reads one key line from standard input. The key is never an argument, printed
   or logged; it is stored only in `state/secrets/ask-api-key`.
-- `status` shows whether `/botask` is enabled, whether a key is saved, the model and `confirm-below`.
+- `status` shows whether `/botask` is enabled, whether a key is saved, the mode, the Decisions model, the LLM model
+  and `confirm-below`.
 - `clear-key` deletes the saved key. Replacing or deleting the file needs no restart; configuration changes apply on
   the next start.
 - The `ask` doctor check reports a missing key, unsafe key-file permissions, or scripting being off. It never reads
@@ -541,9 +542,11 @@ chat = false
 | Setting | Default | Effect | Applies |
 | --- | --- | --- | --- |
 | `enabled` | `false` | Lets controllers use `/botask`. `[scripting] enabled = true` and a saved Gemini API key are also required. | Next start |
-| `model` | `gemini-decision-2` | The Gemini Decisions model name | Next start |
-| `confirm-below` | `0.8` | Below this confidence, `/botask` opens the confirmation form instead of running at once; not yet calibrated | Next start |
-| `timeout-seconds` | `10` | Timeout of one Decisions API call, 1 to 30 seconds; one interpretation can make two calls | Next start |
+| `mode` | `decision` | `decision` for one-step Decisions, `llm` for checked Gemini plans with fallback | Next start |
+| `model` | `gemini-decision-2` | The Gemini Decisions model name (the fallback pipeline in `llm` mode) | Next start |
+| `llm-model` | `gemini-3.5-flash-lite` | Gemini `generateContent` model in `llm` mode | Next start |
+| `confirm-below` | `0.8` | Decisions confidence that opens the confirmation form instead of running | Next start |
+| `timeout-seconds` | `10` | Gemini call timeout, 1 to 30 seconds; a Decisions answer can use two calls | Next start |
 | `per-player-per-minute` | `6` | `/botask` requests accepted for one player in 60 seconds, 1 to 60; one in flight per player is a separate fixed limit | Next start |
 
 The generated endbotd configuration adds `[ask] key-path` for `state/secrets/ask-api-key`; do not write that key in

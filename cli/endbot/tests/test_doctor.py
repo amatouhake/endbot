@@ -626,11 +626,20 @@ class SafetyInvariantTests(DoctorTestCase):
 class AskDoctorTests(DoctorTestCase):
     KEY = "ask-key-that-doctor-never-prints"
 
-    def write_ask_config(self, *, scripting: bool, model: str = "gemini-decision-2", confirm: str = "0.8") -> None:
+    def write_ask_config(
+        self,
+        *,
+        scripting: bool,
+        mode: str = "decision",
+        model: str = "gemini-decision-2",
+        llm_model: str = "gemini-3.5-flash-lite",
+        confirm: str = "0.8",
+    ) -> None:
         with self.paths.endbot_toml.open("a", encoding="utf-8") as stream:
             stream.write(
                 f"\n[scripting]\nenabled = {'true' if scripting else 'false'}\n"
-                f"[ask]\nenabled = true\nmodel = '{model}'\nconfirm-below = {confirm}\n"
+                f"[ask]\nenabled = true\nmode = '{mode}'\nmodel = '{model}'\n"
+                f"llm-model = '{llm_model}'\nconfirm-below = {confirm}\n"
             )
 
     def write_key(self) -> None:
@@ -678,9 +687,18 @@ class AskDoctorTests(DoctorTestCase):
         result = self.result()
         self.assertEqual(
             (result.status, result.message),
-            (PASS, "enabled, model gemini-decision-2.1, confirm below 0.65"),
+            (PASS, "enabled, mode decision, model gemini-decision-2.1, confirm below 0.65"),
         )
         self.assertNotIn(self.KEY, result.message)
+
+    def test_llm_mode_reports_the_llm_model_and_decisions_fallback_model(self) -> None:
+        self.write_key()
+        self.write_ask_config(scripting=True, mode="llm", llm_model="gemma-3-12b-it")
+        result = self.result()
+        self.assertEqual(
+            (result.status, result.message),
+            (PASS, "enabled, mode llm, model gemma-3-12b-it, fallback model gemini-decision-2, confirm below 0.8"),
+        )
 
 
 class VersionTests(DoctorTestCase):

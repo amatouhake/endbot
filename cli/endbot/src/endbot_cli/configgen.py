@@ -420,7 +420,9 @@ def generate_endbotd_config(server: Path, paths: InstancePaths, config: EndbotCo
 
     ask = tomlkit.table()
     ask["enabled"] = config.ask.enabled
+    ask["mode"] = config.ask.mode
     ask["model"] = config.ask.model
+    ask["llm-model"] = config.ask.llm_model
     ask["confirm-below"] = config.ask.confirm_below
     ask["timeout-seconds"] = config.ask.timeout_seconds
     ask["per-player-per-minute"] = config.ask.per_player_per_minute

@@ -13,8 +13,8 @@ Sections::
     [events]         max-watched-blocks              event watches (BOT-022, docs/EVENTS.md)
     [web]            enabled, local, local-port, origin, display-name, link-key-file,
                      bundle-directory, [web.trusted-site]   the web (docs/WEB.md)
-    [ask]            enabled, model, confirm-below, timeout-seconds,
-                     per-player-per-minute, key-path          /botask decisions
+    [ask]            enabled, mode, model, llm-model, confirm-below, timeout-seconds,
+                     per-player-per-minute, key-path          /botask decisions and LLM planning
 
 Relative paths resolve against the file's directory. Developers with a manual
 plugin install write this file themselves (docs/ENDBOTD.md S3).
@@ -31,7 +31,11 @@ DEFAULT_LINK_PORT = 19143
 DEFAULT_RUNTIME_PORT = 19142
 DEFAULT_WEB_LOCAL_PORT = 19144
 DEFAULT_ASK_MODEL = "gemini-decision-2"
+DEFAULT_ASK_MODE = "decision"
+DEFAULT_ASK_LLM_MODEL = "gemini-3.5-flash-lite"
 ASK_MODEL = re.compile(r"^gemini-decision-[0-9a-z.-]{1,32}$")
+ASK_LLM_MODEL = re.compile(r"^(gemini|gemma)-[0-9a-z.-]{1,48}$")
+ASK_MODES = ("decision", "llm")
 
 
 def _table(document: dict, name: str) -> dict:
@@ -74,7 +78,9 @@ class EndbotdConfig:
     web_local_port: int = DEFAULT_WEB_LOCAL_PORT
     web_bundle_directory: Path | None = None
     ask_enabled: bool = False
+    ask_mode: str = DEFAULT_ASK_MODE
     ask_model: str = DEFAULT_ASK_MODEL
+    ask_llm_model: str = DEFAULT_ASK_LLM_MODEL
     ask_confirm_below: float = 0.8
     ask_timeout: int = 10
     ask_per_minute: int = 6
@@ -108,9 +114,15 @@ class EndbotdConfig:
         ask_enabled = ask.get("enabled", False)
         if type(ask_enabled) is not bool:
             raise ValueError("ask.enabled must be a boolean")
+        ask_mode = ask.get("mode", DEFAULT_ASK_MODE)
+        if ask_mode not in ASK_MODES:
+            raise ValueError('ask.mode must be "decision" or "llm"')
         ask_model = ask.get("model", DEFAULT_ASK_MODEL)
         if not isinstance(ask_model, str) or not ASK_MODEL.fullmatch(ask_model):
             raise ValueError("ask.model must match ^gemini-decision-[0-9a-z.-]{1,32}$")
+        ask_llm_model = ask.get("llm-model", DEFAULT_ASK_LLM_MODEL)
+        if not isinstance(ask_llm_model, str) or not ASK_LLM_MODEL.fullmatch(ask_llm_model):
+            raise ValueError("ask.llm-model must match ^(gemini|gemma)-[0-9a-z.-]{1,48}$")
         ask_confirm_below = ask.get("confirm-below", 0.8)
         if (
             isinstance(ask_confirm_below, bool)
@@ -153,7 +165,9 @@ class EndbotdConfig:
             web_local_port=web_local_port,
             web_bundle_directory=resolve(bundle_directory, "") if bundle_directory is not None else None,
             ask_enabled=ask_enabled,
+            ask_mode=ask_mode,
             ask_model=ask_model,
+            ask_llm_model=ask_llm_model,
             ask_confirm_below=float(ask_confirm_below),
             ask_timeout=ask_timeout,
             ask_per_minute=ask_per_minute,

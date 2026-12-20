@@ -238,7 +238,9 @@ class EndbotdAskConfigTests(unittest.TestCase):
     def test_ask_defaults_when_the_table_is_absent(self) -> None:
         config = self.load("")
         self.assertFalse(config.ask_enabled)
+        self.assertEqual(config.ask_mode, "decision")
         self.assertEqual(config.ask_model, "gemini-decision-2")
+        self.assertEqual(config.ask_llm_model, "gemini-3.5-flash-lite")
         self.assertEqual(config.ask_confirm_below, 0.8)
         self.assertEqual(config.ask_timeout, 10)
         self.assertEqual(config.ask_per_minute, 6)
@@ -246,11 +248,13 @@ class EndbotdAskConfigTests(unittest.TestCase):
 
     def test_ask_settings_load_and_relative_key_path_uses_the_config_directory(self) -> None:
         config = self.load(
-            "[ask]\nenabled = true\nmodel = 'gemini-decision-2.1'\nconfirm-below = 1\n"
-            "timeout-seconds = 30\nper-player-per-minute = 60\nkey-path = 'secrets/ask-key'\n"
+            "[ask]\nenabled = true\nmode = 'llm'\nmodel = 'gemini-decision-2.1'\nllm-model = 'gemma-3-12b-it'\n"
+            "confirm-below = 1\ntimeout-seconds = 30\nper-player-per-minute = 60\nkey-path = 'secrets/ask-key'\n"
         )
         self.assertTrue(config.ask_enabled)
+        self.assertEqual(config.ask_mode, "llm")
         self.assertEqual(config.ask_model, "gemini-decision-2.1")
+        self.assertEqual(config.ask_llm_model, "gemma-3-12b-it")
         self.assertEqual(config.ask_confirm_below, 1.0)
         self.assertEqual(config.ask_timeout, 30)
         self.assertEqual(config.ask_per_minute, 60)
@@ -265,10 +269,18 @@ class EndbotdAskConfigTests(unittest.TestCase):
         cases = (
             ('enabled = 1', "ask.enabled"),
             ('enabled = "true"', "ask.enabled"),
+            ("mode = 5", "ask.mode"),
+            ("mode = 'llm3'", "ask.mode"),
+            ("mode = 'LLM'", "ask.mode"),
             ("model = 5", "ask.model"),
             ("model = 'gemini-decision-'", "ask.model"),
             ("model = 'Gemini-decision-2'", "ask.model"),
             ("model = 'gemini-decision-" + "a" * 33 + "'", "ask.model"),
+            ("llm-model = 5", "ask.llm-model"),
+            ("llm-model = 'Gemini-3.5-flash-lite'", "ask.llm-model"),
+            ("llm-model = 'local-model'", "ask.llm-model"),
+            ("llm-model = 'gemini-'", "ask.llm-model"),
+            ("llm-model = 'gemini-" + "a" * 49 + "'", "ask.llm-model"),
             ("confirm-below = true", "ask.confirm-below"),
             ("confirm-below = '0.8'", "ask.confirm-below"),
             ("confirm-below = -0.1", "ask.confirm-below"),

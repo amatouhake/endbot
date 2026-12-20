@@ -144,6 +144,9 @@ class ServerThreadWorld:
     def find_blocks(self, identity_id, block_type, limit, area=None):
         return self._bridge.call(lambda: self._world.find_blocks(identity_id, block_type, limit, area))
 
+    def visible_block_types(self, identity_id, limit):
+        return self._bridge.call(lambda: self._world.visible_block_types(identity_id, limit))
+
     def resolve_area(self, identity_id, area):
         return self._bridge.call(lambda: self._world.resolve_area(identity_id, area))
 

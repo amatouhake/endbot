@@ -1,8 +1,10 @@
 """endbotd's /botask worker: prechecks, interpretation outcomes, candidates and the real plugin link."""
 
+import json
 import shlex
 import threading
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import ClassVar
 
@@ -18,7 +20,7 @@ from endbotd.ask_service import (
     _quoted_sentence,
 )
 from endbotd.decisions import DecisionsError
-from test_endbotd_service import OWNER, ServiceHarness
+from test_endbotd_service import OWNER, CapacityWorld, ServiceHarness
 from test_link import ALICE, FakePlayer, wait_for
 
 
@@ -647,6 +649,27 @@ class AskServiceCandidateTests(unittest.TestCase):
         self.assertEqual(harness.runs[0][0], ["run", "chain", f'Alice "mine {ask.MINE_CANDIDATES[0][0]}"'])
 
 
+class AskLlmLinkWorld(CapacityWorld):
+    def inventory(self, name, identity_id=None):
+        return {"slots": [{"slot": "1", "name": "minecraft:apple", "count": 2}]}
+
+    def visible_block_types(self, identity_id, limit):
+        return ["minecraft:dirt", "minecraft:crafting_table"]
+
+    def world_time(self):
+        return {"time": 1000, "phase": "day"}
+
+
+class WireFakeLlm:
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+
+    def generate(self, contents):
+        self.calls.append(contents)
+        return self.answer
+
+
 class EndbotAskLinkTests(ServiceHarness):
     scripting: ClassVar[dict] = {"enabled": True}
     ask_enabled = True
@@ -656,8 +679,8 @@ class EndbotAskLinkTests(ServiceHarness):
         self.assertIs(self.service.ask_service._control, self.service._runtime_control)
         self.assertIsNot(self.service.ask_service._control, self.service._inputs)
 
-    def prepare(self):
-        link = self.link()
+    def prepare(self, world=None):
+        link = self.link() if world is None else self.link(world=world)
         player = FakePlayer(ALICE, "Alice", xuid=OWNER)
         self.join(link, player)
         self.console(link, "add", "Alice")
@@ -738,6 +761,32 @@ class EndbotAskLinkTests(ServiceHarness):
         ])
         self.assertEqual(view.items[0].action.commands, (("run", "chain", 'Alice "come"'),))
         self.assertEqual(view.items[-1].action.commands, ())
+
+    def test_an_llm_multi_step_plan_crosses_the_link_as_a_run_this_plan_form(self):
+        link, player, sender = self.prepare(world=AskLlmLinkWorld())
+        self.add_bot("Alice", IDENTITY)
+        self.service.ask_service.config = replace(self.service.ask_service.config, ask_mode="llm")
+        answer = json.dumps({"steps": ["walk right 30", "come"], "note": "Walking first."})
+        llm = WireFakeLlm(answer)
+        self.service.ask_service._llm = llm
+        original_request = self.control.request
+
+        def request(operation, **parameters):
+            if operation == "entities":
+                return {"entities": [{"runtimeId": "9", "type": "minecraft:cow"}]}
+            return original_request(operation, **parameters)
+
+        self.control.request = request
+        self.assertEqual(self.submit(link, sender, "botask", "walk right then come"), {"accepted": True, "code": "ok"})
+        self.assertTrue(wait_for(lambda: self.views, timeout=2))
+        self.assertEqual(self.views[0][0], player.name)
+        view = self.views[0][1]
+        self.assertIsInstance(view, ActionScreen)
+        self.assertEqual(view.title, "Run this plan?")
+        self.assertEqual(view.content, '"walk right then come"\n\nWalking first.\n1. walk right 30\n2. come')
+        self.assertEqual(view.items[0].action.commands, (("run", "chain", 'Alice "walk right 30; come"'),))
+        self.assertEqual(view.items[1].action.commands, ())
+        self.assertEqual(len(llm.calls), 1)
 
     def test_other_players_private_and_offline_bots_are_not_offered(self):
         link, _player, sender = self.prepare()

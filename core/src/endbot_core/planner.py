@@ -2,7 +2,9 @@
 
 The module is pure: it reads the world and recipe data it is given, never asks Endbot or the filesystem.
 ``make`` is the only step understood here that ``chain`` itself does not know. The ``recipes`` callback is asked
-with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation.
+with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation. As a known limit,
+choosing a tag member that a later ``make`` needs is not optimized across the whole plan; such a plan is conservatively
+refused, never accepted incorrectly.
 """
 
 from __future__ import annotations
@@ -318,7 +320,6 @@ class _Step:
 
 @dataclass(frozen=True)
 class _Hearth:
-    source: str | None = None
     input_count: int = 0
     makes: int = 1
     smelt_output: str | None = None
@@ -955,7 +956,7 @@ class _Planner:
             state.component_mass[remaining] = max(0, mass - min(possible, mass))
 
     def _advance_hearth(self, hearth: _Hearth, seconds: int, kind: str) -> _Hearth:
-        source, input_count = hearth.source, hearth.input_count
+        input_count = hearth.input_count
         makes, smelt_output = hearth.makes, hearth.smelt_output
         output, output_count, progress = hearth.output, hearth.output_count, hearth.progress
         per_item = _smelt_seconds(kind)
@@ -975,9 +976,9 @@ class _Planner:
             output_count += makes
             progress = 0
             if input_count == 0:
-                source, makes, smelt_output = None, 1, None
+                makes, smelt_output = 1, None
         return replace(
-            hearth, source=source, input_count=input_count, makes=makes, smelt_output=smelt_output,
+            hearth, input_count=input_count, makes=makes, smelt_output=smelt_output,
             output=output, output_count=output_count, progress=progress,
         )
 
@@ -1098,22 +1099,16 @@ class _Planner:
             raise _SimulationProblem(f"the Bot would have {state.inventory.get(source, 0)} {source} at that point")
         hearth = state.hearths.get(kind, _Hearth())
         if hearth.input_count:
-            if source != hearth.source:
-                raise _SimulationProblem(f"the {kind} input still holds {hearth.source}")
-            if hearth.input_count + count > 64:
-                raise _SimulationProblem(f"the {kind} input cannot hold more than 64 {hearth.source}")
+            raise _SimulationProblem(f"wait for the {kind} input to finish and collect first")
         self._consume(state, source, count)
         fuel, pieces = self._choose_fuel(state, count, source)
         if fuel is None:
             raise _SimulationProblem(f"the Bot has no fuel for {count} {source}")
         self._consume(state, fuel, pieces)
-        if hearth.input_count:
-            hearth = replace(hearth, input_count=hearth.input_count + count)
-        else:
-            hearth = replace(
-                hearth, source=source, input_count=count, makes=choice.makes,
-                smelt_output=choice.output, progress=0,
-            )
+        hearth = replace(
+            hearth, input_count=count, makes=choice.makes,
+            smelt_output=choice.output, progress=0,
+        )
         state.hearths[kind] = hearth
         return state
 
@@ -1392,6 +1387,29 @@ class _Planner:
             for name in names
         )
 
+    def _run_waits(self, seconds: int, branch: _State, steps: list[_Step]) -> _State:
+        while seconds:
+            part = min(MAX_WAIT_SECONDS, seconds)
+            step = _Step("wait", f"wait {part}", seconds=part)
+            steps.append(step)
+            branch = self._apply(step, branch)
+            seconds -= part
+        return branch
+
+    def _empty_hearth(self, kind: str, branch: _State, steps: list[_Step]) -> _State:
+        per_item = _smelt_seconds(kind)
+        while True:
+            hearth = branch.hearths.get(kind, _Hearth())
+            if hearth.output_count:
+                step = _Step("collect", f"collect from {kind}", kind=kind, explicit_kind=True)
+                steps.append(step)
+                branch = self._apply(step, branch)
+                continue
+            if not hearth.input_count:
+                return branch
+            remaining = hearth.input_count * per_item - hearth.progress
+            branch = self._run_waits(remaining, branch, steps)
+
     def _plan_smelt(self, item: str, recipe: _SmeltRecipe, missing: int, state: _State,
                     path: tuple[str, ...], depth: int) -> _Outcome:
         inputs = math.ceil(missing / recipe.makes)
@@ -1402,29 +1420,27 @@ class _Planner:
         fuel_outcome = self._plan_fuel(chosen, inputs, branch, path, depth + 1)
         branch = fuel_outcome.state
         steps.extend(fuel_outcome.steps)
+        branch = self._empty_hearth(recipe.block, branch, steps)
+        produced_before = branch.inventory.get(item, 0)
         choice = _SmeltChoice(item, recipe.makes)
         left = inputs
+        batch_size = 64 // recipe.makes
         while left:
-            count = min(64, left)
+            count = min(batch_size, left)
             text = f"smelt {chosen} {count} in {recipe.block}"
             step = _Step("smelt", text, name=chosen, count=count, kind=recipe.block,
                          explicit_count=True, explicit_kind=True, smelt_choice=choice)
             steps.append(step)
             branch = self._apply(step, branch)
             self._release_reserved(branch, chosen, count)
-            wait_left = count * _smelt_seconds(recipe.block)
-            while wait_left:
-                seconds = min(MAX_WAIT_SECONDS, wait_left)
-                text = f"wait {seconds}"
-                step = _Step("wait", text, seconds=seconds)
-                steps.append(step)
-                branch = self._apply(step, branch)
-                wait_left -= seconds
+            branch = self._run_waits(count * _smelt_seconds(recipe.block), branch, steps)
             text = f"collect from {recipe.block}"
             step = _Step("collect", text, kind=recipe.block, explicit_kind=True)
             steps.append(step)
             branch = self._apply(step, branch)
             left -= count
+        if branch.inventory.get(item, 0) < produced_before + missing:
+            raise _NoWay(item, f"smelting did not produce {missing} {item}")
         return _Outcome(steps, branch, 1, inputs * _smelt_seconds(recipe.block))
 
     def _plan_fuel(self, source: str, count: int, state: _State,

@@ -369,19 +369,19 @@ class ReviewRegressionTests(unittest.TestCase):
              "smelt sand 1 in furnace", "wait 10", "collect from furnace", "give glass 65"],
         )
 
-    def test_a_furnace_input_accepts_only_the_same_item_within_sixty_four(self):
+    def test_a_smelt_into_a_nonempty_furnace_input_is_a_plan_problem(self):
         world = experiment_world(
             inventory={"sand": 16, "raw_iron": 1, "coal": 3},
             visible_blocks=frozenset(),
             reachable=frozenset({"furnace"}),
         )
-        steps = ["smelt sand 8 in furnace", "smelt raw_iron 1 in furnace", "wait 90", "collect from furnace"]
-        message = problem(steps, world, recipes_with())
-        self.assertIn("input still holds sand", message)
-        steps = ["smelt sand 8 in furnace", "smelt sand 8 in furnace", "wait 160", "collect from furnace"]
-        self.assertEqual(expand(steps, world, recipes_with()), steps)
-        steps = ["smelt sand 8 in furnace", "wait 10", "smelt sand 8 in furnace", "wait 150", "collect from furnace"]
-        self.assertEqual(expand(steps, world, recipes_with()), steps)
+        for steps in (
+            ["smelt sand 8 in furnace", "smelt raw_iron 1 in furnace", "wait 90", "collect from furnace"],
+            ["smelt sand 8 in furnace", "smelt sand 8 in furnace", "wait 160", "collect from furnace"],
+            ["smelt sand 8 in furnace", "wait 10", "smelt sand 8 in furnace", "wait 150", "collect from furnace"],
+        ):
+            message = problem(steps, world, recipes_with())
+            self.assertIn("wait for the furnace input to finish and collect first", message)
 
     def test_tag_consumption_is_checked_against_the_worst_slot_order(self):
         world = experiment_world(inventory={"oak_planks": 3, "birch_planks": 2}, visible_blocks=frozenset())
@@ -482,6 +482,30 @@ class SecondReviewRegressionTests(unittest.TestCase):
         world = experiment_world(inventory={"shears": 1}, visible_blocks=frozenset({"vine"}))
         self.assertEqual(
             expand(["make vine 1", "give vine 1"], world, recipes_with()), ["mine vine 1", "give vine 1"]
+        )
+
+
+class ThirdReviewRegressionTests(unittest.TestCase):
+    def test_make_smelting_collects_a_previous_output_before_using_the_furnace(self):
+        world = experiment_world(
+            inventory={"sand": 1, "raw_iron": 1, "coal": 2},
+            visible_blocks=frozenset(),
+            reachable=frozenset({"furnace"}),
+        )
+        self.assertEqual(
+            expand(["smelt sand 1", "wait 10", "make iron_ingot 1"], world, recipes_with()),
+            ["smelt sand 1", "wait 10", "collect from furnace",
+             "smelt raw_iron 1 in furnace", "wait 10", "collect from furnace"],
+        )
+        world = experiment_world(
+            inventory={"sand": 2, "raw_iron": 1, "coal": 2},
+            visible_blocks=frozenset(),
+            reachable=frozenset({"furnace"}),
+        )
+        self.assertEqual(
+            expand(["smelt sand 2", "wait 10", "make iron_ingot 1"], world, recipes_with()),
+            ["smelt sand 2", "wait 10", "collect from furnace", "wait 10", "collect from furnace",
+             "smelt raw_iron 1 in furnace", "wait 10", "collect from furnace"],
         )
 
 

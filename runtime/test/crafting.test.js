@@ -178,6 +178,24 @@ test('tag item examples come from the known item names and are capped', () => {
   assert.deepEqual(ingredient.items.slice(0, 2), ['minecraft:acacia_log', 'minecraft:acacia_wood'])
 })
 
+test('a recipe with a tag no known item satisfies is left out, and the other ways stay', () => {
+  const book = new Map([['minecraft:gold_nugget', [
+    { output: { count: 1 }, shaped: false, cells: [{ tag: 'minecraft:is_pickaxe', count: 1 }] },
+    { output: { count: 9 }, shaped: false, cells: [{ name: 'minecraft:gold_ingot', count: 1 }] }
+  ]], ['minecraft:flint', [
+    { output: { count: 1 }, shaped: false, cells: [{ tag: 'minecraft:is_pickaxe', count: 1 }] }
+  ]]])
+  const smelting = new Map([['minecraft:gold_nugget', [
+    { block: 'furnace', input: { tag: 'minecraft:is_pickaxe', count: 1 }, output: { count: 1 } }
+  ]]])
+  const names = ['minecraft:gold_ingot', 'minecraft:iron_pickaxe']
+  const nugget = recipeAnswer('minecraft:gold_nugget', book, smelting, names)
+  assert.deepEqual(nugget.crafting, [{ makes: 9, table: false, ingredients: [{ item: 'minecraft:gold_ingot', count: 1 }] }])
+  assert.deepEqual(nugget.smelting, [])
+  assert.deepEqual(recipeAnswer('minecraft:flint', book, new Map(), names),
+    { item: 'minecraft:flint', crafting: [], smelting: [] })
+})
+
 test('smelting recipes are read by output item with their block, input and count', () => {
   const packet = {
     shaped_recipes: [

@@ -177,6 +177,9 @@ export function ingredientViews (cells, itemNames) {
   return views
 }
 
+// A tag no known item satisfies can never be filled from the inventory, so its recipe is not one the Bot can use.
+const usable = view => view.tag === undefined || view.items.length > 0
+
 /** The read-only answer to how `item` can be crafted or smelted with the recipes BDS sent. */
 export function recipeAnswer (item, craftingBook, smeltingBook, itemNames) {
   return {
@@ -185,12 +188,13 @@ export function recipeAnswer (item, craftingBook, smeltingBook, itemNames) {
       makes: recipe.output.count,
       table: !fits(recipe, GRIDS.inventory),
       ingredients: ingredientViews(recipe.cells, itemNames)
-    })),
+    })).filter(recipe => recipe.ingredients.every(usable)),
     smelting: (smeltingBook.get(item) ?? []).map(recipe => ({
       block: recipe.block,
       input: inputView(recipe.input, itemNames, false),
       makes: recipe.output.count
-    })).sort((a, b) => SMELTING_BLOCKS.indexOf(a.block) - SMELTING_BLOCKS.indexOf(b.block))
+    })).filter(recipe => usable(recipe.input))
+      .sort((a, b) => SMELTING_BLOCKS.indexOf(a.block) - SMELTING_BLOCKS.indexOf(b.block))
   }
 }
 

@@ -180,6 +180,8 @@ or movement state, so it also answers while a container or crafting visit is ope
   output into a book by output item for the query; the routing book and its rules do not change.
 - A tag answer's `items` are the names in the runtime item registry (the registry BDS sends) accepted by the same
   name-based tag rule, in registry order. The list is capped at 32 and `more` counts the entries left out.
+- A recipe with a tag that no registry item satisfies is left out of the answer, since `craft` could never fill it;
+  the item's other recipes stay.
 - The core words the one-line chat replies and the group fan-out; the runtime returns only the structured `recipe`.
 
 ### Interacting with blocks

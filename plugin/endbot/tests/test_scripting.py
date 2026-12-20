@@ -269,6 +269,7 @@ class OperationParityTests(unittest.TestCase):
                  ["hold", "best", "for", "stone", "spare", "5", "with", "fortune"]),
             ],
             "hotbar": [({}, ["hotbar"]), ({"slot": 2}, ["hotbar", "2"])],
+            "recipe": [({"item": "iron_pickaxe"}, ["recipe", "iron_pickaxe"])],
             "radius": [({}, ["radius"]), ({"value": "default"}, ["radius", "default"])],
             "interact": [
                 ({"x": 1, "y": 64, "z": 2, "face": "up"}, ["interact", "1", "64", "2", "up"]),

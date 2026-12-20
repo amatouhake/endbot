@@ -147,6 +147,19 @@ JA: dict[str, str] = {
     "({reason})": "({reason})",
     "(asked for {asked}; {reason})": "(指定は {asked} 個、{reason})",
     "Containers...": "コンテナ...",
+    "show how an item can be crafted or smelted": "アイテムの作り方を表示する",
+    "Lists the server's usable crafting recipes and its furnace, blast furnace and smoker recipes.":
+        "サーバーの使えるクラフトレシピと、かまど、溶鉱炉、燻製器のレシピを一覧表示します。",
+    "(table) means the recipe does not fit the Bot's own 2x2 grid and needs a crafting table.":
+        "(table) は Bot 自身の 2x2 に入らず、作業台が必要なレシピです。",
+    "Read-only: nothing is crafted, moved or smelted.":
+        "読み取り専用です。クラフト、移動、精錬はしません。",
+    "Use recipe <item>": "recipe <item> を使用してください",
+    "{item}: {ingredients}{table} -> {makes}": "{item}: {ingredients}{table} -> {makes}",
+    " (table)": " (作業台)",
+    "smelt {input} in {block} -> {makes} {item}": "{input} を {block} で精錬 -> {item} {makes} 個",
+    "{item}: no recipe": "{item}: レシピはありません",
+    "Recipe...": "レシピ...",
     "craft items from the Bot's inventory": "Bot の持ち物からアイテムをクラフトする",
     "Without at, the Bot crafts in its own 2x2 grid; 3x3 recipes need at and a crafting table within 6 blocks.":
         "at を省くと Bot 自身の 2x2 で作ります。3x3 のレシピは at で6ブロック以内の作業台を指定します。",

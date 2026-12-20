@@ -611,7 +611,7 @@ export function formatDate(seconds: number): string {
 
 // The operations' words on the page; the names themselves stay what chat uses, so English needs no table of its own.
 const OPERATION_WORDS: Record<string, string> = {
-  status: "状態", inventory: "インベントリ", entities: "周囲のエンティティ", entity: "エンティティ", target: "視線の先",
+  status: "状態", inventory: "インベントリ", recipe: "レシピ", entities: "周囲のエンティティ", entity: "エンティティ", target: "視線の先",
   block: "ブロック", blocks: "周囲のブロック", resume: "起動", reconnect: "再接続", despawn: "ログアウト", forget: "完全に削除",
   visibility: "公開範囲", stop: "すべて停止", dismount: "降りる", spawn: "スポーン", rename: "名前を変更", tp: "テレポート",
   goto: "歩いて行く",

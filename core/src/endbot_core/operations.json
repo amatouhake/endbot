@@ -14,6 +14,20 @@
         "prefix": []
       }
     ],
+    "recipe": [
+      {
+        "positional": [
+          [
+            "item",
+            {
+              "type": "string"
+            }
+          ]
+        ],
+        "options": {},
+        "prefix": []
+      }
+    ],
     "entities": [
       {
         "positional": [],
@@ -1304,6 +1318,7 @@
   "capabilities": {
     "status": "read.world",
     "inventory": "read.world",
+    "recipe": "read.world",
     "entities": "read.world",
     "entity": "read.world",
     "target": "read.world",

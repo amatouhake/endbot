@@ -237,6 +237,27 @@ test('swap and hold use authenticated control and project bounded batch replies'
   assert.deepEqual(calls.slice(-2), [{ name: 'Alice', a: 10, b: 2 }, { name: 'Alice', item: 'stone' }])
 })
 
+test('recipe queries use authenticated control and pass the item through', async t => {
+  const calls = []
+  const token = 'r'.repeat(43)
+  const server = new ControlServer({ host: '127.0.0.1', port: 0, token,
+    lifecycle: {
+      recipe: (name, item) => {
+        calls.push([name, item])
+        return { name, recipe: { item, crafting: [], smelting: [] } }
+      }
+    } })
+  await server.listen()
+  t.after(() => server.close())
+  const body = { version: 1, id: 'recipe', token, method: 'recipe',
+    params: { name: 'Alice', item: 'minecraft:stick' } }
+  assert.equal((await request(server.port, { ...body, token: 'wrong' })).ok, false)
+  const response = await request(server.port, body)
+  assert.equal(response.ok, true)
+  assert.equal(response.result.recipe.item, 'minecraft:stick')
+  assert.deepEqual(calls, [['Alice', 'minecraft:stick']])
+})
+
 test('radius query, override and reset use the authenticated control surface', async t => {
   const calls = []
   const token = 'a'.repeat(43)

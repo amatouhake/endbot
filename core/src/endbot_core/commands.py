@@ -444,6 +444,16 @@ HELP_TOPICS: dict[str, HelpTopic] = {
         ("inventory",),
         ("Slots are hotbar 1-9, main 10-36, offhand, head, chest, legs and feet.",),
     ),
+    "recipe": HelpTopic(
+        "recipe",
+        "show how an item can be crafted or smelted",
+        ("recipe <item>",),
+        (
+            "Lists the server's usable crafting recipes and its furnace, blast furnace and smoker recipes.",
+            "(table) means the recipe does not fit the Bot's own 2x2 grid and needs a crafting table.",
+            "Read-only: nothing is crafted, moved or smelted.",
+        ),
+    ),
     "container": HelpTopic(
         "container",
         "show what is in a container",
@@ -709,8 +719,8 @@ def _with_area(command: BotCommand, area: dict) -> BotCommand:
 HELP_PAGES: tuple[tuple[str, ...], ...] = (
     ("spawn", "resume", "reconnect", "despawn", "status", "teleport"),
     ("move", "goto", "look", "jump", "attack", "use", "sprint", "sneak", "stop"),
-    ("inventory", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put", "craft",
-     "radius", "rename", "forget", "visibility", "owner"),
+    ("inventory", "recipe", "hotbar", "swap", "hold", "interact", "destroy", "drop", "container", "take", "put",
+     "craft", "radius", "rename", "forget", "visibility", "owner"),
     ("entities", "entity", "target", "block", "blocks", "dismount"),
 )
 
@@ -1023,6 +1033,7 @@ def _container_command(name: str, operation: str, remaining: list[str]) -> BotCo
     return BotCommand(operation, name, parameters)
 
 
+RECIPE_USAGE = "Use recipe <item>"
 CRAFT_USAGE = "Use craft <item> [count] [with <item>] [at <x> <y> <z>|crafting_table [within <area>]]"
 # As many as the main inventory holds; the same limit as the runtime's.
 CRAFT_COUNT_MAX = 2304
@@ -1137,6 +1148,31 @@ def _item_text(item: dict) -> str:
     durability = item.get("durability")
     text += f" ({durability['remaining']}/{durability['max']})" if durability else ""
     return f"{item['label']}: {text}" if item.get("label") else text
+
+
+def _ingredient_text(ingredient: dict, lang: str) -> str:
+    """One recipe ingredient in the short chat form: ``3 iron_ingot`` or ``2 any planks``."""
+    count = ingredient.get("count")
+    if "item" in ingredient:
+        name = ingredient["item"].removeprefix("minecraft:")
+    else:
+        name = tr(lang, "any {item}", item=ingredient["tag"].removeprefix("minecraft:"))
+    return f"{count} {name}" if count is not None else str(name)
+
+
+def _recipe_lines(recipe: dict, lang: str) -> tuple[str, ...]:
+    """One readable line per crafting or smelting recipe in a ``recipe`` answer."""
+    item = recipe["item"].removeprefix("minecraft:")
+    lines = []
+    for craft in recipe["crafting"]:
+        ingredients = " + ".join(_ingredient_text(ingredient, lang) for ingredient in craft["ingredients"])
+        lines.append(tr(lang, "{item}: {ingredients}{table} -> {makes}", item=item, ingredients=ingredients,
+                          table=tr(lang, " (table)") if craft["table"] else "", makes=craft["makes"]))
+    for smelt in recipe["smelting"]:
+        lines.append(tr(lang, "smelt {input} in {block} -> {makes} {item}",
+                        input=_ingredient_text(smelt["input"], lang), block=smelt["block"],
+                        makes=smelt["makes"], item=item))
+    return tuple(lines) or (tr(lang, "{item}: no recipe", item=item),)
 
 
 def _is_coordinate(value: str) -> bool:
@@ -1461,6 +1497,10 @@ def parse_command(arguments: list[str]) -> BotCommand:
         return BotCommand(operation, name, {"a": a, "b": b})
     if operation in {"container", "take", "put"}:
         return _container_command(name, operation, remaining)
+    if operation == "recipe":
+        if len(remaining) != 1:
+            raise CommandSyntaxError(RECIPE_USAGE)
+        return BotCommand(operation, name, {"item": _item(remaining[0])})
     if operation == "craft":
         return _craft_command(name, remaining)
     if operation == "hold" and remaining and remaining[0].lower() == "best":
@@ -2670,6 +2710,11 @@ class BotCommandService:
             return CommandResult(True, (reply(text, snapshot["name"]),), data=data)
         if self.control is None:
             raise RuntimeError("runtime control is not configured")
+        if command.operation == "recipe":
+            result = control.request("recipe", name=command.name, **command.parameters)
+            data = result["recipe"]
+            messages = tuple(reply(line, result["name"]) for line in _recipe_lines(data, lang))
+            return CommandResult(True, messages, data=data)
         if command.operation == "visibility":
             status = control.request("status", name=command.name)
             identity, name = status["identityId"], status["name"]

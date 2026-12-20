@@ -883,6 +883,14 @@ class PresenterTests(unittest.TestCase):
             [strip_colors(message) for message in self.player.messages],
             ["/bot Alice tp Steve", "/bot Alice stop", "/bot Alice hotbar 2"],
         )
+        clicks["Recipe..."](self.player)
+        modal = self.player.forms[-1]
+        self.assertEqual(type(modal).__name__, "ModalForm")
+        self.submitted.clear()
+        self.player.messages.clear()
+        modal.kwargs["on_submit"](self.player, json.dumps(["Iron_Pickaxe"]))
+        self.assertEqual(self.submitted, [["Alice", "recipe", "iron_pickaxe"]])
+        self.assertEqual(strip_colors(self.player.messages[-1]), "/bot Alice recipe iron_pickaxe")
 
     def test_modal_errors_reply_instead_of_submitting(self):
         _, clicks = self.bot_form()

@@ -831,8 +831,10 @@ test('destroy continuous count ends the loop after that many completed blocks', 
 test('crafting reads the recipes BDS sends and refuses what no recipe or grid can make before opening anything', async t => {
   const { client, session, queued } = await fixture(t)
   await assert.rejects(session.craft({ item: 'minecraft:stick' }), { code: 'blocked', message: /recipes/ })
+  assert.throws(() => session.recipe('minecraft:stick'), { code: 'blocked', message: /recipes/ })
   client.emit('item_registry', { itemstates: [{ name: 'minecraft:stick', runtime_id: 1 },
-    { name: 'minecraft:iron_pickaxe', runtime_id: 2 }, { name: 'minecraft:oak_planks', runtime_id: 3 }] })
+    { name: 'minecraft:iron_pickaxe', runtime_id: 2 }, { name: 'minecraft:oak_planks', runtime_id: 3 },
+    { name: 'minecraft:coal', runtime_id: 5 }] })
   const cell = name => ({ type: 'valid', descriptor_type: 'name', name, metadata: 0, count: 1 })
   const recipe = (id, networkId, width, height, input, output) => ({ recipe_id: id, width, height, input,
     output: [{ network_id: output, count: 1, metadata: 0, block_runtime_id: 0, extra: { has_nbt: 0 } }],
@@ -842,11 +844,28 @@ test('crafting reads the recipes BDS sends and refuses what no recipe or grid ca
       { type: 'valid', descriptor_type: 'item_tag', tag: 'minecraft:planks', count: 1 }], 1),
     recipe('minecraft:iron_pickaxe', 8, 3, 3, Array(9).fill(cell('minecraft:stick')), 2)
   ], shapeless_recipes: [{ recipe_id: 'minecraft:charcoal', input: [cell('minecraft:oak_log')],
-    output: [{ network_id: 3, count: 1, metadata: 0, block_runtime_id: 0, extra: { has_nbt: 0 } }],
+    output: [{ network_id: 5, count: 1, metadata: 0, block_runtime_id: 0, extra: { has_nbt: 0 } }],
     block: 'furnace', priority: 0, network_id: 9 }] })
   assert.deepEqual([...session.recipes.keys()], ['minecraft:stick', 'minecraft:iron_pickaxe'])
   assert.deepEqual(session.smeltingRecipes.get('furnace'), [{ name: 'minecraft:oak_log', metadata: 0, count: 1 }])
   assert.deepEqual(session.smeltingRecipes.get('blast_furnace'), [])
+  assert.deepEqual(session.recipe('stick'), {
+    item: 'minecraft:stick',
+    crafting: [{
+      makes: 1,
+      table: false,
+      ingredients: [
+        { item: 'minecraft:oak_planks', count: 1 },
+        { tag: 'minecraft:planks', count: 1, items: ['minecraft:oak_planks'], more: 0 }
+      ]
+    }],
+    smelting: []
+  })
+  assert.equal(session.recipe('minecraft:iron_pickaxe').crafting[0].table, true)
+  assert.deepEqual(session.recipe('minecraft:coal').smelting,
+    [{ block: 'furnace', input: { item: 'minecraft:oak_log' }, makes: 1 }])
+  assert.deepEqual(session.recipe('minecraft:diamond'), { item: 'minecraft:diamond', crafting: [], smelting: [] })
+  assert.throws(() => session.recipe('not an item'), /Invalid recipe item identifier/)
   queued.length = 0
   assert.equal((await session.craft({ item: 'minecraft:oak_planks' })).reason, 'no_recipe')
   assert.deepEqual(await session.craft({ item: 'minecraft:iron_pickaxe', count: 2 }),

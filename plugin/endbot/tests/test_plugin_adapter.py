@@ -136,6 +136,7 @@ class PluginAdapterTests(unittest.TestCase):
             {
                 "status",
                 "inventory",
+                "recipe",
                 "entities",
                 "entity",
                 "dismount",
@@ -178,6 +179,7 @@ class PluginAdapterTests(unittest.TestCase):
             usages,
         )
         self.assertIn("/bot <name: string> (hotbar)<operation: EndbotHotbarQuery>", usages)
+        self.assertIn("/bot <name: string> (recipe)<operation: EndbotRecipe> <item: string>", usages)
         self.assertTrue(any("EndbotHotbarSet" in usage and "<slot: int>" in usage for usage in usages))
         self.assertIn("/bot <name: string> (drop)<operation: EndbotDropOne>", usages)
         # Each no-argument operation is its own literal so the client lists it by name.

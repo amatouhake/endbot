@@ -40,6 +40,10 @@ class FakeSession extends EventEmitter {
     this.entityFilter = filter
     return [{ runtimeId: '20', type: 'minecraft:cow', distance: 2 }]
   }
+  recipe (item) {
+    this.recipeItem = item
+    return { item, crafting: [], smelting: [] }
+  }
   interactEntity (target) { this.entityTarget = target; return { runtimeId: '20', type: 'minecraft:cow', distance: 2 } }
   attackEntity (target) { this.entityTarget = target; return { runtimeId: '20', type: 'minecraft:cow', distance: 2 } }
   vehicleStatus () { return this.vehicle ?? null }
@@ -154,6 +158,19 @@ test('swap and hold require online sessions and validated control parameters', a
   await lifecycle.despawn('Alice')
   assert.throws(() => lifecycle.swap('Alice', 1, 2))
   assert.throws(() => lifecycle.hold('Alice', 'stone'))
+  await lifecycle.close()
+})
+
+test('a recipe query reads an online session without needing it to be idle', async () => {
+  const { lifecycle, sessions } = fixture()
+  await lifecycle.spawn('Alice')
+  await turn()
+  const answer = lifecycle.recipe('Alice', 'minecraft:stick')
+  assert.equal(sessions[0].recipeItem, 'minecraft:stick')
+  assert.deepEqual(answer.recipe, { item: 'minecraft:stick', crafting: [], smelting: [] })
+  assert.equal(answer.connectionState, 'online')
+  await lifecycle.despawn('Alice')
+  assert.throws(() => lifecycle.recipe('Alice', 'minecraft:stick'), /not online/)
   await lifecycle.close()
 })
 

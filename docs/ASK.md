@@ -17,6 +17,7 @@ Examples:
 
 ```text
 /botask Alice come here
+/botask Alice teleport to me
 /botask Alice hit the nearest zombie 3 times every 2 seconds
 /botask Alice mine 10 oak logs
 /botask Alice give me 2 apples
@@ -33,6 +34,7 @@ Japanese sentences work too:
 
 ```text
 /botask Alice 来て
+/botask Alice テレポートして
 /botask Alice ゾンビを3回殴って
 /botask Alice オークの原木を10個掘って
 /botask Alice りんごを2個渡して
@@ -59,7 +61,8 @@ The answer is always one of the built-in chain skills:
 | Skill | What the Bot does |
 | --- | --- |
 | `stop` | Stop movement and actions |
-| `come` | Come to the asking player |
+| `come` | Walk to the asking player, teleporting only when it cannot walk there |
+| `tp` | Teleport to the asking player at once |
 | `hit` | Hit an entity, optionally a count and an interval |
 | `mine` | Mine one kind of block, optionally a count |
 | `give` | Give one kind of item from the Bot's inventory to the asking player, optionally a count |
@@ -157,7 +160,7 @@ choose among fixed answers:
 - for `give`, `hold` and `drop`, the item types in the chosen Bot's inventory, once each;
 - for `mine`, Endbot's fixed list of minable block types.
 
-The fixed instructions describe the twelve skills, the meaning of count, duration and interval numbers, and the
+The fixed instructions describe the thirteen skills, the meaning of count, duration and interval numbers, and the
 allowed answers.
 
 Endbot does **not** send GamerTags, XUIDs, player or Bot coordinates, or server chat. It does not send other players'

@@ -467,12 +467,14 @@ class QuestionShapeTests(unittest.TestCase):
         self.assertEqual(questions.questions["scope"]["type"], "noul")
         self.assertEqual(set(questions.questions["skill"]["criteria"]), {*ask.SKILLS, "other"})
         for skill, japanese in (
-                ("stop", "止まって"), ("come", "来て/こっち来て"), ("hit", "殴って/攻撃して/倒して"),
-                ("mine", "掘って/壊して/集めて"), ("give", "渡して/ちょうだい/くれ"), ("look", "見て"),
-                ("jump", "ジャンプして"), ("walk", "前に歩いて"), ("hold", "持って"), ("drop", "捨てて"),
-                ("eat", "食べて"), ("wait", "待って")):
+                ("stop", "止まって"), ("come", "来て/こっち来て"), ("tp", "テレポートして/ワープして"),
+                ("hit", "殴って/攻撃して/倒して"), ("mine", "掘って/壊して/集めて"), ("give", "渡して/ちょうだい/くれ"),
+                ("look", "見て"), ("jump", "ジャンプして"), ("walk", "前に歩いて"), ("hold", "持って"),
+                ("drop", "捨てて"), ("eat", "食べて"), ("wait", "待って")):
             with self.subTest(skill=skill):
                 self.assertIn(japanese, questions.questions["skill"]["criteria"][skill])
+        self.assertIn("Walk to the speaker", questions.questions["skill"]["criteria"]["come"])
+        self.assertIn("Teleport to the speaker at once", questions.questions["skill"]["criteria"]["tp"])
         self.assertEqual(questions.bot_keys, {"b01": "Alice", "b02": "Bob"})
         self.assertEqual(set(questions.questions["bot"]["criteria"]), {"b01", "b02", "other", "unnamed"})
         self.assertEqual(questions.questions["bot"]["criteria"]["other"],
@@ -506,7 +508,7 @@ class QuestionShapeTests(unittest.TestCase):
         self.assertEqual(set(wait.questions["time"]["criteria"]),
                          {"morning", "noon", "evening", "night", "duration", "unclear"})
         self.assertEqual(wait.questions["time"]["criteria"]["duration"], "a duration in seconds was given")
-        for skill in ("look", "jump", "eat"):
+        for skill in ("tp", "look", "jump", "eat"):
             with self.subTest(skill=skill):
                 self.assertIsNone(ask.target_questions(skill, (), extracted))
 
@@ -643,6 +645,7 @@ class SuccessfulInterpretationTests(unittest.TestCase):
         cases = (
             ("Alice 止まって", "stop", {}, "stop"),
             ("アリス 来て", "come", {}, "come"),
+            ("Alice テレポートして", "tp", {}, "tp"),
         )
         for sentence, skill, numbers, step in cases:
             bots = ["アリス", "Alice"]
@@ -675,8 +678,9 @@ class SuccessfulInterpretationTests(unittest.TestCase):
         self.assertIsInstance(plan, ask.Plan)
         self.assertEqual(plan.step, "hit 100 400")
 
-    def test_look_jump_and_eat_render_their_steps(self):
+    def test_tp_look_jump_and_eat_render_their_steps(self):
         cases = (
+            ("Alice テレポートして", "tp", "tp"),
             ("Alice 見て", "look", "look"),
             ("Alice ジャンプして", "jump", "jump"),
             ("Alice 食べて", "eat", "eat"),
@@ -687,8 +691,8 @@ class SuccessfulInterpretationTests(unittest.TestCase):
                 self.assertIsInstance(plan, ask.Plan)
                 self.assertEqual((plan.bot, plan.step), ("Alice", step))
 
-    def test_look_and_eat_ignore_stray_numbers_like_come(self):
-        for skill in ("look", "eat"):
+    def test_tp_look_and_eat_ignore_stray_numbers_like_come(self):
+        for skill in ("tp", "look", "eat"):
             with self.subTest(skill=skill):
                 plan = interpret_with_second(f"Alice {skill} 5000", skill, numbers={"n1": "count"})
                 self.assertIsInstance(plan, ask.Plan)
@@ -989,8 +993,8 @@ class RefusalTests(unittest.TestCase):
 
 
 class CandidateAndSafetyTests(unittest.TestCase):
-    def test_an_unnamed_come_or_stop_offers_each_bot(self):
-        for sentence, skill in (("come", "come"), ("stop", "stop")):
+    def test_an_unnamed_no_target_skill_offers_each_bot(self):
+        for sentence, skill in (("come", "come"), ("tp", "tp"), ("stop", "stop")):
             with self.subTest(skill=skill):
                 bots = ["Alice", "Bob"]
                 extracted = ask.extract(sentence, bots)

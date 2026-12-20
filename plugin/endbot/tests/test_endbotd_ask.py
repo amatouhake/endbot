@@ -323,6 +323,16 @@ class AskServiceOutcomeTests(unittest.TestCase):
         self.assertFalse(any(secret_sentence in message for _level, message in harness.logs))
         self.assertIn("outcome=plan skill=come confidence=0.94 code=ok", harness.logs[-1][1])
 
+    def test_a_tp_decision_becomes_the_tp_chain_step_without_a_second_request(self):
+        harness = self.harness(decisions=FakeDecisions(skill="tp"))
+        self.assertTrue(harness.service.submit("Alice teleport to me", harness.principal))
+        self.assertTrue(wait_for(lambda: harness.runs, timeout=2))
+        self.assertEqual(harness.runs, [(["run", "chain", 'Alice "tp"'], harness.principal)])
+        self.assertEqual(len(harness.decisions.calls), 1)
+        self.assertEqual((harness.control.calls, harness.world.inventory_calls), ([], []))
+        self.assertTrue(harness.finish())
+        self.assertIn("outcome=plan skill=tp confidence=0.94 code=ok", harness.logs[-1][1])
+
     def test_low_confidence_becomes_a_stateless_form_of_commands_plus_cancel(self):
         decisions = FakeDecisions(confidence=0.6, alternatives={"stop": 0.3})
         harness = self.harness(decisions=decisions)

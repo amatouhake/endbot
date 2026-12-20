@@ -234,6 +234,23 @@ test('come fails a walk start refused for another reason without teleporting', a
   assert.deepEqual(fake.calls, [['goto', { target: 'me' }]]);
 });
 
+test('tp teleports to whoever started the run and waits for arrival', async () => {
+  const fake = fakeBot();
+  const run = startRun(source, { bot: 'Alice', steps: 'tp' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(fake.calls, [['tp', { target: 'me' }], ['wait', 'tp']]);
+  assert.deepEqual(fake.jobWaits, [200]);
+});
+
+test('tp aliases parse and run', async () => {
+  const fake = fakeBot();
+  const steps = ['teleport', 'テレポートして', 'テレポート', 'ワープして', 'ワープ'].join(';');
+  const run = startRun(source, { bot: 'Alice', steps }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), Array.from({ length: 5 }, () => ['tp', { target: 'me' }]));
+  assert.equal(fake.calls.filter(call => call[0] === 'wait' && call[1] === 'tp').length, 5);
+});
+
 test('new skill forms and Japanese aliases parse and run', async () => {
   const fake = fakeBot({ eat: true, slots: [
     { slot: '1', name: 'minecraft:cobblestone', count: 64 }, { slot: '2', name: 'minecraft:bread', count: 1 },
@@ -266,6 +283,7 @@ test('every step is checked before anything runs', async () => {
     ['hit zombie 0', /count must be/],
     ['mine stone 5 6', /mine <type> \[count\]/],
     ['come now', /come takes nothing/],
+    ['tp now', /tp takes nothing/],
     ['stop; look now', /step 2: look takes nothing/],
     ['stop; jump 0', /step 2: jump: count must be 1-64/],
     ['stop; jump 65', /step 2: jump: count must be 1-64/],

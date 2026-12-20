@@ -21,6 +21,8 @@ local COME_FALLBACK = {too_far = true, no_path = true, node_limit = true, ["read
 local ALIASES = {
     stop = "stop", ["止まって"] = "stop", ["止まれ"] = "stop", ["止めて"] = "stop",
     come = "come", ["来て"] = "come", ["こっち来て"] = "come",
+    tp = "tp", teleport = "tp", ["テレポートして"] = "tp", ["テレポート"] = "tp",
+    ["ワープして"] = "tp", ["ワープ"] = "tp",
     hit = "hit", ["殴って"] = "hit", ["攻撃して"] = "hit",
     mine = "mine", ["掘って"] = "mine",
     give = "give", ["渡して"] = "give", ["ちょうだい"] = "give",
@@ -81,10 +83,10 @@ local function parseStep(text)
     local skill = ALIASES[string.lower(w[1])]
     if skill == nil then
         return nil, "unknown skill " .. w[1]
-            .. " (stop, come, hit, mine, give, look, jump, walk, hold, drop, eat, wait, smelt, collect)"
+            .. " (stop, come, tp, hit, mine, give, look, jump, walk, hold, drop, eat, wait, smelt, collect)"
     end
     local rest = table.move(w, 2, #w, 1, {})
-    if skill == "stop" or skill == "come" or skill == "look" or skill == "eat" then
+    if skill == "stop" or skill == "come" or skill == "tp" or skill == "look" or skill == "eat" then
         if #rest > 0 then return nil, skill .. " takes nothing" end
         return {skill = skill}
     elseif skill == "hit" then
@@ -313,16 +315,17 @@ function skills.stop(b)
     return r.ok, r.reason
 end
 
+function skills.tp(b)
+    local r = b:tp("me")
+    if not r.ok then return false, r.reason end
+    if r.job == nil then return true end
+    return awaitEnd(r.job, 200, "arrived", "the teleport was not acknowledged")
+end
+
 function skills.come(b)
-    local function teleport()
-        local r = b:tp("me")
-        if not r.ok then return false, r.reason end
-        if r.job == nil then return true end
-        return awaitEnd(r.job, 200, "arrived", "the teleport was not acknowledged")
-    end
     local function cannotWalk(why)
         log(string.format("%s: cannot walk there (%s); teleporting", a.bot, why))
-        return teleport()
+        return skills.tp(b)
     end
     local r = b:goto("me")
     if not r.ok then

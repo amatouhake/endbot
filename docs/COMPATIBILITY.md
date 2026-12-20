@@ -520,6 +520,17 @@ Not run:
   surviving a run's cleanup, a runaway loop ended by the execution budget, the operation rate limit throttling, a
   message flood ending the run, and mining at spots.
   - The two rate-limit cases ran on the current pair (2026-11-02), the others on the earlier pair (2026-10-23).
+- **One human Windows client with two Bots, on 0.10.1-dev.1 and 0.10.1-dev.2 builds of main on the current pair
+  (2026-12-19 to 2026-12-20; dev.2 was built from 8a4a2aa, and #416 was copied in by hand):**
+  - `goto me` and `goto <x> <y> <z>` walked and ended `arrived`.
+  - `chain` `come` walked to the player, and teleported after logging `cannot walk there (no_path)`.
+  - `give` came first and refused when the Bot held none of the item.
+  - `tp`, `stop`, `mine` and `hit`, as `chain` steps and from `/botask`.
+  - `/botask`:
+    - English, Japanese and romaji sentences became `come`, `tp`, `stop`, `mine` and `hit` plans;
+    - a low-confidence reading opened the candidates form;
+    - a request outside its skills was refused as out of scope.
+  - The player judged every result as expected. The difficulty was peaceful for the dev.2 checks.
 - **Linux with `os-confinement = true`, on the 0.7.1 release files (2026-11-17, Ubuntu under WSL2, Bots only,
   [#299](https://github.com/amatouhake/endbot/issues/299)):**
   - Declaration checks passed with a newly added script, through `/botscript reload` and `/botscript trigger add`
@@ -551,9 +562,8 @@ Not run:
   platforms, beyond the unit and OS probes;
 - for the UI pack: the field on a mobile client, a fresh achievement unlock with the pack active, and serving the pack
   as a server resource pack instead of a global one ([#277](https://github.com/amatouhake/endbot/issues/277)).
-- the built-in `chain` script and its skills (`stop`, `come`, `tp`, `hit`, `mine`, `give`, `look`, `jump`, `walk`,
-  `hold`, `drop`, `eat`, `wait`, `smelt`, `collect`) in game, including `come` walking via `goto` and falling back
-  to teleporting only when walking cannot get there; so far only unit tests against a fake host.
+- in game: a player target re-checked after the player moved away, and these `chain` skills: `look`, `jump`, `walk`, `hold`, `drop`, `eat`, `wait`, `smelt` and `collect`, and
+  `give` actually dropping items. They have only unit tests against a fake host. `eat` cannot work on peaceful.
 
 ### Permissions and endbotd
 

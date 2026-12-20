@@ -15,6 +15,7 @@ from fractions import Fraction
 from typing import Any
 
 from endbot_core.tool_table import BLOCKS, HARVEST
+from endbot_core.tools import SHEARS_ONLY, SHEARS_OR_SILK_TOUCH, SILK_TOUCH_ONLY
 
 MAX_STEPS = 16
 MAX_COUNT = 1000
@@ -158,6 +159,11 @@ def _qualified(name: str) -> str:
     return name if ":" in name else f"minecraft:{name}"
 
 
+def _chain_item_name(skill: str, name: str) -> str:
+    reserved = name in NOT_ITEMS and (name != "chest" or skill in {"give", "drop", "smelt"})
+    return _qualified(name) if reserved else name
+
+
 def _whole(word: str, low: int, high: int) -> int | None:
     if not NUMERIC_TYPE.fullmatch(word):
         return None
@@ -212,7 +218,6 @@ class _RecipeData:
 class _CraftChoice:
     makes: int
     table: bool
-    ingredients: tuple[tuple[str, int], ...]  # concrete item -> total count for this step
     index: int
 
 
@@ -279,7 +284,7 @@ class _Step:
             parts.append(self.name or "")
             return " ".join(parts)
         if self.skill in {"mine", "give", "drop", "craft", "smelt", "put", "take"}:
-            parts.append(self.name or "")
+            parts.append(_chain_item_name(self.skill, self.name or ""))
         if self.skill == "mine":
             if self.condition is not None:
                 parts.extend(("until", self.condition))
@@ -312,17 +317,14 @@ class _Step:
 
 
 @dataclass(frozen=True)
-class _Batch:
-    output: str
-    count: int
-    start: int
-    finish: int
-    collected: bool = False
-
-
-@dataclass(frozen=True)
 class _Hearth:
-    batches: tuple[_Batch, ...] = ()
+    source: str | None = None
+    input_count: int = 0
+    makes: int = 1
+    smelt_output: str | None = None
+    output: str | None = None
+    output_count: int = 0
+    progress: int = 0
 
 
 @dataclass
@@ -330,11 +332,19 @@ class _State:
     inventory: dict[str, int]
     reserved: dict[str, int] = field(default_factory=dict)
     hearths: dict[str, _Hearth] = field(default_factory=dict)
-    clock: int = 0
     claimed: set[str] = field(default_factory=set)
+    upper: dict[str, int] = field(default_factory=dict)
+    components: dict[str, frozenset[str]] = field(default_factory=dict)
+    component_mass: dict[frozenset[str], int] = field(default_factory=dict)
+    consumption: dict[str, int] = field(default_factory=dict)
 
     def copy(self) -> _State:
-        return _State(dict(self.inventory), dict(self.reserved), dict(self.hearths), self.clock, set(self.claimed))
+        return _State(
+            inventory=dict(self.inventory), reserved=dict(self.reserved), hearths=dict(self.hearths),
+            claimed=set(self.claimed), upper=dict(self.upper),
+            components=dict(self.components), component_mass=dict(self.component_mass),
+            consumption=dict(self.consumption),
+        )
 
     def available(self, item: str) -> int:
         return max(0, self.inventory.get(item, 0) - self.reserved.get(item, 0))
@@ -559,6 +569,20 @@ def _drop(block: str) -> tuple[str, int]:
     return DROPS.get(block, (block, 1))
 
 
+def _special_no_drop(block: str) -> bool:
+    qualified = _qualified(block)
+    return qualified in SILK_TOUCH_ONLY or qualified in SHEARS_ONLY or qualified in SHEARS_OR_SILK_TOUCH
+
+
+def _mined_drop(block: str, inventory: Mapping[str, int]) -> tuple[str, int] | None:
+    qualified = _qualified(block)
+    if qualified in SILK_TOUCH_ONLY:
+        return None
+    if (qualified in SHEARS_ONLY or qualified in SHEARS_OR_SILK_TOUCH) and inventory.get("shears", 0) <= 0:
+        return None
+    return _drop(block)
+
+
 def _burnable_wood(name: str) -> bool:
     base = name.removeprefix("stripped_")
     for suffix in ("_log", "_wood"):
@@ -676,7 +700,8 @@ class _Planner:
         for item, count in world.inventory.items():
             item = _canon(item)
             inventory[item] = inventory.get(item, 0) + max(0, int(count))
-        self.initial = _State({item: count for item, count in inventory.items() if count > 0})
+        initial_inventory = {item: count for item, count in inventory.items() if count > 0}
+        self.initial = _State(initial_inventory, upper=dict(initial_inventory))
         self.visible = frozenset(_canon(block) for block in world.visible_blocks)
         self.reachable = frozenset(_canon(block) for block in world.reachable)
         self.entities = frozenset(_canon(entity.removeprefix("@")) for entity in world.entities)
@@ -777,10 +802,10 @@ class _Planner:
         needs: dict[str, int] = {}
         state = start
         for step in plan:
-            before = state.inventory
+            before = state.consumption
             state = self._apply(step, state)
-            for item, count in before.items():
-                used = count - state.inventory.get(item, 0)
+            for item, count in state.consumption.items():
+                used = count - before.get(item, 0)
                 if used > 0:
                     needs[item] = needs.get(item, 0) + used
         return needs
@@ -803,17 +828,33 @@ class _Planner:
             raise _problem(index, step.text, str(error)) from error
 
     def _add(self, state: _State, item: str, count: int) -> None:
-        if count > 0:
-            state.inventory[item] = state.inventory.get(item, 0) + count
+        if count <= 0:
+            return
+        state.inventory[item] = state.inventory.get(item, 0) + count
+        state.upper[item] = state.upper.get(item, 0) + count
+        key = state.components.get(item)
+        if key is not None:
+            state.component_mass[key] = state.component_mass.get(key, 0) + count
 
     def _consume(self, state: _State, item: str, count: int) -> None:
         if state.inventory.get(item, 0) < count:
             raise _SimulationProblem(f"the Bot would have {state.inventory.get(item, 0)} {item} at that point")
+        state.consumption[item] = state.consumption.get(item, 0) + count
         left = state.inventory[item] - count
         if left:
             state.inventory[item] = left
         else:
             state.inventory.pop(item, None)
+        upper_left = max(0, state.upper.get(item, 0) - count)
+        if upper_left:
+            state.upper[item] = upper_left
+        else:
+            state.upper.pop(item, None)
+        key = state.components.get(item)
+        if key is not None:
+            state.component_mass[key] = max(0, state.component_mass.get(key, 0) - count)
+
+    def _release_reserved(self, state: _State, item: str, count: int) -> None:
         if item in state.reserved:
             remaining = state.reserved[item] - count
             if remaining > 0:
@@ -826,6 +867,87 @@ class _Planner:
             raise _SimulationProblem(f"the Bot would have {state.available(item)} {item} at that point")
         state.reserved[item] = state.reserved.get(item, 0) + count
 
+    def _guaranteed_items(self, state: _State, items: Sequence[str]) -> int:
+        names = set(items)
+        total = 0
+        covered = set()
+        for key in set(state.components.values()):
+            intersection = key & names
+            if not intersection:
+                continue
+            lower = sum(state.inventory.get(item, 0) for item in intersection)
+            outside = key - names
+            outside_upper = sum(state.upper.get(item, 0) for item in outside)
+            total += max(lower, state.component_mass.get(key, 0) - outside_upper)
+            covered.update(intersection)
+        for item in names - covered:
+            total += state.inventory.get(item, 0)
+        return total
+
+    def _join_components(self, state: _State, items: Sequence[str], consumed: int) -> None:
+        keys = {key for item in items if (key := state.components.get(item)) is not None}
+        union = set(items)
+        for key in keys:
+            union.update(key)
+        mass = 0
+        covered = set()
+        for key in keys:
+            mass += state.component_mass.pop(key, 0)
+            covered.update(key)
+        for item in union - covered:
+            mass += state.inventory.get(item, 0)
+        joined = frozenset(union)
+        for item in union:
+            state.components[item] = joined
+        mass = max(0, mass - consumed)
+        state.component_mass[joined] = mass
+        for item in union:
+            upper = min(state.upper.get(item, 0), mass)
+            if upper:
+                state.upper[item] = upper
+            else:
+                state.upper.pop(item, None)
+
+    def _consume_ambiguous(self, state: _State, items: Sequence[str], count: int) -> None:
+        possible = tuple(dict.fromkeys(item for item in items if state.upper.get(item, 0) > 0))
+        if not possible or self._guaranteed_items(state, possible) < count:
+            raise _SimulationProblem("the Bot does not have enough interchangeable ingredients")
+        self._join_components(state, possible, count)
+        target = min(possible, key=lambda item: (-state.inventory.get(item, 0), -state.upper.get(item, 0), item))
+        state.consumption[target] = state.consumption.get(target, 0) + count
+        for item in possible:
+            held = state.inventory.get(item, 0)
+            if not held:
+                continue
+            left = max(0, held - count)
+            if left:
+                state.inventory[item] = left
+            else:
+                state.inventory.pop(item, None)
+
+    def _advance_hearth(self, hearth: _Hearth, seconds: int, kind: str) -> _Hearth:
+        source, input_count = hearth.source, hearth.input_count
+        makes, smelt_output = hearth.makes, hearth.smelt_output
+        output, output_count, progress = hearth.output, hearth.output_count, hearth.progress
+        per_item = _smelt_seconds(kind)
+        while seconds and input_count:
+            needed = per_item - progress
+            if seconds < needed:
+                progress += seconds
+                seconds = 0
+                break
+            seconds -= needed
+            input_count -= 1
+            output = smelt_output
+            output_count += makes
+            progress = 0
+            if input_count == 0:
+                source, makes, smelt_output = None, 1, None
+        return replace(
+            hearth, source=source, input_count=input_count, makes=makes, smelt_output=smelt_output,
+            output=output, output_count=output_count, progress=progress,
+        )
+
     def _apply(self, step: _Step, before: _State) -> _State:
         state = before.copy()
         skill = step.skill
@@ -835,7 +957,8 @@ class _Planner:
             return state
         if skill == "wait":
             if step.seconds is not None:
-                state.clock += step.seconds
+                for kind, hearth in list(state.hearths.items()):
+                    state.hearths[kind] = self._advance_hearth(hearth, step.seconds, kind)
             return state
         if skill == "hit":
             entity = step.entity or "nearest"
@@ -849,10 +972,10 @@ class _Planner:
                 raise _SimulationProblem(f"the Bot would have 0 {step.name} at that point")
             return state
         if skill == "eat":
-            food = next((item for item in sorted(state.inventory) if item in FOODS and state.inventory[item] > 0), None)
-            if food is None:
+            foods = tuple(item for item in sorted(state.upper) if item in FOODS and state.upper[item] > 0)
+            if not foods or self._guaranteed_items(state, foods) < 1:
                 raise _SimulationProblem("the Bot has no food to eat")
-            self._consume(state, food, 1)
+            self._consume_ambiguous(state, foods, 1)
             return state
         if skill == "mine":
             return self._apply_mine(step, state)
@@ -888,8 +1011,10 @@ class _Planner:
             if not any(state.inventory.get(_canon(tool), 0) > 0 for tool in tools):
                 raise _SimulationProblem(f"mining {block} needs one of its harvest tools")
         count = step.count or 1
-        item, each = _drop(block)
-        self._add(state, item, count * each)
+        drop = _mined_drop(block, state.inventory)
+        if drop is not None:
+            item, each = drop
+            self._add(state, item, count * each)
         return state
 
     def _apply_craft(self, step: _Step, state: _State) -> _State:
@@ -906,11 +1031,21 @@ class _Planner:
         if choice.table and "crafting_table" not in self.reachable:
             raise _SimulationProblem(f"{item} needs a crafting table")
         batches = math.ceil(count / choice.makes)
-        for ingredient, needed in choice.ingredients:
-            if state.inventory.get(ingredient, 0) < needed:
-                held = state.inventory.get(ingredient, 0)
-                raise _SimulationProblem(f"the Bot would have {held} {ingredient} at that point")
-            self._consume(state, ingredient, needed)
+        recipes = self.book(item).crafting
+        if not 0 <= choice.index < len(recipes):
+            raise _SimulationProblem(f"no crafting recipe makes {item}")
+        recipe = recipes[choice.index]
+        for ingredient in recipe.ingredients:
+            needed = ingredient.count * batches
+            if ingredient.item:
+                held = state.inventory.get(ingredient.item, 0)
+                if held < needed:
+                    raise _SimulationProblem(f"the Bot would have {held} {ingredient.item} at that point")
+                self._consume(state, ingredient.item, needed)
+                continue
+            if self._guaranteed_items(state, ingredient.items) < needed:
+                raise _SimulationProblem(f"the Bot does not have the ingredients for {item}")
+            self._consume_ambiguous(state, ingredient.items, needed)
         self._add(state, item, batches * choice.makes)
         return state
 
@@ -925,17 +1060,30 @@ class _Planner:
             raise _SimulationProblem(f"{source} is not a smelting input for a {kind}")
         if state.inventory.get(source, 0) < count:
             raise _SimulationProblem(f"the Bot would have {state.inventory.get(source, 0)} {source} at that point")
+        hearth = state.hearths.get(kind, _Hearth())
+        if hearth.input_count:
+            if source != hearth.source:
+                raise _SimulationProblem(f"the {kind} input still holds {hearth.source}")
+            if hearth.input_count + count > 64:
+                raise _SimulationProblem(f"the {kind} input cannot hold more than 64 {hearth.source}")
+        if hearth.output is not None and hearth.output != choice.output:
+            raise _SimulationProblem(f"the {kind} output already holds {hearth.output}")
+        pending = hearth.input_count * hearth.makes
+        if hearth.output_count + pending + count * choice.makes > 64:
+            raise _SimulationProblem(f"the {kind} output cannot hold more than 64 {choice.output}")
         self._consume(state, source, count)
         fuel, pieces = self._choose_fuel(state, count, source)
         if fuel is None:
             raise _SimulationProblem(f"the Bot has no fuel for {count} {source}")
         self._consume(state, fuel, pieces)
-        hearth = state.hearths.get(kind, _Hearth())
-        per_item = _smelt_seconds(kind)
-        start = max((batch.finish for batch in hearth.batches), default=state.clock)
-        start = max(start, state.clock)
-        batch = _Batch(choice.output, count * choice.makes, start, start + count * per_item)
-        state.hearths[kind] = _Hearth((*hearth.batches, batch))
+        if hearth.input_count:
+            hearth = replace(hearth, input_count=hearth.input_count + count)
+        else:
+            hearth = replace(
+                hearth, source=source, input_count=count, makes=choice.makes,
+                smelt_output=choice.output, progress=0,
+            )
+        state.hearths[kind] = hearth
         return state
 
     def _apply_collect(self, step: _Step, state: _State) -> _State:
@@ -943,17 +1091,10 @@ class _Planner:
         if kind not in self.reachable:
             raise _SimulationProblem(f"no {kind} is in reach")
         hearth = state.hearths.get(kind, _Hearth())
-        batches = []
-        collected = False
-        for batch in hearth.batches:
-            if not batch.collected and batch.finish <= state.clock:
-                self._add(state, batch.output, batch.count)
-                batch = _Batch(batch.output, batch.count, batch.start, batch.finish, True)
-                collected = True
-            batches.append(batch)
-        if not collected:
+        if hearth.output_count <= 0 or hearth.output is None:
             raise _SimulationProblem(f"nothing in the {kind} is finished yet")
-        state.hearths[kind] = _Hearth(tuple(batches))
+        self._add(state, hearth.output, hearth.output_count)
+        state.hearths[kind] = replace(hearth, output=None, output_count=0)
         return state
 
     def _choose_craft(self, item: str, count: int, state: _State) -> _CraftChoice | None:
@@ -961,35 +1102,19 @@ class _Planner:
             if recipe.table and "crafting_table" not in self.reachable:
                 continue
             batches = math.ceil(count / recipe.makes)
-            assignments = self._assignments(recipe, batches, state)
-            if assignments is not None:
-                return _CraftChoice(recipe.makes, recipe.table, assignments, recipe.index)
+            if self._can_use_recipe(recipe, batches, state):
+                return _CraftChoice(recipe.makes, recipe.table, recipe.index)
         return None
 
-    def _assignments(self, recipe: _CraftRecipe, batches: int, state: _State) -> tuple[tuple[str, int], ...] | None:
-        assignments = []
+    def _can_use_recipe(self, recipe: _CraftRecipe, batches: int, state: _State) -> bool:
         for ingredient in recipe.ingredients:
             needed = ingredient.count * batches
             if ingredient.item:
                 if state.inventory.get(ingredient.item, 0) < needed:
-                    return None
-                assignments.append((ingredient.item, needed))
-                continue
-            remaining = needed
-            candidates = sorted(
-                enumerate(ingredient.items), key=lambda pair: (-state.inventory.get(pair[1], 0), pair[0])
-            )
-            for _position, item in candidates:
-                held = state.inventory.get(item, 0)
-                use = min(held, remaining)
-                if use:
-                    assignments.append((item, use))
-                    remaining -= use
-                if remaining == 0:
-                    break
-            if remaining:
-                return None
-        return tuple(assignments)
+                    return False
+            elif self._guaranteed_items(state, ingredient.items) < needed:
+                return False
+        return True
 
     def _choose_fuel(self, state: _State, count: int, source: str) -> tuple[str | None, int]:
         best: tuple[int, str, int] | None = None
@@ -1111,6 +1236,28 @@ class _Planner:
                 self._reserve(branch, chosen, part)
             requirements.append((ingredient.count, allocation))
             steps.extend(outcome.steps)
+        for _repair_round in range(4):
+            repaired = False
+            for ingredient in recipe.ingredients:
+                needed = ingredient.count * batches
+                if ingredient.item:
+                    deficit = needed - branch.inventory.get(ingredient.item, 0)
+                    if deficit <= 0:
+                        continue
+                    target = deficit + branch.available(ingredient.item)
+                    outcome = self._obtain(ingredient.item, target, branch, path, depth + 1)
+                else:
+                    deficit = needed - self._guaranteed_items(branch, ingredient.items)
+                    if deficit <= 0:
+                        continue
+                    _chosen, outcome = self._plan_ingredient(
+                        ingredient, deficit, branch, path, depth + 1, additional=True
+                    )
+                branch = outcome.state
+                steps.extend(outcome.steps)
+                repaired = True
+            if not repaired:
+                break
         ledgers = []
         for _per_craft, allocation in requirements:
             ledger: dict[str, int] = {}
@@ -1137,11 +1284,13 @@ class _Planner:
                         break
                 if units:
                     raise _SimulationProblem("the craft reservation was too small")
-            choice = _CraftChoice(recipe.makes, recipe.table, tuple(step_assignments), recipe.index)
+            choice = _CraftChoice(recipe.makes, recipe.table, recipe.index)
             text = f"craft {item} {made}"
             step = _Step("craft", text, name=item, count=made, explicit_count=True, craft_choice=choice)
             steps.append(step)
             branch = self._apply(step, branch)
+            for chosen, take in step_assignments:
+                self._release_reserved(branch, chosen, take)
             left -= use
         return _Outcome(steps, branch, 0, preference)
 
@@ -1166,9 +1315,10 @@ class _Planner:
         return ((chosen, needed),), outcome
 
     def _plan_ingredient(self, ingredient: _Ingredient, needed: int, state: _State,
-                         path: tuple[str, ...], depth: int) -> tuple[str, _Outcome]:
+                         path: tuple[str, ...], depth: int, additional: bool = False) -> tuple[str, _Outcome]:
         if ingredient.item:
-            return ingredient.item, self._obtain(ingredient.item, needed, state, path, depth)
+            count = needed + state.available(ingredient.item) if additional else needed
+            return ingredient.item, self._obtain(ingredient.item, count, state, path, depth)
         if not ingredient.items:
             raise _NoWay(ingredient.tag or "ingredient", f"no known item satisfies {ingredient.tag}")
         choices = []
@@ -1176,7 +1326,8 @@ class _Planner:
         for index, item in enumerate(ingredient.items):
             held = state.available(item)
             try:
-                outcome = self._obtain(item, needed, state, path, depth)
+                count = needed + state.available(item) if additional else needed
+                outcome = self._obtain(item, count, state, path, depth)
             except _NoWay as error:
                 failures.append(error)
                 continue
@@ -1189,8 +1340,11 @@ class _Planner:
             raise failures[0]
         raise _NoWay(ingredient.tag or "ingredient", f"no way to satisfy {ingredient.tag}")
 
+    def _visible_drop(self, item: str) -> bool:
+        return any(not _special_no_drop(block) and _drop(block)[0] == item for block in self.visible)
+
     def _locally_supported(self, item: str, state: _State) -> bool:
-        if state.available(item) > 0 or any(_drop(block)[0] == item for block in self.visible):
+        if state.available(item) > 0 or self._visible_drop(item):
             return True
         for recipe in self.book(item).crafting:
             if recipe.table and "crafting_table" not in self.reachable:
@@ -1202,7 +1356,7 @@ class _Planner:
     def _ingredient_supported(self, ingredient: _Ingredient, state: _State) -> bool:
         names = (ingredient.item,) if ingredient.item else ingredient.items
         return any(
-            name and (state.available(name) > 0 or any(_drop(block)[0] == name for block in self.visible))
+            name and (state.available(name) > 0 or self._visible_drop(name))
             for name in names
         )
 
@@ -1225,19 +1379,20 @@ class _Planner:
                          explicit_count=True, explicit_kind=True, smelt_choice=choice)
             steps.append(step)
             branch = self._apply(step, branch)
-            left -= count
-        wait_left = inputs * _smelt_seconds(recipe.block)
-        while wait_left:
-            seconds = min(MAX_WAIT_SECONDS, wait_left)
-            text = f"wait {seconds}"
-            step = _Step("wait", text, seconds=seconds)
+            self._release_reserved(branch, chosen, count)
+            wait_left = count * _smelt_seconds(recipe.block)
+            while wait_left:
+                seconds = min(MAX_WAIT_SECONDS, wait_left)
+                text = f"wait {seconds}"
+                step = _Step("wait", text, seconds=seconds)
+                steps.append(step)
+                branch = self._apply(step, branch)
+                wait_left -= seconds
+            text = f"collect from {recipe.block}"
+            step = _Step("collect", text, kind=recipe.block, explicit_kind=True)
             steps.append(step)
             branch = self._apply(step, branch)
-            wait_left -= seconds
-        text = f"collect from {recipe.block}"
-        step = _Step("collect", text, kind=recipe.block, explicit_kind=True)
-        steps.append(step)
-        branch = self._apply(step, branch)
+            left -= count
         return _Outcome(steps, branch, 1, inputs * _smelt_seconds(recipe.block))
 
     def _plan_fuel(self, source: str, count: int, state: _State,
@@ -1281,6 +1436,8 @@ class _Planner:
         choices = []
         failures = []
         for block in sorted(self.visible):
+            if _special_no_drop(block):
+                continue
             drop, each = _drop(block)
             if drop != item:
                 continue
@@ -1355,12 +1512,7 @@ def _merge_pair(first: _Step, second: _Step) -> _Step | None:
     count = first_count + second_count
     if count > 64 or first_count % left.makes or second_count % left.makes:
         return None
-    amounts: dict[str, int] = {}
-    for choice in (left, right):
-        for item, part in choice.ingredients:
-            amounts[item] = amounts.get(item, 0) + part
-    ingredients = tuple((item, amounts[item]) for item in sorted(amounts))
-    choice = _CraftChoice(left.makes, left.table, ingredients, left.index)
+    choice = _CraftChoice(left.makes, left.table, left.index)
     text = f"craft {first.name} {count}"
     return _Step("craft", text, name=first.name, count=count, explicit_count=True, craft_choice=choice)
 

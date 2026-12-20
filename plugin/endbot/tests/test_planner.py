@@ -340,9 +340,118 @@ class BatchingTests(unittest.TestCase):
         )
 
 
+class ReviewRegressionTests(unittest.TestCase):
+    def test_blocks_needing_silk_touch_or_shears_are_not_make_mining_sources(self):
+        world = experiment_world(
+            inventory={"sand": 1, "coal": 1},
+            visible_blocks=frozenset({"glass"}),
+            reachable=frozenset({"furnace"}),
+        )
+        self.assertEqual(
+            expand(["make glass 1"], world, recipes_with()),
+            ["smelt sand 1 in furnace", "wait 10", "collect from furnace"],
+        )
+        world = experiment_world(inventory={}, visible_blocks=frozenset({"glass"}))
+        message = problem(["mine glass 3", "give glass 1"], world, recipes_with())
+        self.assertIn("would have 0 glass", message)
+        world = experiment_world(inventory={"shears": 1}, visible_blocks=frozenset({"vine"}))
+        self.assertEqual(expand(["mine vine 2", "give vine 2"], world, recipes_with()), ["mine vine 2", "give vine 2"])
+
+    def test_smelting_expansion_collects_each_furnace_batch_before_the_next(self):
+        world = experiment_world(
+            inventory={"sand": 65, "coal_block": 2},
+            visible_blocks=frozenset(),
+            reachable=frozenset({"furnace"}),
+        )
+        self.assertEqual(
+            expand(["make glass 65", "give glass 65"], world, recipes_with()),
+            ["smelt sand 64 in furnace", "wait 600", "wait 40", "collect from furnace",
+             "smelt sand 1 in furnace", "wait 10", "collect from furnace", "give glass 65"],
+        )
+        steps = ["smelt sand 32 in furnace", "wait 320", "smelt sand 33 in furnace"]
+        message = problem(steps, world, recipes_with())
+        self.assertIn("output cannot hold more than 64", message)
+
+    def test_a_furnace_input_accepts_only_the_same_item_within_sixty_four(self):
+        world = experiment_world(
+            inventory={"sand": 16, "raw_iron": 1, "coal": 3},
+            visible_blocks=frozenset(),
+            reachable=frozenset({"furnace"}),
+        )
+        steps = ["smelt sand 8 in furnace", "smelt raw_iron 1 in furnace", "wait 90", "collect from furnace"]
+        message = problem(steps, world, recipes_with())
+        self.assertIn("input still holds sand", message)
+        steps = ["smelt sand 8 in furnace", "smelt sand 8 in furnace", "wait 160", "collect from furnace"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+        steps = ["smelt sand 8 in furnace", "wait 10", "smelt sand 8 in furnace", "wait 150", "collect from furnace"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+
+    def test_tag_consumption_is_checked_against_the_worst_slot_order(self):
+        world = experiment_world(inventory={"oak_planks": 3, "birch_planks": 2}, visible_blocks=frozenset())
+        message = problem(["craft stick 4", "give birch_planks 2"], world, recipes_with())
+        self.assertIn("would have 0 birch_planks", message)
+        self.assertEqual(
+            expand(["craft stick 4", "give oak_planks 1"], world, recipes_with()),
+            ["craft stick 4", "give oak_planks 1"],
+        )
+        message = problem(["craft stick 4", "give oak_planks 2"], world, recipes_with())
+        self.assertIn("would have 1 oak_planks", message)
+        widget = {
+            "crafting": [{"makes": 1, "table": False, "ingredients": [
+                {"item": "minecraft:stick", "count": 1}, {"item": "minecraft:oak_planks", "count": 1},
+            ]}],
+            "smelting": [],
+        }
+        world = experiment_world(
+            inventory={"oak_planks": 2, "birch_planks": 2},
+            visible_blocks=frozenset({"oak_log"}),
+            reachable=frozenset({"crafting_table"}),
+        )
+        self.assertEqual(
+            expand(["make widget 1"], world, recipes_with({"widget": widget})),
+            ["craft stick 4", "mine oak_log 1", "craft oak_planks 4", "craft widget 1"],
+        )
+        reversed_ingredients = list(reversed(widget["crafting"][0]["ingredients"]))
+        reversed_widget = {
+            "crafting": [{"makes": 1, "table": False, "ingredients": reversed_ingredients}],
+            "smelting": [],
+        }
+        self.assertEqual(
+            expand(["make widget 1"], world, recipes_with({"widget": reversed_widget})),
+            ["craft stick 4", "mine oak_log 1", "craft oak_planks 4", "craft widget 1"],
+        )
+
+    def test_chest_items_are_rendered_with_their_namespace_where_chain_requires_it(self):
+        world = experiment_world(inventory={"chest": 2}, visible_blocks=frozenset())
+        self.assertEqual(expand(["give minecraft:chest 1"], world, recipes_with()), ["give minecraft:chest 1"])
+        self.assertEqual(expand(["drop minecraft:chest 1"], world, recipes_with()), ["drop minecraft:chest 1"])
+        cooked_chest = {
+            "crafting": [],
+            "smelting": [{"block": "furnace", "input": {"item": "minecraft:chest"}, "makes": 1}],
+        }
+        world = experiment_world(
+            inventory={"chest": 1, "coal": 1},
+            visible_blocks=frozenset(),
+            reachable=frozenset({"furnace"}),
+        )
+        plan = expand(
+            ["smelt minecraft:chest 1 in furnace"], world, recipes_with({"cooked_chest": cooked_chest})
+        )
+        self.assertEqual(plan, ["smelt minecraft:chest 1 in furnace"])
+
+    def test_eating_is_checked_against_the_worst_food_slot_order(self):
+        world = experiment_world(inventory={"apple": 1, "cooked_chicken": 1}, visible_blocks=frozenset())
+        message = problem(["eat", "give cooked_chicken 1"], world, recipes_with())
+        self.assertIn("would have 0 cooked_chicken", message)
+        world = experiment_world(inventory={"apple": 1, "cooked_chicken": 2}, visible_blocks=frozenset())
+        self.assertEqual(
+            expand(["eat", "give cooked_chicken 1"], world, recipes_with()), ["eat", "give cooked_chicken 1"]
+        )
+
+
 class SimulationTests(unittest.TestCase):
     def test_collect_before_enough_waiting_is_a_plan_problem(self):
-        steps = ["smelt raw_iron 3 in furnace", "wait 20", "collect from furnace"]
+        steps = ["smelt raw_iron 3 in furnace", "wait 9", "collect from furnace"]
         world = experiment_world(inventory={"raw_iron": 3, "coal": 1}, visible_blocks=frozenset())
         message = problem(steps, world, recipes_with())
         self.assertIn('step 3 "collect from furnace"', message)
@@ -431,8 +540,8 @@ class SimulationTests(unittest.TestCase):
         plan = expand(["make cooked_chicken 65"], world, recipes_with())
         self.assertEqual(
             plan,
-            ["smelt raw_chicken 64 in furnace", "smelt raw_chicken 1 in furnace",
-             "wait 600", "wait 50", "collect from furnace"],
+            ["smelt raw_chicken 64 in furnace", "wait 600", "wait 40", "collect from furnace",
+             "smelt raw_chicken 1 in furnace", "wait 10", "collect from furnace"],
         )
 
     def test_chain_syntax_limits_are_plan_problems(self):

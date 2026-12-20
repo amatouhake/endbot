@@ -13,11 +13,11 @@ from endbot_core.tool_table import BLOCKS
 MAX_SENTENCE = 200
 MAX_BOTS = 254
 MAX_TARGET_CANDIDATES = 253
-SKILLS = ("stop", "come", "hit", "mine", "give", "look", "jump", "walk", "hold", "drop", "eat", "wait")
+SKILLS = ("stop", "come", "tp", "hit", "mine", "give", "look", "jump", "walk", "hold", "drop", "eat", "wait")
 TARGET_SKILLS = frozenset({"hit", "mine", "give", "hold", "drop"})
 ITEM_SKILLS = frozenset({"give", "hold", "drop"})
 BOT_DEPENDENT_TARGET_SKILLS = ITEM_SKILLS | {"hit"}
-NO_ARGUMENT_SKILLS = frozenset({"stop", "come", "look", "eat"})
+NO_ARGUMENT_SKILLS = frozenset({"stop", "come", "tp", "look", "eat"})
 DURATION_SKILLS = frozenset({"walk", "wait"})
 SECOND_ROUND_SKILLS = TARGET_SKILLS | DURATION_SKILLS
 TYPE_NAME = re.compile(r"^[A-Za-z0-9_:]+$")
@@ -278,7 +278,8 @@ MINE_CANDIDATES: tuple[tuple[str, str], ...] = (
 
 SKILL_DESCRIPTIONS = {
     "stop": "Stop what the Bot is doing. Japanese: 止まって.",
-    "come": "Come to the speaker. Japanese: 来て/こっち来て.",
+    "come": "Walk to the speaker, teleporting only when it cannot walk there. Japanese: 来て/こっち来て.",
+    "tp": "Teleport to the speaker at once. Japanese: テレポートして/ワープして. Romaji: terepooto shite, waapu shite.",
     "hit": "Hit or attack an entity, possibly repeatedly. Japanese: 殴って/攻撃して/倒して.",
     "mine": "Mine, break, or collect blocks. Japanese: 掘って/壊して/集めて.",
     "give": "Give or hand items to the speaker, not drop or throw them away. Japanese: 渡して/ちょうだい/くれ.",
@@ -976,8 +977,8 @@ def first_questions(extracted: Extracted, bots: Sequence[str]) -> Questions:
                             "the Bot's name, so read 'Alice hit the cow' as the command 'Alice, hit the cow', not as "
                             "a past-tense statement. Japanese may be written in romaji, such as 'Alice kite' "
                             "(come here) or 'tomatte' (stop). Does it ask the Bot to do exactly one step, using one "
-                            "of these kinds of action: stop, come, hit/attack, mine/break/collect, give/hand over, "
-                            "look, jump, walk, hold, drop, eat, or wait? "
+                            "of these kinds of action: stop, come, teleport, hit/attack, mine/break/collect, "
+                            "give/hand over, look, jump, walk, hold, drop, eat, or wait? "
                             "A count, a repetition or an interval on one target (3 times, every 2 seconds) is still "
                             "one step; two targets or a sequence (mine stone and then dirt) are separate steps.",
             "criteria": {

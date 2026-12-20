@@ -368,9 +368,6 @@ class ReviewRegressionTests(unittest.TestCase):
             ["smelt sand 64 in furnace", "wait 600", "wait 40", "collect from furnace",
              "smelt sand 1 in furnace", "wait 10", "collect from furnace", "give glass 65"],
         )
-        steps = ["smelt sand 32 in furnace", "wait 320", "smelt sand 33 in furnace"]
-        message = problem(steps, world, recipes_with())
-        self.assertIn("output cannot hold more than 64", message)
 
     def test_a_furnace_input_accepts_only_the_same_item_within_sixty_four(self):
         world = experiment_world(
@@ -446,6 +443,45 @@ class ReviewRegressionTests(unittest.TestCase):
         world = experiment_world(inventory={"apple": 1, "cooked_chicken": 2}, visible_blocks=frozenset())
         self.assertEqual(
             expand(["eat", "give cooked_chicken 1"], world, recipes_with()), ["eat", "give cooked_chicken 1"]
+        )
+
+
+class SecondReviewRegressionTests(unittest.TestCase):
+    def test_an_all_move_removes_the_whole_uncertain_amount(self):
+        world = experiment_world(inventory={"apple": 1, "cooked_chicken": 2}, visible_blocks=frozenset())
+        message = problem(["eat", "give cooked_chicken all", "eat"], world, recipes_with())
+        self.assertIn('step 3 "eat"', message)
+        self.assertIn("no food", message)
+        world = experiment_world(inventory={"apple": 2, "cooked_chicken": 2}, visible_blocks=frozenset())
+        steps = ["eat", "give cooked_chicken all", "eat"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+
+    def test_make_uses_the_guaranteed_tag_pool_total(self):
+        world = experiment_world(inventory={"oak_planks": 3, "birch_planks": 2}, visible_blocks=frozenset())
+        self.assertEqual(expand(["craft stick 4", "make stick 8"], world, recipes_with()), ["craft stick 8"])
+        self.assertEqual(
+            expand(["make wooden_pickaxe 1"], world, recipes_with()), ["craft stick 4", "craft wooden_pickaxe 1"]
+        )
+
+    def test_smelt_checks_only_input_and_output_progress_resumes_after_collect(self):
+        world = experiment_world(
+            inventory={"sand": 72, "coal_block": 2}, visible_blocks=frozenset(), reachable=frozenset({"furnace"})
+        )
+        steps = ["smelt sand 40 in furnace", "wait 400", "smelt sand 32 in furnace",
+                 "collect from furnace", "wait 320", "collect from furnace"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+        world = experiment_world(
+            inventory={"sand": 65, "coal_block": 2}, visible_blocks=frozenset(), reachable=frozenset({"furnace"})
+        )
+        steps = ["smelt sand 64 in furnace", "wait 600", "wait 40", "smelt sand 1 in furnace",
+                 "wait 5", "collect from furnace", "wait 5", "collect from furnace"]
+        message = problem(steps, world, recipes_with())
+        self.assertIn("nothing in the furnace is finished yet", message)
+
+    def test_make_can_mine_a_shears_drop_when_shears_are_held(self):
+        world = experiment_world(inventory={"shears": 1}, visible_blocks=frozenset({"vine"}))
+        self.assertEqual(
+            expand(["make vine 1", "give vine 1"], world, recipes_with()), ["mine vine 1", "give vine 1"]
         )
 
 

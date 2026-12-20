@@ -590,7 +590,14 @@ def check_ask(config: EndbotConfig, paths: InstancePaths) -> CheckResult:
         if problem is not None:
             return CheckResult(WARN, name, problem)
     confirm_below = f"{config.ask.confirm_below:g}"
-    return CheckResult(PASS, name, f"enabled, model {config.ask.model}, confirm below {confirm_below}")
+    if config.ask.mode == "llm":
+        message = (
+            f"enabled, mode llm, model {config.ask.llm_model}, fallback model {config.ask.model}, "
+            f"confirm below {confirm_below}"
+        )
+    else:
+        message = f"enabled, mode decision, model {config.ask.model}, confirm below {confirm_below}"
+    return CheckResult(PASS, name, message)
 
 
 def check_control_token(paths: InstancePaths) -> CheckResult:

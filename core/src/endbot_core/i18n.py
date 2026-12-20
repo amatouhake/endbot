@@ -1688,5 +1688,9 @@ JA.update({
     "\"{sentence}\": {reason}": "「{sentence}」: {reason}",
     "\"{sentence}\"": "「{sentence}」",
     "Running {command}": "{command} を実行します",
+    "{text}": "{text}",
+    "I could not make a plan that works: {problem}": "実行できる計画を作れませんでした: {problem}",
+    "Already done.": "すでにできています。",
+    "Run this plan?": "この計画を実行しますか?",
 })
 CATALOGS: dict[str, dict[str, str]] = {"ja": JA}

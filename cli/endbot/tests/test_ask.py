@@ -116,7 +116,9 @@ class AskCliTests(unittest.TestCase):
         self.assertEqual((code, stderr), (0, ""))
         self.assertIn("disabled\n", stdout)
         self.assertIn("key: not set\n", stdout)
+        self.assertIn("mode: decision\n", stdout)
         self.assertIn("model: gemini-decision-2\n", stdout)
+        self.assertIn("llm-model: gemini-3.5-flash-lite\n", stdout)
         self.assertIn("confirm-below: 0.8\n", stdout)
 
         with self.paths.endbot_toml.open("a", encoding="utf-8") as stream:
@@ -126,7 +128,9 @@ class AskCliTests(unittest.TestCase):
         self.assertEqual((code, stderr), (0, ""))
         self.assertIn("enabled\n", stdout)
         self.assertIn("key: set\n", stdout)
+        self.assertIn("mode: decision\n", stdout)
         self.assertIn("model: gemini-decision-2.1\n", stdout)
+        self.assertIn("llm-model: gemini-3.5-flash-lite\n", stdout)
         self.assertIn("confirm-below: 0.65\n", stdout)
         self.assertNotIn(KEY, stdout)
 

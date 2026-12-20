@@ -88,16 +88,21 @@ class ConfigTests(unittest.TestCase):
         self.write(base)
         ask = load_config(self.path).ask
         self.assertFalse(ask.enabled)
+        self.assertEqual(ask.mode, "decision")
         self.assertEqual(ask.model, DEFAULT_ASK_MODEL)
+        self.assertEqual(ask.llm_model, "gemini-3.5-flash-lite")
         self.assertEqual(ask.confirm_below, 0.8)
         self.assertEqual(ask.timeout_seconds, 10)
         self.assertEqual(ask.per_player_per_minute, 6)
 
-        self.write(base + "[ask]\nenabled=true\nmodel='gemini-decision-2.5-pro.a'\nconfirm-below=0.35\n"
+        self.write(base + "[ask]\nenabled=true\nmode='llm'\nmodel='gemini-decision-2.5-pro.a'\n"
+                          "llm-model='gemma-3-12b-it'\nconfirm-below=0.35\n"
                           "timeout-seconds=30\nper-player-per-minute=60\n")
         ask = load_config(self.path).ask
         self.assertTrue(ask.enabled)
+        self.assertEqual(ask.mode, "llm")
         self.assertEqual(ask.model, "gemini-decision-2.5-pro.a")
+        self.assertEqual(ask.llm_model, "gemma-3-12b-it")
         self.assertEqual(ask.confirm_below, 0.35)
         self.assertEqual(ask.timeout_seconds, 30)
         self.assertEqual(ask.per_player_per_minute, 60)
@@ -109,10 +114,18 @@ class ConfigTests(unittest.TestCase):
         for setting, key in (
             ('enabled="true"', "ask.enabled"),
             ("enabled=1", "ask.enabled"),
+            ("mode=5", "ask.mode"),
+            ("mode='LLM'", "ask.mode"),
+            ("mode='decisions'", "ask.mode"),
             ("model=5", "ask.model"),
             ("model='gemini-decision-'", "ask.model"),
             ("model='Gemini-decision-2'", "ask.model"),
             ("model='gemini-decision-" + "a" * 33 + "'", "ask.model"),
+            ("llm-model=5", "ask.llm-model"),
+            ("llm-model='Gemini-3.5-flash-lite'", "ask.llm-model"),
+            ("llm-model='local-model'", "ask.llm-model"),
+            ("llm-model='gemini-'", "ask.llm-model"),
+            ("llm-model='gemma-" + "a" * 49 + "'", "ask.llm-model"),
             ("confirm-below=true", "ask.confirm-below"),
             ("confirm-below='0.8'", "ask.confirm-below"),
             ("confirm-below=-0.1", "ask.confirm-below"),

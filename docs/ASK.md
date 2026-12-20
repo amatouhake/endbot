@@ -1,7 +1,10 @@
 # Natural-language Bot commands
 
-`/botask` turns one plain-language sentence into one checked `/botscript run chain` step on one online Bot. It is
-optional, off by default, and uses Google's Gemini Decisions API when the operator enables it.
+`/botask` turns plain-language sentences into checked `/botscript run chain` steps on one online Bot. It is
+optional, off by default, and uses Google's Gemini API when the operator enables it. The default `decision` mode
+plans one step through the Gemini Decisions API. An operator may instead set `mode = "llm"`, which uses Gemini
+`generateContent` for short multi-step plans checked by Endbot, with the Decisions pipeline as a service-failure
+fallback.
 
 This page is for players who use it and operators who decide whether their server should. The command reference entry
 is in [COMMANDS.md](COMMANDS.md#asking-in-plain-language); operator settings are summarized in
@@ -84,11 +87,14 @@ form with one button per Bot, up to three. An unnamed `hit`, `give`, `hold` or `
 because its entity or item choices come from one Bot's surroundings or inventory. With more than three Bots, an
 unnamed request refuses instead of offering only some of them.
 
-`/botask` does not read intentions beyond that shape. It does not run several steps, answer questions, chat, use
-coordinates, choose players as targets, or write a custom script. If the sentence is outside these skills, use
-`/botscript run chain` or plain `/bot` commands yourself.
+In `decision` mode, `/botask` does not read intentions beyond that shape. It does not run several steps, answer
+questions, chat, use coordinates, choose players as targets, or write a custom script. If the sentence is outside
+these skills, use `/botscript run chain` or plain `/bot` commands yourself.
 
 ## What happens
+
+This section describes the default `decision` mode. In `llm` mode one validated step runs at once and a validated
+plan of two or more steps first opens a **Run this plan?** form with **Run** and **Cancel**.
 
 1. Endbot checks the sentence locally for the Bot name, numbers and obvious type words.
 2. The language service chooses the skill, the Bot when the sentence does not name one, what ambiguous numbers mean,
@@ -142,9 +148,11 @@ clearing the key needs no restart. Run `endbot doctor`; its `ask` check reports 
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `enabled` | `false` | Turns `/botask` on. Scripting must also be enabled. |
-| `model` | `gemini-decision-2` | The Gemini Decisions model name. |
-| `confirm-below` | `0.8` | Confidence below this number opens the confirmation form instead of running at once. `0.0` never opens the form; `1.0` opens it for every answer below perfect confidence. |
-| `timeout-seconds` | `10` | Timeout of each Decisions API call, 1 to 30 seconds. One interpretation can make two calls. |
+| `mode` | `decision` | `decision` for one-step Decisions, `llm` for checked Gemini plans with Decisions fallback. |
+| `model` | `gemini-decision-2` | The Gemini Decisions model name (the fallback pipeline in `llm` mode). |
+| `llm-model` | `gemini-3.5-flash-lite` | Gemini `generateContent` model in `llm` mode. |
+| `confirm-below` | `0.8` | Decisions confidence that opens the confirmation form instead of running at once. |
+| `timeout-seconds` | `10` | Gemini call timeout, 1 to 30 seconds; one Decisions answer can use two calls. |
 | `per-player-per-minute` | `6` | `/botask` requests accepted for one player in a 60-second window, 1 to 60. A player also may have only one in flight. |
 
 `endbot start` writes generated endbotd configuration with one additional `[ask] key-path` entry pointing at
@@ -152,16 +160,18 @@ clearing the key needs no restart. Run `endbot doctor`; its `ask` check reports 
 
 ## What is sent to Google
 
-Each request contains fixed instructions and answer schemas, the sentence itself, and only the game facts needed to
-choose among fixed answers:
+In `decision` mode, each request contains fixed instructions and answer schemas, the sentence itself, and only the
+game facts needed to choose among fixed answers:
 
 - the names of online Bots the asking player may control;
 - for `hit`, the types of non-player entities within 16 blocks of the chosen Bot, once each;
 - for `give`, `hold` and `drop`, the item types in the chosen Bot's inventory, once each;
 - for `mine`, Endbot's fixed list of minable block types.
 
-The fixed instructions describe the thirteen skills, the meaning of count, duration and interval numbers, and the
-allowed answers.
+In `llm` mode the request instead carries the planning prompt and the bounded Bot context: time, inventory, nearby
+block and non-player entity types, and nearby container types.
+
+In `decision` mode the fixed instructions describe the thirteen skills, number meanings, and allowed answers.
 
 Endbot does **not** send GamerTags, XUIDs, player or Bot coordinates, or server chat. It does not send other players'
 private Bot names as choices or candidate context. The sentence itself is sent exactly as typed, so any fact a player

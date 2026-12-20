@@ -20,7 +20,11 @@ DEFAULT_CONTROL_PORT = 19142
 DEFAULT_LINK_PORT = 19143
 DEFAULT_WEB_LOCAL_PORT = 19144
 DEFAULT_ASK_MODEL = "gemini-decision-2"
+DEFAULT_ASK_MODE = "decision"
+DEFAULT_ASK_LLM_MODEL = "gemini-3.5-flash-lite"
 ASK_MODEL = re.compile(r"^gemini-decision-[0-9a-z.-]{1,32}$")
+ASK_LLM_MODEL = re.compile(r"^(gemini|gemma)-[0-9a-z.-]{1,48}$")
+ASK_MODES = ("decision", "llm")
 DEFAULT_CHUNK_RADIUS = 5
 DEFAULT_TRANSPORT = "nethernet"
 # BDS 1.26.70 removed RakNet and the server.properties transport key; Bots use NetherNet.
@@ -137,7 +141,9 @@ class WebConfig:
 @dataclass(frozen=True, slots=True)
 class AskConfig:
     enabled: bool = False
+    mode: str = DEFAULT_ASK_MODE
     model: str = DEFAULT_ASK_MODEL
+    llm_model: str = DEFAULT_ASK_LLM_MODEL
     confirm_below: float = 0.8
     timeout_seconds: int = 10
     per_player_per_minute: int = 6
@@ -513,11 +519,20 @@ def _load_ask(path: Path, document: dict[str, Any]) -> AskConfig:
     if not isinstance(table, dict):
         raise _fail(path, "ask", "must be a table", "write it as an [ask] section")
     _reject_unknown_keys(
-        path, table, "ask", ("enabled", "model", "confirm-below", "timeout-seconds", "per-player-per-minute")
+        path, table, "ask",
+        ("enabled", "mode", "model", "llm-model", "confirm-below", "timeout-seconds", "per-player-per-minute")
     )
     enabled = table.get("enabled", False)
     if type(enabled) is not bool:
         raise _fail(path, "ask.enabled", "must be a boolean", "use enabled = false or true")
+    mode = table.get("mode", DEFAULT_ASK_MODE)
+    if mode not in ASK_MODES:
+        raise _fail(
+            path,
+            "ask.mode",
+            f"must be \"decision\" or \"llm\", found {mode!r}",
+            'use mode = "decision" (the default) or mode = "llm"',
+        )
     model = table.get("model", DEFAULT_ASK_MODEL)
     if not isinstance(model, str) or not ASK_MODEL.fullmatch(model):
         raise _fail(
@@ -525,6 +540,14 @@ def _load_ask(path: Path, document: dict[str, Any]) -> AskConfig:
             "ask.model",
             f"must match {ASK_MODEL.pattern}, found {model!r}",
             f'use model = "{DEFAULT_ASK_MODEL}" or a later gemini-decision model name',
+        )
+    llm_model = table.get("llm-model", DEFAULT_ASK_LLM_MODEL)
+    if not isinstance(llm_model, str) or not ASK_LLM_MODEL.fullmatch(llm_model):
+        raise _fail(
+            path,
+            "ask.llm-model",
+            f"must match {ASK_LLM_MODEL.pattern}, found {llm_model!r}",
+            f'use llm-model = "{DEFAULT_ASK_LLM_MODEL}" or another Gemini or Gemma model name',
         )
     confirm_below = table.get("confirm-below", 0.8)
     if (
@@ -556,7 +579,9 @@ def _load_ask(path: Path, document: dict[str, Any]) -> AskConfig:
         )
     return AskConfig(
         enabled=enabled,
+        mode=mode,
         model=model,
+        llm_model=llm_model,
         confirm_below=float(confirm_below),
         timeout_seconds=timeout_seconds,
         per_player_per_minute=per_minute,

@@ -69,6 +69,10 @@ INDIRECT_TEMPLATES = (
     QUOTED_LINE,
     QUOTED_SENTENCE,
     "Running {command}",
+    "{text}",
+    "I could not make a plan that works: {problem}",
+    "Already done.",
+    "Run this plan?",
 )
 
 # Bedrock's chat font lacks many symbols (arrows rendered as boxes). Japanese

@@ -179,6 +179,20 @@ class GroupUiResultTests(unittest.TestCase):
         self.assertIsNone(result.log_level)
         self.assertEqual(len(self.service.results.records), 0)
 
+    def test_recipe_query_runs_member_by_member_with_identity_pins_and_no_history(self):
+        self.service.execute(["#miners", "jump"], self.source)
+        history = self.service.results.history(self.source, self.store.get("miners"))
+        self.control.calls.clear()
+        result = self.service.execute(["#miners", "recipe", "stick"], self.source)
+        self.assertEqual(len(result.messages), 2)
+        self.assertIn("#miners[1] Alice: stick: 2 any planks -> 4", strip_colors(result.messages[0]))
+        self.assertIn("#miners[2] Bob: stick: 2 any planks -> 4", strip_colors(result.messages[1]))
+        calls = [parameters for operation, parameters in self.control.calls if operation == "recipe"]
+        self.assertEqual([call["expectedIdentityId"] for call in calls],
+                         [self.control.bots[name]["identityId"] for name in ("Alice", "Bob")])
+        self.assertIsNone(result.log_level)
+        self.assertEqual(self.service.results.history(self.source, self.store.get("miners")), history)
+
     def test_queries_do_not_create_history_and_keep_full_data_after_member_failure(self):
         for operation in ("status", "hotbar", "radius"):
             self.service.execute(["#miners", operation], self.source)

@@ -672,10 +672,37 @@ Queries about Bots and the world, and how blocks and areas are chosen.
 | Call | `data` |
 | --- | --- |
 | `bot:inventory()` | `slots`: non-empty slots as `{slot, name, count}`; slots `"1"`-`"36"`, `offhand`, `head`, `chest`, `legs`, `feet` |
+| `bot:recipe("iron_pickaxe")` | how the item can be made: `item`, `crafting` and `smelting` (below) |
 | `bot:hotbar()` | `selectedSlot` and the hotbar `slots` |
 | `bot:container("chest")` | `container`: `{type, x, y, z, size}`; `slots`: its slots as `{slot, name, count}`; also `(x, y, z)`, or no argument for what the Bot looks at |
 | `bot:entities()` | `entities`: up to 10 nearby non-player entities, nearest first (`{type = "@zombie"}` for one type, `{limit = 64}` for more), as `{runtimeId, type, distance, position, health, maxHealth, nameTag}`; `health` is nil for non-mobs |
 | `bot:entity("@cow")` | `entity`: one such entry within 16 blocks; also `"@9"`, `"@nearest"` or no argument |
+
+`bot:recipe(item)` is read-only. Its `data` is:
+
+- `item`: the qualified item name, such as `"minecraft:iron_pickaxe"`.
+- `crafting`: every usable crafting recipe for it, as `{makes, table, ingredients}`. `makes` is the output count of
+  one craft, and `table` is true when the recipe does not fit the Bot's own 2x2 grid. `ingredients` groups repeated
+  cells into `{item, count}` or `{tag, count, items, more}`.
+- `smelting`: every furnace, blast furnace or smoker recipe for it, as `{block, input, makes}`; `input` is `{item}`
+  or `{tag, items, more}`.
+- For a tag, `items` is at most 32 names from the server's item registry that the runtime's tag rule accepts, in
+  registry order; `more` counts the rest. The runtime derives tag membership from item names because the recipe packet
+  does not list it. An unknown item, or one whose recipes are filtered out, has empty `crafting` and `smelting` lists.
+  Before BDS sends its recipes the result has `ok = false` and `code = "blocked"`, as `craft` does.
+
+For example, one `bot:recipe("iron_pickaxe").data.crafting` entry is:
+
+```lua
+{
+  makes = 1,
+  table = true,
+  ingredients = {
+    {item = "minecraft:iron_ingot", count = 3},
+    {item = "minecraft:stick", count = 2},
+  },
+}
+```
 
 - Inventory, hotbar and `held` items carry `durability = {remaining, max}` for damageable items such as tools and
   armor. An ordinary container lists its non-empty slots. Furnaces, blast furnaces, smokers and brewing stands also
@@ -1133,6 +1160,7 @@ combinations are checked exactly as for the typed command. Methods are available
 | --- | --- | --- |
 | `:status()` | none | none |
 | `:inventory()` | none | none |
+| `:recipe()` | item: string | none |
 | `:entities()` | none | type: string, limit: integer |
 | `:entity()` | none | none |
 | `:entity()` | target: string | none |

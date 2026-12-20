@@ -50,6 +50,16 @@ class FakeControl:
             return value
         if operation == "hotbar":
             return {**self.bots[name], "selectedHotbarSlot": parameters.get("slot", 1)}
+        if operation == "recipe":
+            return {**self.bots[name], "recipe": {
+                "item": parameters["item"],
+                "crafting": [{
+                    "makes": 4,
+                    "table": False,
+                    "ingredients": [{"tag": "minecraft:planks", "count": 2, "items": [], "more": 0}],
+                }],
+                "smelting": [],
+            }}
         if operation == "radius":
             if "value" in parameters:
                 value = parameters["value"]

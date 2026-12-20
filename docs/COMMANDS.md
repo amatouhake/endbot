@@ -33,6 +33,7 @@ the [validation status](COMPATIBILITY.md#bot-operations).
   - [Swap and hold](#swap-and-hold)
   - [Dropping items](#dropping-items)
   - [Containers](#containers)
+  - [Recipes](#recipes)
   - [Crafting](#crafting)
 - [Blocks and entities](#blocks-and-entities)
   - [Targets: crosshair, coordinates, block types and `@` entities](#targets-crosshair-coordinates-block-types-and--entities)
@@ -230,7 +231,7 @@ Category names follow Minecraft's control settings. An online Bot has:
 | Look | look |
 | Teleport | tp |
 | Gameplay | attack, use item, destroy, interact, nearby entities (**Look around...**), interact with entity, dismount |
-| Inventory | list inventory, hotbar, hold, swap, drop, containers, craft |
+| Inventory | list inventory, recipe, hotbar, hold, swap, drop, containers, craft |
 | Bot | resume/spawn, reconnect, confirmed despawn, radius and status |
 
 - An offline Bot offers resume/spawn, radius and the Bot settings category.
@@ -841,6 +842,39 @@ Example:
 - For a Group, `container` is a [query](#queries) and the members of `take` and `put` run one after another.
   `/botgroup result #group` shows what each member moved.
 
+### Recipes
+
+See how an item can be made, without crafting or smelting anything.
+
+```text
+/bot <name> recipe <item>
+```
+
+Examples:
+
+```text
+/bot Alice recipe iron_pickaxe
+/bot Alice recipe iron_ingot
+```
+
+Their replies have one line for each recipe:
+
+```text
+Endbot: Alice: iron_pickaxe: 3 iron_ingot + 2 stick (table) -> 1
+Endbot: Alice: smelt raw_iron in furnace -> 1 iron_ingot
+```
+
+- The item is an exact identifier, `iron_pickaxe` or `minecraft:iron_pickaxe`; upper and lower case are the same.
+- In a crafting line the output count follows the arrow. `(table)` means the recipe does not fit the Bot's own 2x2
+  grid, so `craft` needs a crafting table for it.
+- A furnace, blast furnace or smoker line names its input and output count. A tag ingredient is written as
+  `any planks`, `any logs` and so on; scripts also receive item names that satisfy it.
+- The recipes are the ones BDS sent when the Bot joined, limited to the crafting recipes `craft` can really use.
+  An item with no usable recipe answers `<item>: no recipe`.
+- Until BDS has sent its recipes after login, the reply is `blocked`. Otherwise the query only reads them: nothing
+  moves, no window opens and the Bot does not stop what it is doing.
+- In forms, **Inventory... / Recipe...** asks for the item. For a Group, `recipe` is a [query](#queries).
+
 ### Crafting
 
 Craft items from what the Bot carries, in its own 2x2 grid or at a crafting table.
@@ -1372,8 +1406,8 @@ The menu shows the same results with `/botgroup menu #miners result [history]`, 
 
 #### Queries
 
-`/bot #miners status`, `inventory`, `hotbar`, `container` and `radius` print every member's result, labeled with `#group[index]`
-and the Bot name.
+`/bot #miners status`, `inventory`, `recipe`, `hotbar`, `container` and `radius` print every member's result, labeled
+with `#group[index]` and the Bot name.
 
 - A failure fills that member's line; the other members are still queried.
 - Indexed queries work the same way.
@@ -1502,6 +1536,7 @@ Every syntax on one screen, and the limits of command autocomplete.
 /bot Alice sprint on|off
 /bot Alice sneak on|off
 /bot Alice inventory
+/bot Alice recipe <item>
 /bot Alice hotbar
 /bot Alice hotbar <1-9>
 /bot Alice swap <a> <b>

@@ -115,20 +115,87 @@ export function readRecipes (packet, itemName) {
 }
 
 const SMELTING_BLOCKS = ['furnace', 'blast_furnace', 'smoker']
+// Enough examples to recognize a tag without turning one recipe answer into an item registry dump.
+export const TAG_ITEM_LIMIT = 32
+
+function* smeltingEntries (packet) {
+  for (const recipe of [...(packet?.shaped_recipes ?? []), ...(packet?.shapeless_recipes ?? [])]) {
+    if (!SMELTING_BLOCKS.includes(recipe?.block)) continue
+    const cells = (recipe.input ?? []).map(ingredient)
+    const used = cells.filter(Boolean)
+    if (cells.includes(undefined) || used.length !== 1) continue
+    yield { block: recipe.block, input: used[0], outputs: recipe.output ?? [] }
+  }
+}
 
 /** The one-ingredient furnace, blast-furnace and smoker recipes `crafting_data` carries, by block tag. */
 export function readSmeltingRecipes (packet) {
   const book = new Map(SMELTING_BLOCKS.map(block => [block, []]))
-  const add = recipe => {
-    if (!book.has(recipe?.block)) return
-    const cells = (recipe.input ?? []).map(ingredient)
-    const used = cells.filter(Boolean)
-    if (cells.includes(undefined) || used.length !== 1) return
-    book.get(recipe.block).push(used[0])
-  }
-  for (const recipe of packet?.shaped_recipes ?? []) add(recipe)
-  for (const recipe of packet?.shapeless_recipes ?? []) add(recipe)
+  for (const entry of smeltingEntries(packet)) book.get(entry.block).push(entry.input)
   return book
+}
+
+/** The same smelting recipes by the item they make, with their block, input and output count. */
+export function readSmeltingOutputs (packet, itemName) {
+  const book = new Map()
+  for (const entry of smeltingEntries(packet)) {
+    if (entry.outputs.length !== 1) continue
+    const [output] = entry.outputs
+    const name = itemName(output.network_id)
+    const count = Number(output.count)
+    if (!name || !Number.isInteger(count) || count < 1 || count > 64) continue
+    const recipe = { block: entry.block, input: entry.input, output: { name, count } }
+    book.set(name, [...(book.get(name) ?? []), recipe])
+  }
+  return book
+}
+
+function tagItems (tag, itemNames) {
+  const accepted = itemNames.filter(name => tagHas(tag, name))
+  return { items: accepted.slice(0, TAG_ITEM_LIMIT), more: Math.max(0, accepted.length - TAG_ITEM_LIMIT) }
+}
+
+function inputView (cell, itemNames, counted) {
+  if (cell.name !== undefined) return counted ? { item: cell.name, count: cell.count } : { item: cell.name }
+  return { tag: cell.tag, ...(counted ? { count: cell.count } : {}), ...tagItems(cell.tag, itemNames) }
+}
+
+/** One craft's ingredient cells, with repetitions of the same item or tag added together. */
+export function ingredientViews (cells, itemNames) {
+  const views = []
+  const byKey = new Map()
+  for (const cell of cells.filter(Boolean)) {
+    const key = cell.tag !== undefined ? `tag:${cell.tag}` : `item:${cell.name}`
+    let view = byKey.get(key)
+    if (view === undefined) {
+      view = inputView({ ...cell, count: 0 }, itemNames, true)
+      byKey.set(key, view)
+      views.push(view)
+    }
+    view.count += cell.count
+  }
+  return views
+}
+
+// A tag no known item satisfies can never be filled from the inventory, so its recipe is not one the Bot can use.
+const usable = view => view.tag === undefined || view.items.length > 0
+
+/** The read-only answer to how `item` can be crafted or smelted with the recipes BDS sent. */
+export function recipeAnswer (item, craftingBook, smeltingBook, itemNames) {
+  return {
+    item,
+    crafting: (craftingBook.get(item) ?? []).map(recipe => ({
+      makes: recipe.output.count,
+      table: !fits(recipe, GRIDS.inventory),
+      ingredients: ingredientViews(recipe.cells, itemNames)
+    })).filter(recipe => recipe.ingredients.every(usable)),
+    smelting: (smeltingBook.get(item) ?? []).map(recipe => ({
+      block: recipe.block,
+      input: inputView(recipe.input, itemNames, false),
+      makes: recipe.output.count
+    })).filter(recipe => usable(recipe.input))
+      .sort((a, b) => SMELTING_BLOCKS.indexOf(a.block) - SMELTING_BLOCKS.indexOf(b.block))
+  }
 }
 
 /** Whether `name` is an input of a smelting recipe for that block. Without metadata, only the name is asked. */

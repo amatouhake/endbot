@@ -7,7 +7,7 @@ import test from 'node:test'
 
 import {
   batchPlan, checkCraft, chooseRecipe, craftActions, craftsFor, GRIDS, layout, needs, possibleCrafts, readRecipes,
-  readSmeltingRecipes, recipesWith, smeltsIn, tagHas
+  readSmeltingOutputs, readSmeltingRecipes, recipeAnswer, recipesWith, smeltsIn, TAG_ITEM_LIMIT, tagHas
 } from '../src/crafting.js'
 import { ContainerVisit, itemFacts } from '../src/containers.js'
 import { createStackRequest } from '../src/stack-requests.js'
@@ -130,6 +130,101 @@ test('furnace recipes are read by their furnace block tag', () => {
   assert.ok(!smeltsIn(book, 'blast_furnace', 'minecraft:oak_log'))
   assert.ok(!smeltsIn(book, 'smoker', 'minecraft:oak_log'))
   assert.ok(!smeltsIn(undefined, 'furnace', 'minecraft:oak_log'))
+})
+
+test('a recipe answer groups ingredients, marks the grid and lists every way to make one item', () => {
+  const anotherStick = shapeless('minecraft:stick_from_log', 22, [byName('minecraft:oak_log')],
+    output('minecraft:stick', 2))
+  const book = readRecipes({
+    shaped_recipes: PACKET.shaped_recipes,
+    shapeless_recipes: [...PACKET.shapeless_recipes, anotherStick]
+  }, itemName)
+  const names = ['minecraft:oak_planks', 'minecraft:birch_planks', 'minecraft:oak_log', 'minecraft:stick']
+  const stick = recipeAnswer('minecraft:stick', book, new Map(), names)
+  assert.equal(stick.item, 'minecraft:stick')
+  assert.equal(stick.crafting.length, 2)
+  assert.deepEqual(stick.crafting[0], {
+    makes: 4,
+    table: false,
+    ingredients: [{
+      tag: 'minecraft:planks', count: 2, items: ['minecraft:oak_planks', 'minecraft:birch_planks'], more: 0
+    }]
+  })
+  assert.deepEqual(stick.crafting[1], {
+    makes: 2,
+    table: false,
+    ingredients: [{ item: 'minecraft:oak_log', count: 1 }]
+  })
+  const pickaxe = recipeAnswer('minecraft:iron_pickaxe', book, new Map(), names).crafting[0]
+  assert.equal(pickaxe.table, true)
+  assert.deepEqual(pickaxe.ingredients, [
+    { item: 'minecraft:iron_ingot', count: 3 },
+    { item: 'minecraft:stick', count: 2 }
+  ])
+  const unknown = recipeAnswer('minecraft:diamond', book, new Map(), names)
+  assert.deepEqual(unknown, { item: 'minecraft:diamond', crafting: [], smelting: [] })
+})
+
+test('tag item examples come from the known item names and are capped', () => {
+  const woods = ['acacia', 'bamboo', 'birch', 'cherry', 'crimson', 'dark_oak', 'jungle', 'mangrove', 'oak', 'pale_oak']
+  const names = woods.flatMap(wood => ['log', 'wood', 'stem', 'hyphae'].map(kind => `minecraft:${wood}_${kind}`))
+    .slice(0, TAG_ITEM_LIMIT + 8)
+  const book = new Map([['minecraft:stick', [{
+    output: { count: 1 }, shaped: false, cells: [{ tag: 'minecraft:logs', count: 1 }]
+  }]]])
+  const [ingredient] = recipeAnswer('minecraft:stick', book, new Map(), names).crafting[0].ingredients
+  assert.equal(ingredient.items.length, TAG_ITEM_LIMIT)
+  assert.equal(ingredient.more, 8)
+  assert.deepEqual(ingredient.items.slice(0, 2), ['minecraft:acacia_log', 'minecraft:acacia_wood'])
+})
+
+test('a recipe with a tag no known item satisfies is left out, and the other ways stay', () => {
+  const book = new Map([['minecraft:gold_nugget', [
+    { output: { count: 1 }, shaped: false, cells: [{ tag: 'minecraft:is_pickaxe', count: 1 }] },
+    { output: { count: 9 }, shaped: false, cells: [{ name: 'minecraft:gold_ingot', count: 1 }] }
+  ]], ['minecraft:flint', [
+    { output: { count: 1 }, shaped: false, cells: [{ tag: 'minecraft:is_pickaxe', count: 1 }] }
+  ]]])
+  const smelting = new Map([['minecraft:gold_nugget', [
+    { block: 'furnace', input: { tag: 'minecraft:is_pickaxe', count: 1 }, output: { count: 1 } }
+  ]]])
+  const names = ['minecraft:gold_ingot', 'minecraft:iron_pickaxe']
+  const nugget = recipeAnswer('minecraft:gold_nugget', book, smelting, names)
+  assert.deepEqual(nugget.crafting, [{ makes: 9, table: false, ingredients: [{ item: 'minecraft:gold_ingot', count: 1 }] }])
+  assert.deepEqual(nugget.smelting, [])
+  assert.deepEqual(recipeAnswer('minecraft:flint', book, new Map(), names),
+    { item: 'minecraft:flint', crafting: [], smelting: [] })
+})
+
+test('smelting recipes are read by output item with their block, input and count', () => {
+  const packet = {
+    shaped_recipes: [
+      { ...shaped('minecraft:blast_iron', 41, 1, 1, [byName('minecraft:raw_iron')],
+        output('minecraft:iron_ingot', 1)), block: 'blast_furnace' }
+    ],
+    shapeless_recipes: [
+      { ...shapeless('minecraft:iron', 42, [byName('minecraft:raw_iron')], output('minecraft:iron_ingot', 1)),
+        block: 'furnace' },
+      { ...shapeless('minecraft:charcoal', 43, [byTag('minecraft:logs_that_burn')], output('minecraft:coal', 1)),
+        block: 'furnace' }
+    ]
+  }
+  const book = readSmeltingOutputs(packet, itemName)
+  const names = ['minecraft:oak_log', 'minecraft:birch_log', 'minecraft:crimson_stem']
+  const iron = recipeAnswer('minecraft:iron_ingot', new Map(), book, names)
+  assert.deepEqual(iron.smelting, [
+    { block: 'furnace', input: { item: 'minecraft:raw_iron' }, makes: 1 },
+    { block: 'blast_furnace', input: { item: 'minecraft:raw_iron' }, makes: 1 }
+  ])
+  const coal = recipeAnswer('minecraft:coal', new Map(), book, names)
+  assert.deepEqual(coal.smelting, [{
+    block: 'furnace',
+    input: { tag: 'minecraft:logs_that_burn', items: ['minecraft:oak_log', 'minecraft:birch_log'], more: 0 },
+    makes: 1
+  }])
+  // The legacy input routing book is unchanged: it still carries input cells only.
+  assert.deepEqual(readSmeltingRecipes(packet).get('furnace')[0],
+    { name: 'minecraft:raw_iron', metadata: 0, count: 1 })
 })
 
 test('recipes with MoLang ingredients, odd sizes or no network ID are left out', () => {

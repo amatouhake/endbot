@@ -469,6 +469,12 @@ export class BotLifecycle extends EventEmitter {
     return { ...this.#status(profile), container }
   }
 
+  // A read-only recipe lookup: even a Bot with a window open can answer it, since nothing in the world is used.
+  recipe (name, item) {
+    const { profile, state } = this.#requireOnline(name)
+    return { ...this.#status(profile), recipe: state.session.recipe(item) }
+  }
+
   // Without a block the Bot crafts in its own 2x2 grid; with one, at that crafting table.
   async craft (name, { item, count, with: ingredient, blockPosition, blockRuntimeId, face, blockName } = {}) {
     const { profile, state } = this.#requireIdle(name)

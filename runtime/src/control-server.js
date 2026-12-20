@@ -142,6 +142,7 @@ export class ControlServer {
       case 'attackEntity': return this.lifecycle.attackEntity(params.name, { runtimeId: params.runtimeId, type: params.type },
         params.visible)
       case 'container': return this.lifecycle.container(params.name, params)
+      case 'recipe': return this.lifecycle.recipe(params.name, params.item)
       case 'craft': return this.lifecycle.craft(params.name, params)
       case 'dismount': return this.lifecycle.dismount(params.name, params.exit)
       case 'mine': return this.lifecycle.mine(params.name, params)

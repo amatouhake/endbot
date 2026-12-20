@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md 807ed436aa0cf101932ade07c850864542cb57dc -->
+<!-- source: docs/SCRIPTING.md 27e3994faaeed7f8bc019293e1134586fe81b306 -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -577,10 +577,31 @@ Bot とワールドについてのクエリと、ブロックや範囲の選ば�
 | 呼び出し | `data` |
 | --- | --- |
 | `bot:inventory()` | `slots`: 空でないスロットを `{slot, name, count}` で並べます。スロットは `"1"`-`"36"`、`offhand`、`head`、`chest`、`legs`、`feet` |
+| `bot:recipe("iron_pickaxe")` | アイテムの作り方を `item`、`crafting`、`smelting` で返します (下を参照) |
 | `bot:hotbar()` | `selectedSlot` とホットバーの `slots` |
 | `bot:container("chest")` | `container`: `{type, x, y, z, size}`。`slots`: 中の空でないスロットを `{slot, name, count}` で並べます。かまど、溶鉱炉、燻製器、醸造台では空のスロットも表示され、`input`/`fuel`/`output` や `ingredient`/`bottle 1`/`fuel` の名前が付きます。`(x, y, z)` も使え、引数なしは Bot が見ているものです |
 | `bot:entities()` | `entities`: 近くのプレイヤー以外のエンティティを近い順に最大 10 件 (`{type = "@zombie"}` で 1 つの種類だけ、`{limit = 64}` で件数を増やせます)、`{runtimeId, type, distance, position, health, maxHealth, nameTag}` で並べます。Mob でなければ `health` は nil |
 | `bot:entity("@cow")` | `entity`: 16 ブロック以内のそうした要素 1 つ。`"@9"`、`"@nearest"`、引数なしも使えます |
+
+`bot:recipe(item)` は読み取り専用です。`data` は次の形です:
+
+- `item`: `"minecraft:iron_pickaxe"` のような、名前空間付きのアイテム名。
+- `crafting`: 使えるクラフトレシピをすべて `{makes, table, ingredients}` で並べます。`makes` は 1 回にできる個数、`table` は Bot 自身の 2x2 のマスに入らないときに true です。`ingredients` は、同じマスの繰り返しを `{item, count}` か `{tag, count, items, more}` にまとめたものです。
+- `smelting`: かまど、溶鉱炉、燻製器のレシピをすべて `{block, input, makes}` で並べます。`input` は `{item}` か `{tag, items, more}` です。
+- タグでは、`items` はサーバーのアイテムレジストリにある名前のうち、runtime のタグ規則が受け付けるものをレジストリの順で最大 32 個並べます。残りの個数は `more` です。レシピのパケットにはタグの中身がないため、runtime はアイテム名からタグを判断します。知らないアイテム、またはレシピが除外されたアイテムでは、`crafting` と `smelting` は空です。BDS からレシピが届く前は、`craft` と同じように `ok = false` と `code = "blocked"` になります。
+
+たとえば、`bot:recipe("iron_pickaxe").data.crafting` の 1 つの要素は次の形です:
+
+```lua
+{
+  makes = 1,
+  table = true,
+  ingredients = {
+    {item = "minecraft:iron_ingot", count = 3},
+    {item = "minecraft:stick", count = 2},
+  },
+}
+```
 
 - インベントリ、ホットバー、`held` のアイテムのうち、道具や防具のように耐久値のあるものには `durability = {remaining, max}` が付きます。
 - エンティティの `selector` (`"@9"`) を `:interact(e.selector)` や `:attack(e.selector)` に渡してください。エンティティには常に `@` を付けます。
@@ -969,6 +990,7 @@ runtime に届かないと、後片付けができないことがあります。
 | --- | --- | --- |
 | `:status()` | なし | なし |
 | `:inventory()` | なし | なし |
+| `:recipe()` | item: string | なし |
 | `:entities()` | なし | type: string, limit: integer |
 | `:entity()` | なし | なし |
 | `:entity()` | target: string | なし |

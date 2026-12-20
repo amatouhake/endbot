@@ -13,7 +13,8 @@ local a = params {
 }
 
 local MAX_STEPS, MAX_COUNT, MAX_INTERVAL = 16, 1000, 1200
-local MAX_JUMP_COUNT, MAX_WALK_SECONDS, MAX_WAIT_SECONDS, DAY_TICKS = 64, 10, 600, 24000
+local MAX_JUMP_COUNT, MAX_WAIT_SECONDS, DAY_TICKS = 64, 600, 24000
+local MINE_BATCH, MINE_POLL = 4, 20
 local COME_WALK_TICKS = 3700 -- endbotd caps one goto walk at 3600 ticks
 local WAIT_SLICE = 200 -- ticks per job:wait, so a stop or a revoked grant is noticed between slices
 local COME_FALLBACK = {too_far = true, no_path = true, node_limit = true, ["read timeout"] = true}
@@ -35,8 +36,12 @@ local ALIASES = {
     wait = "wait", ["待って"] = "wait",
     smelt = "smelt", ["焼いて"] = "smelt",
     collect = "collect", ["取り出して"] = "collect",
+    craft = "craft", ["作って"] = "craft", ["クラフト"] = "craft",
+    put = "put", ["入れて"] = "put", ["しまって"] = "put",
+    take = "take", ["取って"] = "take",
 }
--- Names `drop`, `give` and `smelt` treat as something other than one item type; none empties slots or armor.
+local lower = string.lower
+-- Names the item-moving skills treat as something other than one item type; none empties slots or armor.
 local NOT_ITEMS = {all = true, stack = true, offhand = true, head = true, chest = true, legs = true, feet = true}
 local FURNACE_KINDS = {furnace = true, blast_furnace = true, smoker = true}
 local FURNACE_SLOTS = {input = "1", fuel = "2", output = "3"}
@@ -69,21 +74,26 @@ end
 -- Block and item types always carry their namespace, so a type is never read as a command word
 -- (`mine once` would otherwise mine whatever the Bot looks at).
 local function qualified(word)
-    local id = string.lower(word)
+    local id = lower(word)
     return if string.find(id, ":", 1, true) then id else "minecraft:" .. id
 end
 
 local function bare(id)
-    return (string.gsub(string.lower(id or ""), "^minecraft:", ""))
+    return (string.gsub(lower(id or ""), "^minecraft:", ""))
+end
+
+local function forever(word)
+    word = lower(word or "")
+    return word == "forever" or word == "ずっと"
 end
 
 -- One step's text to {skill, ...arguments}; nil and the reason when it is not a valid step.
 local function parseStep(text)
     local w = words(text)
-    local skill = ALIASES[string.lower(w[1])]
+    local skill = ALIASES[lower(w[1])]
     if skill == nil then
-        return nil, "unknown skill " .. w[1]
-            .. " (stop, come, tp, hit, mine, give, look, jump, walk, hold, drop, eat, wait, smelt, collect)"
+        return nil, "unknown skill " .. w[1] .. " (stop, come, tp, hit, mine, give, look, jump, walk, hold,"
+            .. " drop, eat, wait, smelt, collect, craft, put, take)"
     end
     local rest = table.move(w, 2, #w, 1, {})
     if skill == "stop" or skill == "come" or skill == "tp" or skill == "look" or skill == "eat" then
@@ -91,23 +101,25 @@ local function parseStep(text)
         return {skill = skill}
     elseif skill == "hit" then
         local step, i = {skill = "hit", entity = "nearest"}, 1
-        if rest[i] ~= nil and tonumber(rest[i]) == nil then
+        if rest[i] ~= nil and tonumber(rest[i]) == nil and not forever(rest[i]) then
             local entity = string.gsub(rest[i], "^@", "")
             if not typeName(entity) then return nil, "hit: invalid entity type " .. rest[i] end
             step.entity = entity
             i += 1
         end
-        if rest[i] ~= nil then
+        if forever(rest[i]) then
+            i += 1
+        elseif rest[i] ~= nil then
             step.count = whole(rest[i], 1, MAX_COUNT)
             if step.count == nil then return nil, "hit: count must be 1-" .. MAX_COUNT end
             i += 1
         end
-        if rest[i] ~= nil then
+        if step.count ~= nil and rest[i] ~= nil then
             step.interval = whole(rest[i], 1, MAX_INTERVAL)
             if step.interval == nil then return nil, "hit: every must be 1-" .. MAX_INTERVAL .. " ticks" end
             i += 1
         end
-        if rest[i] ~= nil then return nil, "hit [entity] [count] [every]" end
+        if rest[i] ~= nil then return nil, "hit [entity] [count [every]|forever]" end
         return step
     elseif skill == "jump" then
         local count = whole(rest[1] or "1", 1, MAX_JUMP_COUNT)
@@ -116,19 +128,22 @@ local function parseStep(text)
         return {skill = "jump", count = count}
     elseif skill == "walk" then
         if rest[1] == nil then return nil, "walk needs a direction" end
-        local direction = DIRECTIONS[string.lower(rest[1])]
+        local direction = DIRECTIONS[lower(rest[1])]
         if direction == nil then return nil, "walk: direction must be forward, back, left or right" end
-        local seconds = whole(rest[2] or "1", 1, MAX_WALK_SECONDS)
-        if seconds == nil then return nil, "walk: seconds must be 1-" .. MAX_WALK_SECONDS end
-        if rest[3] ~= nil then return nil, "walk <forward|back|left|right> [seconds]" end
-        return {skill = "walk", direction = direction, seconds = seconds}
+        local seconds = nil
+        if not forever(rest[2]) then
+            seconds = whole(rest[2] or "1", 1, MAX_WAIT_SECONDS)
+            if seconds == nil then return nil, "walk: seconds must be 1-" .. MAX_WAIT_SECONDS .. " or forever" end
+        end
+        if rest[3] ~= nil then return nil, "walk <forward|back|left|right> [seconds|forever]" end
+        return {skill = "walk", direction = direction, seconds = seconds, forever = seconds == nil}
     elseif skill == "hold" then
         if not typeName(rest[1]) then return nil, "hold needs an item type" end
         if rest[2] ~= nil then return nil, "hold <item>" end
         return {skill = "hold", name = qualified(rest[1])}
     elseif skill == "wait" then
         if rest[1] == nil then return nil, "wait needs seconds or morning, noon, evening or night" end
-        local word = string.lower(rest[1])
+        local word = lower(rest[1])
         local seconds = whole(word, 1, MAX_WAIT_SECONDS)
         if seconds == nil and TIMES[word] == nil then
             return nil, "wait: seconds must be 1-" .. MAX_WAIT_SECONDS .. ", or morning, noon, evening or night"
@@ -137,18 +152,18 @@ local function parseStep(text)
         return {skill = "wait", seconds = seconds, time = TIMES[word]}
     elseif skill == "smelt" then
         if not typeName(rest[1]) then return nil, "smelt needs an item type" end
-        if NOT_ITEMS[string.lower(rest[1])] then return nil, "smelt needs one item type, not " .. rest[1] end
+        if NOT_ITEMS[lower(rest[1])] then return nil, "smelt needs one item type, not " .. rest[1] end
         local step = {skill = "smelt", name = qualified(rest[1]), count = 1, kind = "furnace"}
         local i = 2
-        if rest[i] ~= nil and string.lower(rest[i]) ~= "in" then
+        if rest[i] ~= nil and lower(rest[i]) ~= "in" then
             step.count = whole(rest[i], 1, 64)
             if step.count == nil then return nil, "smelt: invalid count " .. rest[i] end
             i += 1
         end
         if rest[i] ~= nil then
             local usage = "smelt <item> [count] [in furnace|blast_furnace|smoker]"
-            if string.lower(rest[i]) ~= "in" or rest[i + 1] == nil then return nil, usage end
-            local kind = string.lower(rest[i + 1])
+            if lower(rest[i]) ~= "in" or rest[i + 1] == nil then return nil, usage end
+            local kind = lower(rest[i + 1])
             if not FURNACE_KINDS[kind] then return nil, "smelt: unknown furnace kind " .. rest[i + 1] end
             step.kind = kind
             i += 2
@@ -159,25 +174,63 @@ local function parseStep(text)
         local step = {skill = "collect", kind = "furnace"}
         if rest[1] ~= nil then
             local usage = "collect [from furnace|blast_furnace|smoker]"
-            if string.lower(rest[1]) ~= "from" or rest[2] == nil or rest[3] ~= nil then return nil, usage end
-            local kind = string.lower(rest[2])
+            if lower(rest[1]) ~= "from" or rest[2] == nil or rest[3] ~= nil then return nil, usage end
+            local kind = lower(rest[2])
             if not FURNACE_KINDS[kind] then return nil, "collect: unknown furnace kind " .. rest[2] end
             step.kind = kind
         end
         return step
-    else -- mine, give and drop take a type and an optional count
+    else -- mine, give, drop, craft, put and take take a type, then how much
         if not typeName(rest[1]) then
             return nil, skill .. " needs " .. (if skill == "mine" then "a block" else "an item") .. " type"
         end
-        if (skill == "give" or skill == "drop") and NOT_ITEMS[string.lower(rest[1])] then
+        local keyword = lower(rest[1])
+        if NOT_ITEMS[keyword] and (keyword ~= "chest" or skill == "give" or skill == "drop") then
             return nil, skill .. " needs one item type, not " .. rest[1]
         end
         local step = {skill = skill, name = qualified(rest[1])}
-        if rest[2] ~= nil then
-            step.count = whole(rest[2], 1, if skill == "mine" then MAX_COUNT else 10455)
-            if step.count == nil then return nil, skill .. ": invalid count " .. rest[2] end
+        local word = rest[2] and lower(rest[2])
+        if skill == "mine" and word == "until" then
+            local usage = "mine <block> [count|until night|morning|full]"
+            if rest[3] == nil then return nil, usage end
+            local condition = lower(rest[3])
+            if condition ~= "night" and condition ~= "morning" and condition ~= "full" then
+                return nil, "mine: until must be night, morning or full"
+            end
+            step.condition = condition
+            if rest[4] ~= nil then return nil, usage end
+        elseif skill == "put" or skill == "take" then
+            local preposition = if skill == "put" then "into" else "from"
+            local usage = skill .. " <item> <count|all> [" .. preposition .. " chest|barrel]"
+            if rest[2] == nil then return nil, usage end
+            step.kind = "chest"
+            if word ~= "all" then
+                step.count = whole(rest[2], 1, 3456)
+                if step.count == nil then return nil, skill .. ": count must be 1-3456 or all" end
+            end
+            if rest[3] ~= nil then
+                if lower(rest[3]) ~= preposition or rest[4] == nil or rest[5] ~= nil then return nil, usage end
+                local kind = lower(rest[4])
+                if kind ~= "chest" and kind ~= "barrel" then
+                    return nil, skill .. ": container must be chest or barrel"
+                end
+                step.kind = kind
+            end
+        else
+            local usage = if skill == "mine" then "mine <block> [count|until night|morning|full]"
+                elseif skill == "craft" then "craft <item> [count]" else skill .. " <item> [count|all]"
+            if word == "all" and (skill == "give" or skill == "drop") then
+                step.all = true
+            elseif word ~= nil or skill == "craft" then
+                local limit = if skill == "craft" then 64 elseif skill == "mine" then MAX_COUNT else 10455
+                step.count = whole(rest[2] or "1", 1, limit)
+                if step.count == nil then
+                    return nil, if skill == "craft" then "craft: count must be 1-64"
+                        else skill .. ": invalid count " .. rest[2]
+                end
+            end
+            if rest[3] ~= nil then return nil, usage end
         end
-        if rest[3] ~= nil then return nil, skill .. " <type> [count]" end
         return step
     end
 end
@@ -197,6 +250,9 @@ local function parse(text)
     for index, step in steps do
         if step.skill == "hit" and step.count == nil and index < #steps then
             error("step " .. index .. ": hit without a count never ends, so it must be the last step", 0)
+        end
+        if step.skill == "walk" and step.forever and index < #steps then
+            error("step " .. index .. ": walk forever never ends, so it must be the last step", 0)
         end
     end
     return steps
@@ -226,12 +282,27 @@ local function awaitEnd(job, budget, wanted, timeout)
     return true
 end
 
-local function countHeld(inv, name)
+local function countHeld(inv, name, main)
     local held = 0
     for _, slot in (inv.data and inv.data.slots) or {} do
-        if bare(slot.name) == bare(name) then held += slot.count or 0 end
+        if (not main or tonumber(slot.slot) ~= nil) and bare(slot.name) == bare(name) then
+            held += slot.count or 0
+        end
     end
     return held
+end
+
+-- Main slots in use and all they hold. A block may drop something else (stone gives cobblestone), so "full"
+-- means every slot is used and the last batch added nothing.
+local function mainUsage(inv)
+    local used, total = 0, 0
+    for _, slot in (inv.data and inv.data.slots) or {} do
+        if tonumber(slot.slot) ~= nil and (slot.count or 0) > 0 then
+            used += 1
+            total += slot.count
+        end
+    end
+    return used, total
 end
 
 local function slotNamed(slots, label)
@@ -276,7 +347,7 @@ local function fuelChoice(inv, count, input, current)
         local rate, rank = fuelInfo(name)
         if rate ~= nil and name ~= bare(input) and (only == nil or name == only) then
             local needed = math.ceil((count - have) / rate)
-            if rank < bestRank and countHeld(inv, name) >= needed then
+            if rank < bestRank and countHeld(inv, name, true) >= needed then
                 best, amount, bestRank = slot.name, needed, rank
             end
         end
@@ -358,11 +429,14 @@ function skills.jump(b, step)
 end
 
 function skills.walk(b, step)
-    local ticks = step.seconds * 20
-    local r = b:move(step.direction, {ticks = ticks})
+    local ticks = if step.forever then nil else step.seconds * 20
+    local r = if ticks then b:move(step.direction, {ticks = ticks}) else b:move(step.direction)
     if not r.ok then return false, r.reason end
     if r.job == nil then return true end
-    return awaitEnd(r.job, 200 + ticks, "duration elapsed", "the walk did not finish in time")
+    if ticks then return awaitEnd(r.job, 200 + ticks, "duration elapsed", "the walk did not finish in time") end
+    local w = await(r.job, nil)
+    if not w.ok then return false, w.reason end
+    return true
 end
 
 function skills.hold(b, step)
@@ -371,12 +445,19 @@ function skills.hold(b, step)
 end
 
 -- drop gives what it has; a drop or give step that cannot hand over the whole amount drops nothing.
-local function dropExactly(b, step)
-    local count = step.count or 1
+local function heldAmount(b, step, fallback, main)
     local inv = b:inventory()
-    if not inv.ok then return false, inv.reason end
-    local held = countHeld(inv, step.name)
-    if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
+    if not inv.ok then return nil, inv.reason end
+    local held = countHeld(inv, step.name, main)
+    local count = step.count or (if step.all then held else fallback or held)
+    if count == 0 then return nil, "has no " .. bare(step.name) end
+    if held < count then return nil, string.format("has %d %s, not %d", held, bare(step.name), count) end
+    return count
+end
+
+local function dropExactly(b, step)
+    local count, why = heldAmount(b, step, 1)
+    if count == nil then return false, why end
     local r = b:drop(step.name, {count = count})
     return r.ok, r.reason
 end
@@ -385,11 +466,46 @@ function skills.drop(b, step)
     return dropExactly(b, step)
 end
 
+function skills.craft(b, step)
+    local r = b:craft(step.name, {count = step.count})
+    if not r.ok and r.data and r.data.reason == "needs_crafting_table" then
+        r = b:craft(step.name, {count = step.count, at = "crafting_table"})
+    end
+    if not r.ok then return false, r.reason end
+    local made = (r.data and r.data.made) or 0
+    if made < step.count then
+        return false, string.format("made %d %s, not %d (%s)", made, bare(step.name), step.count,
+            (r.data and r.data.reason) or "missing")
+    end
+    return true
+end
+
+local function movedEnough(r, wanted, direction)
+    if not r.ok then return false, r.reason end
+    local moved = (r.data and r.data.count) or 0
+    if wanted and moved < wanted then
+        return false, string.format("only %d of %d " .. direction .. " (%s)", moved, wanted, moveReason(r))
+    end
+    if moved == 0 then return false, moveReason(r) end
+    return true
+end
+
+function skills.put(b, step)
+    local count, why = heldAmount(b, step, nil, true)
+    if count == nil then return false, why end
+    return movedEnough(b:put(step.name, {count = count, into = step.kind}), count, "went in")
+end
+
+function skills.take(b, step)
+    local options = {from = step.kind, count = step.count}
+    return movedEnough(b:take(step.name, options), step.count, "came out")
+end
+
 function skills.smelt(b, step)
     local count = step.count or 1
     local inv = b:inventory()
     if not inv.ok then return false, inv.reason end
-    local held = countHeld(inv, step.name)
+    local held = countHeld(inv, step.name, true)
     if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
     local before = b:container(step.kind)
     if not before.ok then return false, before.reason end
@@ -506,10 +622,8 @@ function skills.wait(b, step)
 end
 
 function skills.hit(b, step)
-    local options = {}
-    if step.count ~= nil then options.count = step.count end
-    if step.interval ~= nil then options.interval = step.interval end
-    if step.count == nil and step.interval == nil then options.mode = "continuous" end
+    local options = {count = step.count, interval = step.interval}
+    if not step.count and not step.interval then options.mode = "continuous" end
     local r = b:attack("@" .. step.entity, options)
     if not r.ok then return false, r.reason end
     if r.job == nil then return true end
@@ -525,22 +639,92 @@ function skills.hit(b, step)
         "no " .. step.entity .. " was hit in time")
 end
 
-function skills.mine(b, step)
-    -- The best tool the Bot carries for each block, as `destroy ... tool best`.
-    local r = if step.count == nil then b:destroy(step.name, {tool = "best"})
-        else b:destroy(step.name, {count = step.count, tool = "best"})
-    if not r.ok then return false, r.reason end
-    if r.job == nil then return true end
-    local w = await(r.job, 600 + (step.count or 1) * 300)
-    if w == nil then return false, "not done in time" end -- the run's cleanup stops only its own mining
+local function miningEnd(w)
     if not w.ok then return false, w.reason end
     local mining = w.results and w.results[1] and w.results[1].mining
-    if mining ~= nil and mining.state ~= nil then
+    if mining and mining.state then
         if mining.state ~= "completed" then return false, w.reason end
     elseif w.reason ~= "block count reached" and w.reason ~= "completed" then
         return false, w.reason
     end
     return true
+end
+
+local function mineBatch(b, name)
+    local r = b:destroy(name, {count = MINE_BATCH, tool = "best"})
+    if not r.ok then return false, r.reason end
+    if r.job == nil then return true, nil, MINE_BATCH, 0, false end
+    local elapsed, waiting = 0, false
+    while true do
+        if elapsed >= 1800 then return false, "not done in time" end
+        wait(MINE_POLL)
+        elapsed += MINE_POLL
+        local w = r.job:wait{timeout = 0}
+        if w.code ~= "timeout" then
+            local ok, why = miningEnd(w)
+            if not ok then return false, why end
+            return true, nil, MINE_BATCH, elapsed, false
+        end
+        local mining = w.results and w.results[1] and w.results[1].mining or {}
+        if mining.state == "waiting" then
+            if waiting then
+                r.job:stop()
+                return true, nil, mining.blocksBroken or 0, elapsed, true
+            end
+            waiting = true
+        else
+            waiting = false
+        end
+    end
+end
+
+function skills.mine(b, step)
+    -- The best tool the Bot carries for each block, as `destroy ... tool best`.
+    if not step.condition then
+        local r = if step.count == nil then b:destroy(step.name, {tool = "best"})
+            else b:destroy(step.name, {count = step.count, tool = "best"})
+        if not r.ok then return false, r.reason end
+        if r.job == nil then return true end
+        local w = await(r.job, 600 + (step.count or 1) * 300)
+        if w == nil then return false, "not done in time" end -- the run's cleanup stops only its own mining
+        return miningEnd(w)
+    end
+    local target = TIMES[step.condition]
+    local mined, waited, now, needed, passed = 0, 0, 0, 0, 0
+    if target then
+        local why
+        now, why = worldTime()
+        if now == nil then return false, why end
+        needed = (target - now) % DAY_TICKS
+        -- Already night (13000-22999): the condition holds, so the step is done.
+        if needed == 0 or (step.condition == "night" and now >= 13000 and now < 23000) then return true end
+    end
+    local before = nil
+    while true do
+        if step.condition == "full" then
+            local inv = b:inventory()
+            if not inv.ok then return false, inv.reason end
+            local used, total = mainUsage(inv)
+            if used >= 36 and before ~= nil and total <= before then return true end
+            before = total
+        end
+        local ok, why, count, elapsed, exhausted = mineBatch(b, step.name)
+        if not ok then return false, why end
+        mined += count
+        waited += elapsed
+        if exhausted then
+            if mined > 0 then return true end
+            return false, "No " .. bare(step.name) .. " in sight within 6 blocks"
+        end
+        if target then
+            local previous = now
+            now, why = worldTime()
+            if now == nil then return false, why end
+            passed += (now - previous) % DAY_TICKS
+            if passed >= needed then return true end
+            if waited > DAY_TICKS + WAIT_SLICE then return false, "the time of day is not passing" end
+        end
+    end
 end
 
 function skills.give(b, step)

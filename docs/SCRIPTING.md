@@ -273,6 +273,13 @@ A furnace keeps working after `smelt` ends, so wait for it explicitly before col
 /botscript run chain Alice "smelt raw_iron 8; wait 80; collect"
 ```
 
+Crafting and container steps make small plans possible:
+
+```text
+/botscript run chain Alice "mine oak_log 1; craft oak_planks 4; craft crafting_table 1"
+/botscript run chain Alice "mine stone until night; put cobblestone all"
+```
+
 Separate steps with `;` or new lines (at most 16). Each step is a skill and its arguments:
 
 | Skill | Also | What it does | Ends when |
@@ -280,25 +287,43 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `stop` | `止まって` `止まれ` `止めて` | Stops the bot's continuing inputs | at once |
 | `come` | `来て` `こっち来て` | Walks to whoever started the run; teleports only when it cannot walk there (too far, no path, search too large, terrain read timeout) | it arrived |
 | `tp` | `teleport` `テレポートして` `テレポート` `ワープして` `ワープ` | Teleports to whoever started the run at once (`tp me`) | the teleport is acknowledged |
-| `hit [entity] [count] [every]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart | `count` hits |
-| `mine <block> [count]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best` | `count` blocks |
+| `hit [entity] [count [every]\|forever]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart; `forever` is the count-less endless form | `count` hits, or stopped |
+| `mine <block> [count\|until night\|morning\|full]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best`; `until` mines in batches | `count` blocks, or the condition |
+| `craft <item> [count]` | `作って` `クラフト` | Crafts that many of the item (default 1, max 64), first in the inventory grid and then at the nearest crafting table when the recipe needs one | `count` made |
 | `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block in reach (default `furnace`) | both are in; smelting is not waited for |
 | `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | Takes the output of the nearest such block in reach (default `furnace`) | taken |
-| `give <item> [count]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1); holding fewer or failing to reach you gives nothing | dropped |
+| `put <item> <count\|all> [into chest\|barrel]` | `入れて` `しまって` | Puts that many (max 3456), or everything held, into the nearest such container in reach (default `chest`) | moved |
+| `take <item> <count\|all> [from chest\|barrel]` | `取って` | Takes that many (max 3456), or all it can, from the nearest such container in reach (default `chest`) | moved |
+| `give <item> [count\|all]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1), or everything held; holding fewer or failing to reach you gives nothing | dropped |
 | `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
 | `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
-| `walk <forward\|back\|left\|right> [seconds]` | `歩いて` | Walks that way (default 1 second, max 10) | the move ended |
+| `walk <forward\|back\|left\|right> [seconds\|forever]` | `歩いて` | Walks that way (default 1 second, max 600); `forever` (`ずっと`) walks until stopped | the move ended or stopped |
 | `hold <item>` | `持って` | Holds the item | at once |
-| `drop <item> [count]` | `捨てて` | Drops that many where the bot stands (default 1), without coming first; holding fewer drops nothing | dropped |
+| `drop <item> [count\|all]` | `捨てて` | Drops that many where the bot stands (default 1), or everything held, without coming first; holding fewer drops nothing | dropped |
 | `eat` | `食べて` | Holds the first food it carries and uses it until eaten | one was eaten, or it fails when full |
 | `wait <seconds\|morning\|noon\|evening\|night>` | `待って` | Waits seconds (max 600) or until that time | the time came |
 
 - The whole text is checked before the bot moves: an unknown skill or a bad count names the step and runs nothing.
-- `hit` without a count never ends on its own, so it may only be the last step; `stop` or a new input ends it.
+- `hit` without a count (including `hit ... forever`) and `walk ... forever` never end on their own, so they may only
+  be the last step; `stop` or a new input ends them. `ずっと` is another spelling of `forever`.
 - Block and item types always mean a type (`mine once` mines a block called `once`, not the crosshair); a bare name
   gets `minecraft:`.
 - `walk` also accepts the directions `前` `後ろ` `左` `右`; `back` uses the move API's `backward`.
-- `drop`, `give` and `smelt` take one item type, so `all`, `stack`, numeric slots and armor slot names are refused.
+- `chest`, `barrel`, `all`, `forever`, `until`, `into`, `from`, `night`, `morning` and `full` are case-insensitive.
+- `all`, `stack` and numeric slots are never item types in these steps. `drop`, `give` and `smelt` also refuse armor
+  slot names; use the `minecraft:` prefix for an item whose bare name is a keyword.
+- `craft` tries the 2x2 inventory grid first. Only when that refuses because the recipe needs a crafting table does
+  it retry at the nearest crafting table in reach. Making fewer than asked fails with the craft reply's reason; when
+  nothing can be made for lack of ingredients, the reply names what one craft takes.
+- `put` checks what the main inventory holds before moving anything: holding none, or fewer than a number, moves
+  nothing. A partial move (usually a full container) fails and names how many went in.
+- `take` fails when nothing of the item is there. Fewer than a number fails and names how many came out; `all` is
+  the container API's best-effort all, so a partial `take ... all` still succeeds when something moved.
+- `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
+  at night (13000-22999) ends at once without mining. `full` means all 36
+  main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as
+  cobblestone from stone), so a full inventory costs one batch whose drops stay on the ground. Running out of reachable blocks ends
+  successfully after at least one block, otherwise fails as `mine` does; a frozen daylight cycle gives up after a day.
 - `smelt` checks the whole count before moving anything. One fuel type is chosen in this order: `coal` or `charcoal`
   (8 items each), `coal_block` (80), `blaze_rod` (12), planks that burn (1.5), logs or wood that burn, including
   stripped ones (1.5), `stick` (0.5) and `bamboo` (0.25); crimson and warped wood do not burn. The pieces needed

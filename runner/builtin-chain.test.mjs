@@ -1216,5 +1216,6 @@ test('hit forever is the endless form', async () => {
 });
 
 test('the built-in source fits half the hard source cap with room to spare', () => {
-  assert.ok(Buffer.byteLength(source) < 32768);
+  // The store reads built-ins with CRLF turned into LF, so a Windows checkout's line endings do not count.
+  assert.ok(Buffer.byteLength(source.replace(/\r\n/g, '\n')) < 32768);
 });

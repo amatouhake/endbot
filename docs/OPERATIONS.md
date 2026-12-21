@@ -408,12 +408,12 @@ endbot ask clear-key
 
 - `set-key` prompts without echoing or reads one key line from standard input. The key is never an argument, printed
   or logged; it is stored only in `state/secrets/ask-api-key`.
-- `status` shows whether `/botask` is enabled, whether a key is saved, the mode, the Decisions model, the LLM model
-  and `confirm-below`.
+- `status` shows whether `/botask` is enabled, whether a key is saved, the debug-log setting, the mode, the Decisions
+  model, the LLM model and `confirm-below`.
 - `clear-key` deletes the saved key. Replacing or deleting the file needs no restart; configuration changes apply on
   the next start.
-- The `ask` doctor check reports a missing key, unsafe key-file permissions, or scripting being off. It never reads
-  the key or calls the network.
+- The `ask` doctor check reports a missing key, unsafe key-file permissions, or scripting being off, and warns while
+  `debug-log` is on. It never reads the key or calls the network.
 
 <a id="2-configuration"></a>
 
@@ -548,6 +548,7 @@ chat = false
 | `confirm-below` | `0.8` | Decisions confidence that opens the confirmation form instead of running | Next start |
 | `timeout-seconds` | `10` | Gemini call timeout, 1 to 30 seconds; a Decisions answer can use two calls | Next start |
 | `per-player-per-minute` | `6` | `/botask` requests accepted for one player in 60 seconds, 1 to 60; one in flight per player is a separate fixed limit | Next start |
+| `debug-log` | `false` | Logs `/botask` sentences and model answers locally; troubleshooting only. | Next start |
 
 The generated endbotd configuration adds `[ask] key-path` for `state/secrets/ask-api-key`; do not write that key in
 `endbot.toml` ([generated files](#generated-files)).

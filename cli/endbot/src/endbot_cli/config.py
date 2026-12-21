@@ -141,6 +141,7 @@ class WebConfig:
 @dataclass(frozen=True, slots=True)
 class AskConfig:
     enabled: bool = False
+    debug_log: bool = False
     mode: str = DEFAULT_ASK_MODE
     model: str = DEFAULT_ASK_MODEL
     llm_model: str = DEFAULT_ASK_LLM_MODEL
@@ -520,11 +521,15 @@ def _load_ask(path: Path, document: dict[str, Any]) -> AskConfig:
         raise _fail(path, "ask", "must be a table", "write it as an [ask] section")
     _reject_unknown_keys(
         path, table, "ask",
-        ("enabled", "mode", "model", "llm-model", "confirm-below", "timeout-seconds", "per-player-per-minute")
+        ("enabled", "debug-log", "mode", "model", "llm-model", "confirm-below", "timeout-seconds",
+         "per-player-per-minute")
     )
     enabled = table.get("enabled", False)
     if type(enabled) is not bool:
         raise _fail(path, "ask.enabled", "must be a boolean", "use enabled = false or true")
+    debug_log = table.get("debug-log", False)
+    if type(debug_log) is not bool:
+        raise _fail(path, "ask.debug-log", "must be a boolean", "use debug-log = false or true")
     mode = table.get("mode", DEFAULT_ASK_MODE)
     if mode not in ASK_MODES:
         raise _fail(
@@ -579,6 +584,7 @@ def _load_ask(path: Path, document: dict[str, Any]) -> AskConfig:
         )
     return AskConfig(
         enabled=enabled,
+        debug_log=debug_log,
         mode=mode,
         model=model,
         llm_model=llm_model,

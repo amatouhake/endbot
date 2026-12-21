@@ -80,11 +80,15 @@ barrel, `walk` for up to 600 seconds or forever, and `mine … until night|morni
 ([SCRIPTING.md](SCRIPTING.md)). For anything that has to be crafted or smelted the model writes one `make <item>`
 step, and Endbot works out the rest from the server's own recipes and the Bot's inventory and surroundings:
 gathering wood or ore, crafting the table, sticks and other parts, fuel, smelting, waiting and collecting.
+Requests to give, drop or store everything stay as one step. The planner treats the main inventory as empty
+afterward, while `chain` decides at run time which item types are in the Bot's 36 main slots; armor and the offhand
+never move.
 
 Before anything runs, Endbot simulates the whole plan against the Bot's inventory and surroundings. A plan that
 cannot work (an item the Bot does not have, no visible furnace, a block that cannot be mined with its tools, more
 than 16 steps) is sent back to the model once with the reason; if the corrected plan still cannot work, the request
-is refused with that reason. A plan that the check is unsure about is refused rather than run.
+is refused with that reason. Apart from the run-time-resolved `everything` moves, a plan that the check is unsure
+about is refused rather than run.
 
 `llm` mode cannot place or build blocks, go to coordinates or named places, react to later events ("when you are
 hungry"), affect the server or other players, or create items from nothing. The model refuses such requests or
@@ -214,6 +218,7 @@ clearing the key needs no restart. Run `endbot doctor`; its `ask` check reports 
 | `confirm-below` | `0.8` | Decisions confidence that opens the confirmation form instead of running at once. |
 | `timeout-seconds` | `10` | Gemini call timeout, 1 to 30 seconds; one Decisions answer can use two calls. |
 | `per-player-per-minute` | `6` | `/botask` requests accepted for one player in a 60-second window, 1 to 60. A player also may have only one in flight. |
+| `debug-log` | `false` | Logs `/botask` sentences, model answers and plans locally; troubleshooting only. |
 
 `endbot start` writes generated endbotd configuration with one additional `[ask] key-path` entry pointing at
 `state/secrets/ask-api-key`. It is generated, not a key to write in `endbot.toml`.
@@ -261,8 +266,12 @@ The recipes Endbot uses to expand `make` steps come from the server itself and a
 Endbot does **not** send GamerTags, XUIDs, player or Bot coordinates, or server chat. It does not send other players'
 private Bot names as choices or candidate context. The sentence itself is sent exactly as typed, so any fact a player
 types into it is part of that sentence. The API key is only in the request header and is never written to logs.
-The sentence, the model's answer and the plan steps are never written to Endbot logs either; the endbotd log line
-records only the outcome, mode, step count, whether it fell back or was corrected, and how long it took.
+By default, the sentence, the model's answer and the plan steps are never written to Endbot logs either; the endbotd
+log line records only the outcome, mode, step count, whether it fell back or was corrected, and how long it took.
+With `[ask] debug-log = true`, endbotd also writes the sentence, each raw language-model answer, planner problems and
+expanded steps, and the Bot context sent with the request to its local log, each capped to a single line of at
+most 2000 characters. Operators turn this on only
+for troubleshooting on their own server; `endbot doctor` warns while it is on.
 
 ## Data use and the operator's responsibility
 

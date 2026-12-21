@@ -572,23 +572,31 @@ def check_ask(config: EndbotConfig, paths: InstancePaths) -> CheckResult:
     """Offline /botask readiness; the key contents are never read and no network call is made."""
 
     name = "ask"
+
+    def result(status: str, message: str) -> CheckResult:
+        if config.ask.debug_log:
+            warning = ("debug-log is on: sentences and model answers are written "
+                       "to the local log")
+            return CheckResult(WARN, name, f"{message}; {warning}")
+        return CheckResult(status, name, message)
+
     if not config.ask.enabled:
-        return CheckResult(PASS, name, "disabled")
+        return result(PASS, "disabled")
 
     key = paths.ask_key
     if not key.is_file():
-        return CheckResult(WARN, name, "enabled but no API key; run `endbot ask set-key`")
+        return result(WARN, "enabled but no API key; run `endbot ask set-key`")
     if not config.scripting.enabled:
-        return CheckResult(WARN, name, "/botask runs the built-in chain script, so scripting must be enabled")
+        return result(WARN, "/botask runs the built-in chain script, so scripting must be enabled")
     try:
         mode = os.stat(key, follow_symlinks=False).st_mode
     except (OSError, ValueError) as error:
-        return CheckResult(WARN, name, f"{key} cannot be inspected ({error}); its permissions could not be checked")
+        return result(WARN, f"{key} cannot be inspected ({error}); its permissions could not be checked")
     if not stat.S_ISLNK(mode):
         inspect = _windows_secret_problem if os.name == "nt" else _posix_secret_problem
         problem = inspect(key)
         if problem is not None:
-            return CheckResult(WARN, name, problem)
+            return result(WARN, problem)
     confirm_below = f"{config.ask.confirm_below:g}"
     if config.ask.mode == "llm":
         message = (
@@ -597,7 +605,7 @@ def check_ask(config: EndbotConfig, paths: InstancePaths) -> CheckResult:
         )
     else:
         message = f"enabled, mode decision, model {config.ask.model}, confirm below {confirm_below}"
-    return CheckResult(PASS, name, message)
+    return result(PASS, message)
 
 
 def check_control_token(paths: InstancePaths) -> CheckResult:
@@ -1197,6 +1205,8 @@ def check_endbotd_link(paths: InstancePaths) -> CheckResult:
         lines = (latest / "endbotd.log").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as error:
         return CheckResult(WARN, name, f"{latest / 'endbotd.log'} cannot be read: {error}")
+    # /botask debug lines quote what players typed; never read them as endbotd's own link messages.
+    lines = [line for line in lines if "/botask debug " not in line]
     refused = [line for line in lines if "Endbot plugin link refused" in line]
     if any("another link protocol" in line or "different operation registries" in line or "speaks link protocol"
            in line for line in refused):

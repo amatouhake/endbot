@@ -105,6 +105,7 @@ def run_ask_status(paths: InstancePaths) -> int:
         return _ask_fail("status", str(error))
     print("enabled" if config.ask.enabled else "disabled")
     print(f"key: {'set' if key_set else 'not set'}")
+    print(f"debug-log: {'true' if config.ask.debug_log else 'false'}")
     print(f"mode: {config.ask.mode}")
     print(f"model: {config.ask.model}")
     print(f"llm-model: {config.ask.llm_model}")

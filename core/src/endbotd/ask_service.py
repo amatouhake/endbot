@@ -2,11 +2,13 @@
 
 The link's ordered thread only checks, queues and answers the submission. Every API call and
 world read runs on this service's small executor, and every player-facing answer goes back
-through endbotd's ordered delivery callback. The sentence, model text and steps are never logged.
+through endbotd's ordered delivery callback. The sentence, model text and steps are logged only by the
+operator's explicit ``[ask] debug-log`` opt-in.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import threading
@@ -31,6 +33,7 @@ TARGET_SKILLS = {"hit", "mine", "give", "hold", "drop"}
 QUOTED_LINE = '"{sentence}": {reason}'
 QUOTED_SENTENCE = '"{sentence}"'
 MAX_QUOTED_SENTENCE = 60
+MAX_DEBUG_LINE = 2000
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 LLM_FALLBACK_CODES = {"rate_limited", "unavailable", "bad_response"}
 
@@ -115,6 +118,16 @@ def _quoted_sentence(sentence: str) -> str:
     if len(text) > MAX_QUOTED_SENTENCE:
         return text[:MAX_QUOTED_SENTENCE - 3] + "..."
     return text
+
+
+def _capped_debug_text(value: object, width: int) -> str:
+    """Single-line debug content of at most ``width`` characters, with controls replaced."""
+    text = CONTROL_CHARACTERS.sub("?", str(value))
+    if len(text) <= width:
+        return text
+    if width <= 3:
+        return text[:width]
+    return text[:width - 3] + "..."
 
 
 def _choice(response, key: str) -> str | None:
@@ -221,14 +234,42 @@ class AskService:
         self._lock = threading.Lock()
         self._requests = defaultdict(deque)
         self._in_flight = set()
+        self._next_debug_id = 0
 
     def close(self) -> None:
         """Stop accepting queued interpretation work; an API call already running finishes by itself."""
         self._executor.shutdown(wait=False, cancel_futures=True)
 
+    def _debug_enabled(self) -> bool:
+        return bool(getattr(self.config, "ask_debug_log", False))
+
+    def _start_debug(self, sentence: str) -> str | None:
+        """Allocate the request's correlation id and log its sentence when local debugging is on."""
+        if not self._debug_enabled():
+            return None
+        with self._lock:
+            self._next_debug_id += 1
+            number = self._next_debug_id
+        request_id = f"{number:06d}"
+        self._debug(request_id, "sentence", sentence)
+        return request_id
+
+    def _debug(self, request_id: str | None, label: str, value: object) -> None:
+        """One capped INFO line through the ordinary endbotd log callback."""
+        if request_id is None or not self._debug_enabled():
+            return
+        prefix = f"/botask debug {request_id}: {label}: "
+        width = max(0, MAX_DEBUG_LINE - len(prefix))
+        self._log("info", prefix + _capped_debug_text(value, width))
+
+    def _debug_steps(self, request_id: str | None, steps: Sequence[str]) -> None:
+        encoded = json.dumps(list(steps), ensure_ascii=False, separators=(",", ":"))
+        self._debug(request_id, "expanded steps", encoded)
+
     def submit(self, sentence: str, principal) -> bool:
         """Run the synchronous refusals, then queue interpretation; True means accepted."""
         started = self._clock()
+        debug_id = self._start_debug(sentence)
         if principal.kind != "player" or principal.player_id is None:
             self._precheck_refusal(principal, started, "not_player")
             return False
@@ -268,7 +309,7 @@ class AskService:
 
         self._chat(principal, "Thinking...")
         try:
-            self._executor.submit(self._work, sentence, principal, started)
+            self._executor.submit(self._work, sentence, principal, started, debug_id)
         except RuntimeError:
             with self._lock:
                 self._in_flight.discard(key)
@@ -299,7 +340,7 @@ class AskService:
         reason = tr(principal.language, template, **params)
         self._chat(principal, QUOTED_LINE, sentence=_quoted_sentence(sentence), reason=reason)
 
-    def _work(self, sentence: str, principal, started: float) -> None:
+    def _work(self, sentence: str, principal, started: float, debug_id: str | None = None) -> None:
         key = str(principal.player_id)
         try:
             try:
@@ -310,7 +351,7 @@ class AskService:
             if not bots:
                 self._worker_refusal(principal, started, sentence, "no_online_bot")
                 return
-            self._complete(sentence, principal, bots, started)
+            self._complete(sentence, principal, bots, started, debug_id)
         except Exception as error:  # noqa: BLE001 - no worker exception may escape without a player answer
             self._quoted_chat(principal, sentence, "the request could not be completed; try again later")
             self._record(principal, started, "error", code="internal", level="error", detail=type(error).__name__)
@@ -318,9 +359,10 @@ class AskService:
             with self._lock:
                 self._in_flight.discard(key)
 
-    def _complete(self, sentence: str, principal, bots: list[dict], started: float) -> None:
+    def _complete(self, sentence: str, principal, bots: list[dict], started: float,
+                  debug_id: str | None = None) -> None:
         if self._mode() == "llm":
-            self._complete_llm(sentence, principal, bots, started)
+            self._complete_llm(sentence, principal, bots, started, debug_id)
             return
         try:
             outcome = self._interpret(sentence, bots, principal)
@@ -334,7 +376,8 @@ class AskService:
             return
         self._decision_outcome(outcome, sentence, principal, bots, started)
 
-    def _complete_llm(self, sentence: str, principal, bots: list[dict], started: float) -> None:
+    def _complete_llm(self, sentence: str, principal, bots: list[dict], started: float,
+                      debug_id: str | None = None) -> None:
         try:
             selected = self._llm_context(sentence, principal, bots)
         except WorldReadError:
@@ -345,9 +388,11 @@ class AskService:
             self._bot_refusal(selected, sentence, principal, bots, started)
             return
         bot, context = selected
+        self._debug(debug_id, "context", json.dumps(context, ensure_ascii=False, separators=(",", ":")))
         contents = [{"role": "user", "parts": [{"text": ask_llm.prompt_text(context, sentence)}]}]
         try:
             text = self._llm.generate(contents)
+            self._debug(debug_id, "model answer turn 1", text)
             answer = ask_llm.parse_answer(text)
         except LlmError as error:
             self._llm_error(error, sentence, principal, bots, started)
@@ -370,7 +415,7 @@ class AskService:
             return
 
         expanded, note, repaired = self._expand_repairing(
-            answer, text, contents, bot, context, sentence, principal, bots, started
+            answer, text, contents, bot, context, sentence, principal, bots, started, debug_id
         )
         if expanded is None:
             return
@@ -409,6 +454,7 @@ class AskService:
         principal,
         bots: list[dict],
         started: float,
+        debug_id: str | None = None,
     ) -> tuple[list[str] | None, str, bool]:
         """Expand steps, with exactly one model repair turn after a ``PlanProblem``."""
         world = World(
@@ -418,13 +464,20 @@ class AskService:
             entities=frozenset(context["entities_nearby"]),
         )
         recipes = self._recipes(bot)
+
+        def expand_debug(steps: list[str]) -> list[str]:
+            expanded = expand(steps, world, recipes)
+            self._debug_steps(debug_id, expanded)
+            return expanded
+
         try:
-            return expand(list(answer.steps), world, recipes), answer.note, False
+            return expand_debug(list(answer.steps)), answer.note, False
         except WorldReadError:
             self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
             self._record(principal, started, "refusal", code="surroundings")
             return None, "", False
         except PlanProblem as first_problem:
+            self._debug(debug_id, "planner problem", str(first_problem))
             problem = ask_llm.sanitize_model_text(str(first_problem))
 
         repair_contents = [
@@ -434,6 +487,7 @@ class AskService:
         ]
         try:
             repaired_text = self._llm.generate(repair_contents)
+            self._debug(debug_id, "model answer turn 2", repaired_text)
             repaired_answer = ask_llm.parse_answer(repaired_text)
         except LlmError as error:
             self._llm_error(error, sentence, principal, bots, started, repaired=True)
@@ -444,12 +498,13 @@ class AskService:
 
         if repaired_answer.steps:
             try:
-                return expand(list(repaired_answer.steps), world, recipes), repaired_answer.note, True
+                return expand_debug(list(repaired_answer.steps)), repaired_answer.note, True
             except WorldReadError:
                 self._quoted_chat(principal, sentence, "could not read the Bot's surroundings")
                 self._record(principal, started, "refusal", code="surroundings", repaired=True)
                 return None, "", True
             except PlanProblem as error:
+                self._debug(debug_id, "planner problem", str(error))
                 problem_text = ask_llm.sanitize_model_text(str(error))
                 self._quoted_chat(
                     principal, sentence, "I could not make a plan that works: {problem}", problem=problem_text

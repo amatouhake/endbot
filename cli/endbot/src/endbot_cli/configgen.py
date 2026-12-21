@@ -420,6 +420,7 @@ def generate_endbotd_config(server: Path, paths: InstancePaths, config: EndbotCo
 
     ask = tomlkit.table()
     ask["enabled"] = config.ask.enabled
+    ask["debug-log"] = config.ask.debug_log
     ask["mode"] = config.ask.mode
     ask["model"] = config.ask.model
     ask["llm-model"] = config.ask.llm_model

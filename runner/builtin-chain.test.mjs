@@ -53,11 +53,24 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
     }
     return count - left;
   };
-  const removeInventory = (item, count) => {
-    item = qualified(item);
+  const removeInventory = (selector, count, mainOnly = false) => {
+    const label = String(selector);
+    if (/^[1-9]\d*$/.test(label) && Number(label) <= 36) {
+      const row = inventory.find(entry => String(entry.slot) === label);
+      const moved = Math.min(row?.count ?? 0, count ?? row?.count ?? 0);
+      if (row) {
+        row.count -= moved;
+        if (row.count === 0) {
+          delete row.name;
+          delete row.count;
+        }
+      }
+      return moved;
+    }
+    const item = qualified(selector);
     let left = count;
     for (const row of inventory) {
-      if (row.name !== item || !(row.count > 0)) continue;
+      if ((mainOnly && !numericSlot(row)) || row.name !== item || !(row.count > 0)) continue;
       const moved = Math.min(left, row.count);
       row.count -= moved;
       left -= moved;
@@ -82,23 +95,54 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
     container: { type: qualified(kind), x: 1, y: 64, z: 2, size: kind === 'chest' ? 54 : 27 },
     slots: boxes[kind],
   });
+  const putInBox = (rows, item, count) => {
+    let left = count;
+    while (left > 0) {
+      let row = rows.find(entry => entry.name === item && entry.count < 64) ?? rows.find(entry => !entry.name);
+      if (!row) {
+        row = { slot: String(rows.length + 1), count: 0 };
+        rows.push(row);
+      }
+      const moved = Math.min(left, 64 - (row.count ?? 0));
+      row.name = item;
+      row.count = (row.count ?? 0) + moved;
+      left -= moved;
+    }
+  };
   const boxPut = params => {
     const kind = params.into;
+    const rows = boxes[kind];
+    if (params.selector === 'all') {
+      const sources = inventory.filter(row => numericSlot(row) && row.count > 0);
+      const asked = sources.reduce((sum, row) => sum + row.count, 0);
+      const count = Math.min(asked, putLimits[kind] ?? asked);
+      if (count === 0) {
+        return { ok: false, code: 'conflict', reason: 'put failed: Nothing moved: the container is full' };
+      }
+      let left = count;
+      const moved = new Map();
+      for (const source of sources) {
+        const amount = Math.min(left, source.count);
+        if (amount === 0) break;
+        putInBox(rows, source.name, amount);
+        removeInventory(source.slot, amount);
+        moved.set(source.name, (moved.get(source.name) ?? 0) + amount);
+        left -= amount;
+      }
+      const reason = count < asked ? (putReasons[kind] ?? 'full') : undefined;
+      return { ok: true, code: 'ok', data: {
+        count, asked, moved: [...moved].map(([item, total]) => ({ item, count: total })),
+        ...boxData(kind), ...(reason ? { reason } : {}),
+      } };
+    }
     const item = qualified(params.selector);
     const asked = params.count ?? 64;
     const count = Math.min(asked, putLimits[kind] ?? asked);
     if (count === 0) {
       return { ok: false, code: 'conflict', reason: 'put failed: Nothing moved: the container is full' };
     }
-    const rows = boxes[kind];
-    let row = rows.find(entry => entry.name === item && entry.count < 64) ?? rows.find(entry => !entry.name);
-    if (!row) {
-      row = { slot: String(rows.length + 1), count: 0 };
-      rows.push(row);
-    }
-    row.name = item;
-    row.count = (row.count ?? 0) + count;
-    removeInventory(item, count);
+    putInBox(rows, item, count);
+    removeInventory(item, count, true);
     const reason = count < asked ? (putReasons[kind] ?? 'full') : undefined;
     return { ok: true, code: 'ok', data: {
       count, asked, moved: [{ item, count }], ...boxData(kind), ...(reason ? { reason } : {}),
@@ -178,6 +222,8 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
   return {
     calls,
     jobWaits,
+    inventory,
+    boxes,
     options: {
       onOperation(event) {
         calls.push([event.operation, event.params]);
@@ -208,7 +254,10 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
           return { ok: true, code: 'ok', data: { name: 'Alice', position: position ?? { x: 0, y: 64, z: 0 },
             mining: { active: true, state: 'active', blocksBroken: 0, ...detail } } };
         }
-        if (event.operation === 'drop') removeInventory(event.params.selector, event.params.count ?? 1);
+        if (event.operation === 'drop') {
+          const slotDrop = /^[1-9]\d*$/.test(String(event.params.selector));
+          removeInventory(event.params.selector, slotDrop ? undefined : event.params.count ?? 1);
+        }
         if (event.operation === 'block') {
           const type = blockTypeAt ? blockTypeAt(event.params.x, event.params.y, event.params.z)
             : (event.params.y < 64 ? 'minecraft:stone' : 'minecraft:air');
@@ -473,6 +522,10 @@ test('every step is checked before anything runs', async () => {
     ['craft oak_planks 65', /step 1: craft: count must be 1-64/],
     ['craft oak_planks 1 extra', /step 1: craft <item> \[count\]/],
     ['put stone', /step 1: put <item> <count\|all> \[into chest\|barrel\]/],
+    ['give everything 1', /step 1: give everything/],
+    ['drop everything all', /step 1: drop everything/],
+    ['put everything all', /step 1: put everything \[into chest\|barrel\]/],
+    ['put everything into dropper', /step 1: put: container must be chest or barrel/],
     ['put all 1', /step 1: put needs one item type, not all/],
     ['put stone 0', /step 1: put: count must be 1-3456 or all/],
     ['put stone 3457', /step 1: put: count must be 1-3456 or all/],
@@ -1588,6 +1641,138 @@ test('mine until does not mistake retargeting for running out of blocks', async 
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(fake.jobWaits, [0, 0, 0, 0]);
   assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 1);
+});
+
+test('drop and give everything move every main-slot type and never equipment', async () => {
+  const rows = () => [
+    { slot: '2', name: 'minecraft:cobblestone', count: 5 },
+    { slot: '1', name: 'minecraft:apple', count: 3 },
+    { slot: '4', name: 'minecraft:oak_log', count: 7 },
+    { slot: '3', name: 'minecraft:apple', count: 2 },
+    { slot: 'offhand', name: 'minecraft:shield', count: 1 },
+    { slot: 'chest', name: 'minecraft:iron_chestplate', count: 1 },
+  ];
+  const drops = [
+    ['drop', { selector: '1' }], ['drop', { selector: '2' }], ['drop', { selector: '3' }],
+    ['drop', { selector: '4' }],
+  ];
+
+  let fake = fakeBot({ slots: rows() });
+  let run = startRun(source, { bot: 'Alice', steps: 'drop everything' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [['inventory', {}], ...drops]);
+  assert.deepEqual(fake.inventory.filter(row => row.count > 0), [
+    { slot: 'offhand', name: 'minecraft:shield', count: 1 },
+    { slot: 'chest', name: 'minecraft:iron_chestplate', count: 1 },
+  ]);
+
+  fake = fakeBot({ slots: rows() });
+  run = startRun(source, { bot: 'Alice', steps: 'give everything' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [['goto', { target: 'me' }], ['inventory', {}], ...drops]);
+  assert.deepEqual(fake.inventory.filter(row => row.count > 0), [
+    { slot: 'offhand', name: 'minecraft:shield', count: 1 },
+    { slot: 'chest', name: 'minecraft:iron_chestplate', count: 1 },
+  ]);
+});
+
+test('put everything moves the main inventory with the container all move', async () => {
+  const fake = fakeBot({ slots: [
+    { slot: '1', name: 'minecraft:apple', count: 3 },
+    { slot: '2', name: 'minecraft:cobblestone', count: 5 },
+    { slot: '3', name: 'minecraft:cobblestone', count: 2 },
+    { slot: 'offhand', name: 'minecraft:shield', count: 1 },
+  ] });
+  const run = startRun(source, { bot: 'Alice', steps: 'put everything INTO BARREL' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['inventory', {}], ['put', { selector: 'all', into: 'barrel' }], ['inventory', {}],
+  ]);
+  assert.deepEqual(fake.inventory.filter(row => row.count > 0), [
+    { slot: 'offhand', name: 'minecraft:shield', count: 1 },
+  ]);
+  assert.deepEqual(fake.boxes.barrel, [
+    { slot: '1', count: 3, name: 'minecraft:apple' },
+    { slot: '2', count: 7, name: 'minecraft:cobblestone' },
+  ]);
+});
+
+test('put everything walks to a visible chest when none is in reach', async () => {
+  const chest = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    slots: [{ slot: '1', name: 'minecraft:apple', count: 3 }],
+    visibleBlocks: { 'minecraft:chest': [chest] },
+    refuse: { put() {
+      return chest.reachable ? null : { code: 'invalid_argument', reason: 'No chest in sight within 6 blocks' };
+    } },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) chest.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'put everything' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'put').length, 2);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'put'), [
+    ['put', { selector: 'all', into: 'chest' }], ['put', { selector: 'all', into: 'chest' }],
+  ]);
+});
+
+test('put everything fails when items picked up on the way do not fit', async () => {
+  const chest = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    slots: [{ slot: '1', name: 'minecraft:apple', count: 1 }],
+    visibleBlocks: { 'minecraft:chest': [chest] },
+    putLimits: { chest: 1 }, putReasons: { chest: 'full' },
+    refuse: { put() {
+      return chest.reachable ? null : { code: 'invalid_argument', reason: 'No chest in sight within 6 blocks' };
+    } },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) {
+        chest.reachable = true;
+        fake.inventory.push({ slot: '2', name: 'minecraft:cobblestone', count: 8 });
+      }
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'put everything' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /some items did not go in \(full\)/);
+});
+
+test('everything fails as nothing to move when only equipment is held', async () => {
+  for (const [step, verb] of [['give everything', 'give'], ['drop everything', 'drop'], ['put everything', 'put']]) {
+    const fake = fakeBot({ slots: [{ slot: 'offhand', name: 'minecraft:shield', count: 1 }] });
+    const run = startRun(source, { bot: 'Alice', steps: step }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'error', step);
+    assert.ok(end.message.includes(`(${step}): nothing to ${verb}`), end.message);
+    assert.equal(ops(fake.calls).some(call => call[0] === 'drop' || call[0] === 'put'), false, step);
+    assert.deepEqual(fake.inventory, [{ slot: 'offhand', name: 'minecraft:shield', count: 1 }], step);
+  }
+});
+
+test('a full container stops put everything with the move reason', async () => {
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:apple', count: 5 },
+      { slot: '2', name: 'minecraft:cobblestone', count: 4 },
+    ],
+    putLimits: { chest: 4 }, putReasons: { chest: 'full' },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'put everything' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /only 4 of 9 went in \(full\)/);
+});
+
+test('everything accepts the Japanese 全部 alias', async () => {
+  for (const step of ['渡して 全部', '捨てて 全部', '入れて 全部']) {
+    const fake = fakeBot({ slots: [{ slot: '1', name: 'minecraft:apple', count: 3 }] });
+    const run = startRun(source, { bot: 'Alice', steps: step }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'done', `${step}: ${end.message}`);
+  }
 });
 
 test('give and drop accept all as everything held', async () => {

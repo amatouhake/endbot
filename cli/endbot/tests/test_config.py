@@ -88,6 +88,7 @@ class ConfigTests(unittest.TestCase):
         self.write(base)
         ask = load_config(self.path).ask
         self.assertFalse(ask.enabled)
+        self.assertFalse(ask.debug_log)
         self.assertEqual(ask.mode, "decision")
         self.assertEqual(ask.model, DEFAULT_ASK_MODEL)
         self.assertEqual(ask.llm_model, "gemini-3.5-flash-lite")
@@ -95,11 +96,12 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(ask.timeout_seconds, 10)
         self.assertEqual(ask.per_player_per_minute, 6)
 
-        self.write(base + "[ask]\nenabled=true\nmode='llm'\nmodel='gemini-decision-2.5-pro.a'\n"
+        self.write(base + "[ask]\nenabled=true\ndebug-log=true\nmode='llm'\nmodel='gemini-decision-2.5-pro.a'\n"
                           "llm-model='gemma-3-12b-it'\nconfirm-below=0.35\n"
                           "timeout-seconds=30\nper-player-per-minute=60\n")
         ask = load_config(self.path).ask
         self.assertTrue(ask.enabled)
+        self.assertTrue(ask.debug_log)
         self.assertEqual(ask.mode, "llm")
         self.assertEqual(ask.model, "gemini-decision-2.5-pro.a")
         self.assertEqual(ask.llm_model, "gemma-3-12b-it")
@@ -114,6 +116,8 @@ class ConfigTests(unittest.TestCase):
         for setting, key in (
             ('enabled="true"', "ask.enabled"),
             ("enabled=1", "ask.enabled"),
+            ('debug-log="true"', "ask.debug-log"),
+            ("debug-log=1", "ask.debug-log"),
             ("mode=5", "ask.mode"),
             ("mode='LLM'", "ask.mode"),
             ("mode='decisions'", "ask.mode"),

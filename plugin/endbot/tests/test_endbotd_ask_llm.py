@@ -222,6 +222,46 @@ class AskServiceLlmTests(unittest.TestCase):
         self.assertTrue(harness.finish())
         self.assertIn("repair=yes", harness.logs[-1][1])
 
+    def test_debug_log_writes_sentence_model_answers_problem_and_expanded_steps(self):
+        bad = answer_steps("give diamond 10")
+        fixed = answer_steps("give apple all")
+        harness = self.harness(llm=FakeLlm(bad, fixed))
+        harness.service.config.ask_debug_log = True
+        sentence = "bring me everything"
+        self.assertTrue(harness.service.submit(sentence, harness.principal))
+        self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+        self.assertEqual(harness.runs, [(["run", "chain", 'Alice "give apple all"'], harness.principal)])
+
+        debug = [(level, message) for level, message in harness.logs if message.startswith("/botask debug ")]
+        self.assertEqual([level for level, _message in debug], ["info"] * 6)
+        messages = [message for _level, message in debug]
+        self.assertTrue(all(message.startswith("/botask debug 000001: ") for message in messages))
+        self.assertIn(f"sentence: {sentence}", messages[0])
+        self.assertIn('context: {"bot":"Alice"', messages[1])
+        self.assertIn("model answer turn 1: ", messages[2])
+        self.assertIn(bad, messages[2])
+        self.assertIn("planner problem: ", messages[3])
+        self.assertIn("would have 0 diamond", messages[3])
+        self.assertIn("model answer turn 2: ", messages[4])
+        self.assertIn(fixed, messages[4])
+        self.assertIn('expanded steps: ["give apple all"]', messages[5])
+        self.assertTrue(all(len(message) <= 2000 for message in messages))
+        self.assertFalse(any("x-goog-api-key" in message for _level, message in harness.logs))
+        self.assertTrue(harness.finish())
+
+    def test_debug_log_lines_are_capped_and_control_characters_are_replaced(self):
+        harness = self.harness()
+        harness.service.config.ask_debug_log = True
+        sentence = "\n" + "x" * 2100
+        self.assertTrue(harness.service.submit(sentence, harness.principal))
+        self.assertTrue(wait_for(lambda: len(harness.logs) >= 2, timeout=2))
+        level, message = harness.logs[0]
+        self.assertEqual(level, "info")
+        self.assertTrue(message.startswith("/botask debug 000001: sentence: ?xxxx"))
+        self.assertEqual(len(message), 2000)
+        self.assertNotIn("\n", message)
+        self.assertTrue(harness.finish())
+
     def test_a_second_plan_problem_is_a_localized_refusal_not_fallback(self):
         bad = answer_steps("give diamond 10")
         harness = self.harness(llm=FakeLlm(bad, bad))
@@ -272,6 +312,13 @@ class AskServiceLlmTests(unittest.TestCase):
         self.assertEqual(harness.last_chat(), "Endbot: Already carrying one.")
         self.assertEqual(harness.runs, [])
         self.assertIn("outcome=done", harness.logs[-1][1])
+
+    def test_an_everything_step_reaches_chain_unexpanded(self):
+        harness = self.harness(llm=FakeLlm(answer_steps("give everything", note="Everything you carry.")))
+        self.assertTrue(harness.service.submit("give me everything you have", harness.principal))
+        self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+        self.assertEqual(harness.runs, [(["run", "chain", 'Alice "give everything"'], harness.principal)])
+        self.assertTrue(harness.finish())
 
     def test_a_namespaced_chest_is_an_item_through_the_planner_path(self):
         harness = self.harness(llm=FakeLlm(answer_steps("give minecraft:chest 1")))

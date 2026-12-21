@@ -13,7 +13,7 @@ Sections::
     [events]         max-watched-blocks              event watches (BOT-022, docs/EVENTS.md)
     [web]            enabled, local, local-port, origin, display-name, link-key-file,
                      bundle-directory, [web.trusted-site]   the web (docs/WEB.md)
-    [ask]            enabled, mode, model, llm-model, confirm-below, timeout-seconds,
+    [ask]            enabled, debug-log, mode, model, llm-model, confirm-below, timeout-seconds,
                      per-player-per-minute, key-path          /botask decisions and LLM planning
 
 Relative paths resolve against the file's directory. Developers with a manual
@@ -78,6 +78,7 @@ class EndbotdConfig:
     web_local_port: int = DEFAULT_WEB_LOCAL_PORT
     web_bundle_directory: Path | None = None
     ask_enabled: bool = False
+    ask_debug_log: bool = False
     ask_mode: str = DEFAULT_ASK_MODE
     ask_model: str = DEFAULT_ASK_MODEL
     ask_llm_model: str = DEFAULT_ASK_LLM_MODEL
@@ -114,6 +115,9 @@ class EndbotdConfig:
         ask_enabled = ask.get("enabled", False)
         if type(ask_enabled) is not bool:
             raise ValueError("ask.enabled must be a boolean")
+        ask_debug_log = ask.get("debug-log", False)
+        if type(ask_debug_log) is not bool:
+            raise ValueError("ask.debug-log must be a boolean")
         ask_mode = ask.get("mode", DEFAULT_ASK_MODE)
         if ask_mode not in ASK_MODES:
             raise ValueError('ask.mode must be "decision" or "llm"')
@@ -165,6 +169,7 @@ class EndbotdConfig:
             web_local_port=web_local_port,
             web_bundle_directory=resolve(bundle_directory, "") if bundle_directory is not None else None,
             ask_enabled=ask_enabled,
+            ask_debug_log=ask_debug_log,
             ask_mode=ask_mode,
             ask_model=ask_model,
             ask_llm_model=ask_llm_model,

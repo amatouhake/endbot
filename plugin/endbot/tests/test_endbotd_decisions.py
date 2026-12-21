@@ -238,6 +238,7 @@ class EndbotdAskConfigTests(unittest.TestCase):
     def test_ask_defaults_when_the_table_is_absent(self) -> None:
         config = self.load("")
         self.assertFalse(config.ask_enabled)
+        self.assertFalse(config.ask_debug_log)
         self.assertEqual(config.ask_mode, "decision")
         self.assertEqual(config.ask_model, "gemini-decision-2")
         self.assertEqual(config.ask_llm_model, "gemini-3.5-flash-lite")
@@ -248,10 +249,12 @@ class EndbotdAskConfigTests(unittest.TestCase):
 
     def test_ask_settings_load_and_relative_key_path_uses_the_config_directory(self) -> None:
         config = self.load(
-            "[ask]\nenabled = true\nmode = 'llm'\nmodel = 'gemini-decision-2.1'\nllm-model = 'gemma-3-12b-it'\n"
+            "[ask]\nenabled = true\ndebug-log = true\nmode = 'llm'\nmodel = 'gemini-decision-2.1'\n"
+            "llm-model = 'gemma-3-12b-it'\n"
             "confirm-below = 1\ntimeout-seconds = 30\nper-player-per-minute = 60\nkey-path = 'secrets/ask-key'\n"
         )
         self.assertTrue(config.ask_enabled)
+        self.assertTrue(config.ask_debug_log)
         self.assertEqual(config.ask_mode, "llm")
         self.assertEqual(config.ask_model, "gemini-decision-2.1")
         self.assertEqual(config.ask_llm_model, "gemma-3-12b-it")
@@ -269,6 +272,8 @@ class EndbotdAskConfigTests(unittest.TestCase):
         cases = (
             ('enabled = 1', "ask.enabled"),
             ('enabled = "true"', "ask.enabled"),
+            ("debug-log = 1", "ask.debug-log"),
+            ('debug-log = "true"', "ask.debug-log"),
             ("mode = 5", "ask.mode"),
             ("mode = 'llm3'", "ask.mode"),
             ("mode = 'LLM'", "ask.mode"),

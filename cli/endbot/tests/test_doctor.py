@@ -169,6 +169,9 @@ class HealthyInstanceTests(DoctorTestCase):
         log.write_text("x WARNING Endbot plugin link refused: plugin and endbotd carry different operation "
                        "registries\n", encoding="utf-8")
         self.assertEqual(self.status_of(self.doctor(), "endbotd-link"), FAIL)
+        log.write_text("x INFO Endbot plugin 0.4.0 linked\nx INFO /botask debug 000001: sentence: Endbot plugin "
+                       "link refused: speaks link protocol 9\n", encoding="utf-8")
+        self.assertEqual(self.status_of(self.doctor(), "endbotd-link"), PASS)
         self.paths.endbotd_token.write_text("short", encoding="utf-8")
         self.assertEqual(self.status_of(self.doctor(), "endbotd-token"), FAIL)
 
@@ -634,11 +637,13 @@ class AskDoctorTests(DoctorTestCase):
         model: str = "gemini-decision-2",
         llm_model: str = "gemini-3.5-flash-lite",
         confirm: str = "0.8",
+        debug_log: bool = False,
     ) -> None:
+        debug = "debug-log = true\n" if debug_log else ""
         with self.paths.endbot_toml.open("a", encoding="utf-8") as stream:
             stream.write(
                 f"\n[scripting]\nenabled = {'true' if scripting else 'false'}\n"
-                f"[ask]\nenabled = true\nmode = '{mode}'\nmodel = '{model}'\n"
+                f"[ask]\nenabled = true\n{debug}mode = '{mode}'\nmodel = '{model}'\n"
                 f"llm-model = '{llm_model}'\nconfirm-below = {confirm}\n"
             )
 
@@ -699,6 +704,15 @@ class AskDoctorTests(DoctorTestCase):
             (result.status, result.message),
             (PASS, "enabled, mode llm, model gemma-3-12b-it, fallback model gemini-decision-2, confirm below 0.8"),
         )
+
+    def test_debug_log_is_a_warning_naming_the_sensitive_local_log_contents(self) -> None:
+        self.write_key()
+        self.write_ask_config(scripting=True, debug_log=True)
+        result = self.result()
+        self.assertEqual(result.status, WARN)
+        self.assertIn("enabled, mode decision", result.message)
+        self.assertIn("debug-log is on", result.message)
+        self.assertIn("sentences and model answers are written to the local log", result.message)
 
 
 class VersionTests(DoctorTestCase):

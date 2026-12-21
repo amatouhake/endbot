@@ -1,8 +1,9 @@
 """Expand and check language-model-written ``chain`` plans.
 
 The module is pure: it reads the world and recipe data it is given, never asks Endbot or the filesystem.
-``make`` is the only step understood here that ``chain`` itself does not know. The ``recipes`` callback is asked
-with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation.
+``make`` is understood here but not by ``chain`` itself. The ``everything`` moves are real ``chain`` steps;
+the planner only simulates their effect on later steps. The ``recipes`` callback is asked with a bare lowercase
+item name and answers in the shape of the runtime's ``recipe`` operation.
 
 Known limits:
 - Tag members and fuel are not chosen across the whole plan, and a smelting recipe that makes several items per input
@@ -29,6 +30,7 @@ MAX_INTERVAL = 1200
 MAX_JUMP_COUNT = 64
 MAX_WAIT_SECONDS = 600
 MAX_MAKE_DEPTH = 8
+MAX_MAIN_ITEMS = 36 * 64
 
 TYPE_NAME = re.compile(r"^[A-Za-z0-9_:]+$")
 NUMERIC_TYPE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|0[xX][0-9a-fA-F]+)")
@@ -37,7 +39,7 @@ DIRECTIONS = {"forward": "forward", "back": "back", "left": "left", "right": "ri
               "前": "forward", "後ろ": "back", "左": "left", "右": "right"}
 FURNACE_KINDS = frozenset({"furnace", "blast_furnace", "smoker"})
 CONTAINER_KINDS = frozenset({"chest", "barrel"})
-NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet"})
+NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet", "everything"})
 
 # The first-word spellings chain accepts. The planner's output always uses the English one.
 ALIASES = {
@@ -253,8 +255,14 @@ class _Step:
     explicit_kind: bool = False
     craft_choice: _CraftChoice | None = None
     smelt_choice: _SmeltChoice | None = None
+    everything: bool = False
 
     def canonical(self) -> str:
+        if self.everything:
+            parts = [self.skill, "everything"]
+            if self.skill == "put" and self.explicit_kind:
+                parts.extend(("into", self.kind or "chest"))
+            return " ".join(parts)
         parts = [self.skill]
         if self.skill in {"stop", "come", "tp", "look", "eat"}:
             return self.skill
@@ -342,13 +350,18 @@ class _State:
     components: dict[str, frozenset[str]] = field(default_factory=dict)
     component_mass: dict[frozenset[str], int] = field(default_factory=dict)
     consumption: dict[str, int] = field(default_factory=dict)
+    # Per-item and total upper bounds on what may be in the main inventory. They are used only
+    # to tell whether an everything move certainly has nothing; planner choices still use upper.
+    everything_upper: dict[str, int] = field(default_factory=dict)
+    upper_total: int = 0
 
     def copy(self) -> _State:
         return _State(
             inventory=dict(self.inventory), reserved=dict(self.reserved), hearths=dict(self.hearths),
             claimed=set(self.claimed), upper=dict(self.upper),
             components=dict(self.components), component_mass=dict(self.component_mass),
-            consumption=dict(self.consumption),
+            consumption=dict(self.consumption), everything_upper=dict(self.everything_upper),
+            upper_total=self.upper_total,
         )
 
     def available(self, item: str) -> int:
@@ -514,6 +527,18 @@ def _parse_step(text: str, index: int) -> _Step:
 
     if skill not in {"mine", "give", "drop", "craft", "put", "take"}:
         raise _parse_problem(index, text, f"unknown skill {words[0]}")
+    if rest and rest[0].lower() == "everything":
+        if skill in {"give", "drop"}:
+            if len(rest) == 1:
+                return _Step(skill, text, everything=True)
+            raise _parse_problem(index, text, f"{skill} everything")
+        if skill == "put":
+            if len(rest) == 1:
+                return _Step("put", text, kind="chest", everything=True)
+            if len(rest) == 3 and rest[1].lower() == "into" and rest[2].lower() in CONTAINER_KINDS:
+                return _Step("put", text, kind=rest[2].lower(), explicit_kind=True, everything=True)
+            raise _parse_problem(index, text, "put everything [into chest|barrel]")
+        raise _parse_problem(index, text, f"{skill} needs one item type, not {rest[0]}")
     if not rest or not _type_name(rest[0]):
         raise _parse_problem(index, text, f"{skill} needs a type")
     keyword = rest[0].lower()
@@ -701,7 +726,10 @@ class _Planner:
             item = _canon(item)
             inventory[item] = inventory.get(item, 0) + max(0, int(count))
         initial_inventory = {item: count for item, count in inventory.items() if count > 0}
-        self.initial = _State(initial_inventory, upper=dict(initial_inventory))
+        self.initial = _State(
+            initial_inventory, upper=dict(initial_inventory), everything_upper=dict(initial_inventory),
+            upper_total=sum(initial_inventory.values()),
+        )
         self.visible = frozenset(_canon(block) for block in world.visible_blocks)
         self.reachable = frozenset(_canon(block) for block in world.reachable)
         self.entities = frozenset(_canon(entity.removeprefix("@")) for entity in world.entities)
@@ -827,11 +855,14 @@ class _Planner:
         except _SimulationProblem as error:
             raise _problem(index, step.text, str(error)) from error
 
-    def _add(self, state: _State, item: str, count: int) -> None:
+    def _add(self, state: _State, item: str, count: int, upper_count: int | None = None) -> None:
         if count <= 0:
             return
         state.inventory[item] = state.inventory.get(item, 0) + count
         state.upper[item] = state.upper.get(item, 0) + count
+        possible = count if upper_count is None else max(count, upper_count)
+        state.everything_upper[item] = state.everything_upper.get(item, 0) + possible
+        state.upper_total += possible
         key = state.components.get(item)
         if key is not None:
             state.component_mass[key] = state.component_mass.get(key, 0) + count
@@ -839,6 +870,7 @@ class _Planner:
     def _consume(self, state: _State, item: str, count: int) -> None:
         if state.inventory.get(item, 0) < count:
             raise _SimulationProblem(f"the Bot would have {state.inventory.get(item, 0)} {item} at that point")
+        state.upper_total = max(0, state.upper_total - count)
         state.consumption[item] = state.consumption.get(item, 0) + count
         left = state.inventory[item] - count
         if left:
@@ -850,6 +882,11 @@ class _Planner:
             state.upper[item] = upper_left
         else:
             state.upper.pop(item, None)
+        possible_left = max(0, state.everything_upper.get(item, 0) - count)
+        if possible_left:
+            state.everything_upper[item] = possible_left
+        else:
+            state.everything_upper.pop(item, None)
         key = state.components.get(item)
         if key is not None:
             state.component_mass[key] = max(0, state.component_mass.get(key, 0) - count)
@@ -928,6 +965,7 @@ class _Planner:
         possible = tuple(dict.fromkeys(item for item in items if state.upper.get(item, 0) > 0))
         if not possible or self._guaranteed_items(state, possible) < count:
             raise _SimulationProblem("the Bot does not have enough interchangeable ingredients")
+        state.upper_total = max(0, state.upper_total - count)
         self._join_components(state, possible, count)
         target = min(possible, key=lambda item: (-state.inventory.get(item, 0), -state.upper.get(item, 0), item))
         state.consumption[target] = state.consumption.get(target, 0) + count
@@ -946,18 +984,33 @@ class _Planner:
         key = state.components.get(item)
         if key is None:
             self._consume(state, item, moved)
-            return
-        state.consumption[item] = state.consumption.get(item, 0) + moved
-        possible = state.upper.get(item, 0)
-        state.inventory.pop(item, None)
-        state.upper.pop(item, None)
-        state.components.pop(item, None)
-        mass = state.component_mass.pop(key, 0)
-        remaining = frozenset(key - {item})
-        for member in remaining:
-            state.components[member] = remaining
-        if remaining:
-            state.component_mass[remaining] = max(0, mass - min(possible, mass))
+        else:
+            state.upper_total = max(0, state.upper_total - moved)
+            state.consumption[item] = state.consumption.get(item, 0) + moved
+            possible = state.upper.get(item, 0)
+            state.inventory.pop(item, None)
+            state.upper.pop(item, None)
+            state.components.pop(item, None)
+            mass = state.component_mass.pop(key, 0)
+            remaining = frozenset(key - {item})
+            for member in remaining:
+                state.components[member] = remaining
+            if remaining:
+                state.component_mass[remaining] = max(0, mass - min(possible, mass))
+        # An all move also takes any uncertain amount of that type. The remaining per-item
+        # upper bounds can lower the total bound further than the guaranteed count did.
+        state.everything_upper.pop(item, None)
+        state.upper_total = min(state.upper_total, sum(state.everything_upper.values()))
+
+    def _empty_main_inventory(self, state: _State) -> None:
+        """The effect of an ``everything`` move; furnace and container contents are outside the main inventory."""
+        state.inventory.clear()
+        state.reserved.clear()
+        state.upper.clear()
+        state.everything_upper.clear()
+        state.components.clear()
+        state.component_mass.clear()
+        state.upper_total = 0
 
     def _advance_hearth(self, hearth: _Hearth, seconds: int, kind: str) -> _Hearth:
         input_count = hearth.input_count
@@ -1024,6 +1077,13 @@ class _Planner:
         if skill == "collect":
             return self._apply_collect(step, state)
         if skill in {"give", "drop", "put"}:
+            if step.everything:
+                if state.upper_total <= 0:
+                    raise _SimulationProblem(f"the Bot has nothing to {skill}")
+                if skill == "put" and (step.kind or "chest") not in self.reachable:
+                    raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
+                self._empty_main_inventory(state)
+                return state
             item = step.name or ""
             count = state.inventory.get(item, 0) if step.all else step.count or 1
             if count <= 0 or state.inventory.get(item, 0) < count:
@@ -1038,7 +1098,8 @@ class _Planner:
         if skill == "take":
             if (step.kind or "chest") not in self.reachable:
                 raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
-            self._add(state, step.name or "", 1 if step.all else step.count or 1)
+            count = 1 if step.all else step.count or 1
+            self._add(state, step.name or "", count, upper_count=MAX_MAIN_ITEMS if step.all else count)
             return state
         raise _SimulationProblem(f"unknown skill {skill}")
 
@@ -1055,7 +1116,8 @@ class _Planner:
         drop = _mined_drop(block, state.inventory)
         if drop is not None:
             item, each = drop
-            self._add(state, item, count * each)
+            gained = count * each
+            self._add(state, item, gained, upper_count=MAX_MAIN_ITEMS if step.condition else gained)
         return state
 
     def _apply_craft(self, step: _Step, state: _State) -> _State:

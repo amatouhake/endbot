@@ -1,10 +1,14 @@
 # Natural-language Bot commands
 
-`/botask` turns plain-language sentences into checked `/botscript run chain` steps on one online Bot. It is
-optional, off by default, and uses Google's Gemini API when the operator enables it. The default `decision` mode
-plans one step through the Gemini Decisions API. An operator may instead set `mode = "llm"`, which uses Gemini
-`generateContent` for short multi-step plans checked by Endbot, with the Decisions pipeline as a service-failure
-fallback.
+`/botask` turns one plain-language sentence into checked `/botscript run chain` steps on one online Bot. It is
+optional, off by default, and uses Google's Gemini API when the operator enables it. It has two modes, chosen by the
+operator with `[ask] mode`:
+
+- **`decision`** (the default): the Gemini Decisions API picks **one** chain skill and its arguments.
+- **`llm`**: a Gemini language model (Gemini 3.5 Flash Lite by default) writes a short **plan** of up to 16 steps,
+  and Endbot expands and checks it before anything runs. It handles compound and goal requests such as "mine 8 sand
+  and bring it to me" or "make an iron pickaxe". When the language model is busy or unavailable, the request falls
+  back to the `decision` pipeline.
 
 This page is for players who use it and operators who decide whether their server should. The command reference entry
 is in [COMMANDS.md](COMMANDS.md#asking-in-plain-language); operator settings are summarized in
@@ -59,7 +63,36 @@ a counter such as `ko`, `kai` or `byou`:
 /botask Alice hit the cow twice
 ```
 
-The answer is always one of the built-in chain skills:
+### In `llm` mode
+
+The same sentences work, and so do requests that need several steps or that name a goal instead of the steps:
+
+```text
+/botask Alice, mine 8 sand and bring it to me
+/botask Alice 30秒右に歩いてからこっち来て
+/botask Alice, make an iron pickaxe
+/botask Alice ガラスを4個作って持ってきて
+/botask Alice, mine dirt until it is night, then put it all into the chest
+```
+
+A plan uses the built-in `chain` steps, including `craft`, `smelt`, `collect`, `put`/`take` with a chest or
+barrel, `walk` for up to 600 seconds or forever, and `mine … until night|morning|full`
+([SCRIPTING.md](SCRIPTING.md)). For anything that has to be crafted or smelted the model writes one `make <item>`
+step, and Endbot works out the rest from the server's own recipes and the Bot's inventory and surroundings:
+gathering wood or ore, crafting the table, sticks and other parts, fuel, smelting, waiting and collecting.
+
+Before anything runs, Endbot simulates the whole plan against the Bot's inventory and surroundings. A plan that
+cannot work (an item the Bot does not have, no reachable furnace, a block that cannot be mined with its tools, more
+than 16 steps) is sent back to the model once with the reason; if the corrected plan still cannot work, the request
+is refused with that reason. A plan that the check is unsure about is refused rather than run.
+
+`llm` mode cannot place or build blocks, go to coordinates or named places, react to later events ("when you are
+hungry"), affect the server or other players, or create items from nothing. The model refuses such requests or
+asks one question back, as a chat line in the player's language.
+
+### Skills in `decision` mode
+
+In `decision` mode the answer is always one of these built-in chain skills:
 
 | Skill | What the Bot does |
 | --- | --- |
@@ -77,6 +110,8 @@ The answer is always one of the built-in chain skills:
 | `eat` | Eat, with no arguments |
 | `wait` | Wait 1 to 600 seconds, or until morning, noon, evening or night |
 
+### Which Bot
+
 Only Bots you may control and that are online are choices. Another player's private Bot is not offered or added
 to the Bot choices sent to the language service.
 
@@ -87,14 +122,17 @@ form with one button per Bot, up to three. An unnamed `hit`, `give`, `hold` or `
 because its entity or item choices come from one Bot's surroundings or inventory. With more than three Bots, an
 unnamed request refuses instead of offering only some of them.
 
+In `llm` mode, with several Bots you may control, name the Bot at the start of the sentence: `Alice, come here`,
+`Alice: come here`, `Aliceに砂を掘らせて`, `Alice 来て`. A name elsewhere in the sentence does not choose a Bot,
+so an item word that happens to be a Bot's name cannot send the plan to that Bot; such a request asks which Bot.
+
 In `decision` mode, `/botask` does not read intentions beyond that shape. It does not run several steps, answer
 questions, chat, use coordinates, choose players as targets, or write a custom script. If the sentence is outside
 these skills, use `/botscript run chain` or plain `/bot` commands yourself.
 
 ## What happens
 
-This section describes the default `decision` mode. In `llm` mode one validated step runs at once and a validated
-plan of two or more steps first opens a **Run this plan?** form with **Run** and **Cancel**.
+### In `decision` mode
 
 1. Endbot checks the sentence locally for the Bot name, numbers and obvious type words.
 2. The language service chooses the skill, the Bot when the sentence does not name one, what ambiguous numbers mean,
@@ -110,6 +148,28 @@ plan of two or more steps first opens a **Run this plan?** form with **Run** and
 The confirmation threshold is `[ask] confirm-below` (default `0.8`). The confidence comes from the model's own
 reported confidence and choice probabilities. It is **not yet calibrated**: `0.8` is a conservative starting point,
 not a measured "80% correct" probability.
+
+### In `llm` mode
+
+1. Endbot chooses the Bot locally ([Which Bot](#which-bot)) and reads its inventory and surroundings.
+2. The language model answers with a plan, a refusal, or one question. A refusal or question is shown as a chat line.
+3. Endbot expands `make` steps and checks the plan as described [above](#in-llm-mode), with one correction round.
+4. A plan of **one** step echoes the command and runs it, as in `decision` mode.
+5. A plan of **two or more** steps opens a form titled **Run this plan?** with the sentence, the model's short
+   note and the numbered steps, and **Run** and **Cancel** buttons. **Run** is the same as typing the whole
+   `/botscript run chain` command; endbotd keeps no hidden state for the form.
+6. If the plan turns out to be already done (for example the Bot already has the item), the model's note is shown
+   and nothing runs.
+
+If the language model call fails because of a rate limit, quota, outage or unreadable answer, the same sentence
+goes through the `decision` pipeline instead. A missing or rejected API key does not fall back, because both modes
+use the same key. `confirm-below` applies to that fallback only.
+
+The plan is checked when it is made, not while it runs. The world can change in between, and a full inventory can
+stop a plan (mining, `take`, or collecting from a furnace); the `chain` script then stops at that step and says
+which one failed.
+
+### Both modes
 
 Refusals and service failures are chat lines in your game language. When a request is accepted for
 interpretation, the line quotes the sentence so you can tell which attempt failed; formatting codes and control
@@ -160,23 +220,43 @@ clearing the key needs no restart. Run `endbot doctor`; its `ask` check reports 
 
 ## What is sent to Google
 
-In `decision` mode, each request contains fixed instructions and answer schemas, the sentence itself, and only the
-game facts needed to choose among fixed answers:
+### In `decision` mode
+
+Each request contains fixed instructions and answer schemas, the sentence itself, and only the game facts needed to
+choose among fixed answers:
 
 - the names of online Bots the asking player may control;
 - for `hit`, the types of non-player entities within 16 blocks of the chosen Bot, once each;
 - for `give`, `hold` and `drop`, the item types in the chosen Bot's inventory, once each;
 - for `mine`, Endbot's fixed list of minable block types.
 
-In `llm` mode the request instead carries the planning prompt and the bounded Bot context: time, inventory, nearby
-block and non-player entity types, and nearby container types.
+The fixed instructions describe the thirteen skills, number meanings, and allowed answers. One request can make two
+calls.
 
-In `decision` mode the fixed instructions describe the thirteen skills, number meanings, and allowed answers.
+### In `llm` mode
+
+Each request contains the fixed planning instructions, the sentence itself, and this context for the one chosen Bot:
+
+- the Bot's name;
+- the time of day as one of `day`, `sunset`, `night` or `sunrise`;
+- the item types and counts in the Bot's main inventory (not armor or offhand);
+- the types of blocks the Bot can mine from where it stands (within its 6-block reach and line of sight);
+- which of crafting table, furnace, blast furnace, smoker, chest and barrel are within that reach;
+- the types of non-player entities within 16 blocks.
+
+Each list holds types only, once each, at most 64. A plan that needs correcting makes one more call carrying the
+same request, the model's first answer and Endbot's one-sentence reason. When the call falls back, the `decision`
+request above is sent as well.
+
+The recipes Endbot uses to expand `make` steps come from the server itself and are not sent.
+
+### In both modes
 
 Endbot does **not** send GamerTags, XUIDs, player or Bot coordinates, or server chat. It does not send other players'
 private Bot names as choices or candidate context. The sentence itself is sent exactly as typed, so any fact a player
-types into it is part of that sentence. The API key is only in the request header and is never written to logs; the
-sentence is never written to Endbot logs either.
+types into it is part of that sentence. The API key is only in the request header and is never written to logs.
+The sentence, the model's answer and the plan steps are never written to Endbot logs either; the endbotd log line
+records only the outcome, mode, step count, whether it fell back or was corrected, and how long it took.
 
 ## Data use and the operator's responsibility
 

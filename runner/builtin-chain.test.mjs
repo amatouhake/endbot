@@ -1686,7 +1686,7 @@ test('put everything moves the main inventory with the container all move', asyn
   const run = startRun(source, { bot: 'Alice', steps: 'put everything INTO BARREL' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(ops(fake.calls), [
-    ['inventory', {}], ['put', { selector: 'all', into: 'barrel' }],
+    ['inventory', {}], ['put', { selector: 'all', into: 'barrel' }], ['inventory', {}],
   ]);
   assert.deepEqual(fake.inventory.filter(row => row.count > 0), [
     { slot: 'offhand', name: 'minecraft:shield', count: 1 },
@@ -1716,6 +1716,28 @@ test('put everything walks to a visible chest when none is in reach', async () =
   assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'put'), [
     ['put', { selector: 'all', into: 'chest' }], ['put', { selector: 'all', into: 'chest' }],
   ]);
+});
+
+test('put everything fails when items picked up on the way do not fit', async () => {
+  const chest = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    slots: [{ slot: '1', name: 'minecraft:apple', count: 1 }],
+    visibleBlocks: { 'minecraft:chest': [chest] },
+    putLimits: { chest: 1 }, putReasons: { chest: 'full' },
+    refuse: { put() {
+      return chest.reachable ? null : { code: 'invalid_argument', reason: 'No chest in sight within 6 blocks' };
+    } },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) {
+        chest.reachable = true;
+        fake.inventory.push({ slot: '2', name: 'minecraft:cobblestone', count: 8 });
+      }
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'put everything' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /some items did not go in \(full\)/);
 });
 
 test('everything fails as nothing to move when only equipment is held', async () => {

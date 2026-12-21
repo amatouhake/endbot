@@ -558,7 +558,12 @@ function skills.put(b, step)
         local r = withStation(b, step.kind, {}, function()
             return b:put("all", {into = step.kind})
         end)
-        return movedEnough(r, total, "went in")
+        local ok, short = movedEnough(r, total, "went in")
+        if not ok then return false, short end
+        -- Items picked up on the way are moved too; any stack left behind means the container ran out of room.
+        local left = everythingRows(b, "put")
+        if left ~= nil and #left > 0 then return false, "some items did not go in (" .. moveReason(r) .. ")" end
+        return true
     end
     local count, why = heldAmount(b, step, nil, true)
     if count == nil then return false, why end

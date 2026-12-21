@@ -1205,6 +1205,8 @@ def check_endbotd_link(paths: InstancePaths) -> CheckResult:
         lines = (latest / "endbotd.log").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError as error:
         return CheckResult(WARN, name, f"{latest / 'endbotd.log'} cannot be read: {error}")
+    # /botask debug lines quote what players typed; never read them as endbotd's own link messages.
+    lines = [line for line in lines if "/botask debug " not in line]
     refused = [line for line in lines if "Endbot plugin link refused" in line]
     if any("another link protocol" in line or "different operation registries" in line or "speaks link protocol"
            in line for line in refused):

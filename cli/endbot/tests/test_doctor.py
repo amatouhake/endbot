@@ -169,6 +169,9 @@ class HealthyInstanceTests(DoctorTestCase):
         log.write_text("x WARNING Endbot plugin link refused: plugin and endbotd carry different operation "
                        "registries\n", encoding="utf-8")
         self.assertEqual(self.status_of(self.doctor(), "endbotd-link"), FAIL)
+        log.write_text("x INFO Endbot plugin 0.4.0 linked\nx INFO /botask debug 000001: sentence: Endbot plugin "
+                       "link refused: speaks link protocol 9\n", encoding="utf-8")
+        self.assertEqual(self.status_of(self.doctor(), "endbotd-link"), PASS)
         self.paths.endbotd_token.write_text("short", encoding="utf-8")
         self.assertEqual(self.status_of(self.doctor(), "endbotd-token"), FAIL)
 

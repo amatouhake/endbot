@@ -28,6 +28,10 @@ from endbotd.llm import LlmClient, LlmError
 MAX_ASK_WORKERS = 4
 RATE_WINDOW_SECONDS = 60.0
 ENTITY_CANDIDATE_LIMIT = 64
+# A full 16-block visible scan normally finishes in well under a second. Three seconds bounds the
+# polling total; at the deadline the nearest-first partial result is planning context, never a failure.
+VISIBLE_SCAN_SECONDS = 3.0
+VISIBLE_SCAN_POLL_SECONDS = 0.05
 
 TARGET_SKILLS = {"hit", "mine", "give", "hold", "drop"}
 QUOTED_LINE = '"{sentence}": {reason}'
@@ -214,6 +218,7 @@ class AskService:
         decisions=None,
         llm=None,
         clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.config = config
         self._bots = bots
@@ -230,6 +235,7 @@ class AskService:
                      LlmClient(config.ask_key_path, getattr(config, "ask_llm_model", "gemini-3.5-flash-lite"),
                                config.ask_timeout))
         self._clock = clock
+        self._sleep = sleep
         self._executor = ThreadPoolExecutor(max_workers=MAX_ASK_WORKERS, thread_name_prefix="endbotd-ask")
         self._lock = threading.Lock()
         self._requests = defaultdict(deque)
@@ -653,6 +659,49 @@ class AskService:
 
         self._bot_refusal(outcome, sentence, principal, bots, started, fallback=fallback, repaired=repaired)
 
+    def _visible_scan_blocks(self, identity_id: str, limit: int) -> list[str]:
+        """Collect the scan job's types, using its nearest-first partial result at the time limit.
+
+        A slow or interrupted scan never fails the request: once ``begin`` has accepted the job,
+        status or cancellation failures simply leave the newest partial list already received.
+        """
+        begun = self._world.visible_scan_begin(identity_id, limit)
+        scan_id = begun.get("scanId") if isinstance(begun, dict) else None
+        if not isinstance(scan_id, str) or not scan_id:
+            raise TypeError("visible scan begin result is malformed")
+        blocks: list[str] = []
+        finished = False
+        deadline = self._clock() + VISIBLE_SCAN_SECONDS
+        try:
+            while True:
+                try:
+                    report = self._world.visible_scan_status(scan_id)
+                except Exception:  # noqa: BLE001 - a scan read failure leaves the newest partial context
+                    break
+                if not isinstance(report, dict):
+                    raise TypeError("visible scan status result is malformed")
+                found = report.get("blocks")
+                if not isinstance(found, list) or not all(isinstance(block, str) for block in found):
+                    raise TypeError("visible scan blocks result is malformed")
+                blocks = list(found)
+                state = report.get("state")
+                if state in {"complete", "not_found"}:
+                    finished = True
+                    break
+                if state not in {"queued", "reading"}:
+                    raise TypeError("visible scan state is malformed")
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    break
+                self._sleep(min(VISIBLE_SCAN_POLL_SECONDS, remaining))
+            return blocks
+        finally:
+            if not finished:
+                try:
+                    self._world.visible_scan_cancel(scan_id)
+                except Exception:  # noqa: BLE001, S110 - expiry cleans a job cancellation cannot reach
+                    pass
+
     def _llm_context(self, sentence: str, principal, bots: list[dict]) -> tuple[str, dict] | ask.Refusal:
         """Choose the Bot and read only the bounded planning context."""
         names = [str(bot["name"]) for bot in bots]
@@ -700,10 +749,7 @@ class AskService:
                 if count > 0:
                     inventory[item] = inventory.get(item, 0) + count
 
-            visible_blocks = self._world.visible_block_types(profile["identityId"], ENTITY_CANDIDATE_LIMIT)
-            if not isinstance(visible_blocks, list):
-                raise TypeError("visible blocks result is malformed")
-            visible_names = [block for block in visible_blocks if isinstance(block, str)]
+            visible_names = self._visible_scan_blocks(profile["identityId"], ENTITY_CANDIDATE_LIMIT)
             stations = sorted({
                 STATION_BLOCKS[block.removeprefix("minecraft:")]
                 for block in visible_names

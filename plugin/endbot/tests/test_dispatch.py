@@ -81,9 +81,17 @@ class DispatchTests(unittest.TestCase):
                 calls.append(("find_blocks", *args))
                 return []
 
-            def visible_block_types(self, *args):
-                calls.append(("visible_block_types", *args))
-                return ["minecraft:stone"]
+            def visible_scan_begin(self, *args):
+                calls.append(("visible_scan_begin", *args))
+                return {"scanId": "scan"}
+
+            def visible_scan_status(self, *args):
+                calls.append(("visible_scan_status", *args))
+                return {"scanId": "scan", "state": "complete", "blocks": ["minecraft:stone"]}
+
+            def visible_scan_cancel(self, *args):
+                calls.append(("visible_scan_cancel", *args))
+                return {"canceled": True}
 
             def reachable_block(self, *args):
                 calls.append(("reachable_block", *args))
@@ -98,12 +106,16 @@ class DispatchTests(unittest.TestCase):
         world = ServerThreadWorld(World(), bridge, lambda source: None)
         world.find_blocks("bot-id", "minecraft:oak_log", 10)
         world.find_blocks("bot-id", "minecraft:oak_log", 3, area)
-        self.assertEqual(world.visible_block_types("bot-id", 64), ["minecraft:stone"])
+        self.assertEqual(world.visible_scan_begin("bot-id", 64), {"scanId": "scan"})
+        self.assertEqual(world.visible_scan_status("scan")["blocks"], ["minecraft:stone"])
+        self.assertEqual(world.visible_scan_cancel("scan"), {"canceled": True})
         world.reachable_block("bot-id", "minecraft:oak_log", 6.0, area=area)
         world.resolve_area("bot-id", area)
         self.assertEqual(calls, [("find_blocks", "bot-id", "minecraft:oak_log", 10, None),
                                  ("find_blocks", "bot-id", "minecraft:oak_log", 3, area),
-                                 ("visible_block_types", "bot-id", 64),
+                                 ("visible_scan_begin", "bot-id", 64),
+                                 ("visible_scan_status", "scan"),
+                                 ("visible_scan_cancel", "scan"),
                                  ("reachable_block", "bot-id", "minecraft:oak_log", 6.0, area),
                                  ("resolve_area", "bot-id", area)])
 

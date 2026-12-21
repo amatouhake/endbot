@@ -57,12 +57,26 @@ class LlmWorld(CandidateWorld):
         self.visible_blocks = []
         self.phase = "day"
         self.visible_calls = []
+        self.scan_cancels = []
+        self.scan_status_calls = []
 
-    def visible_block_types(self, identity, limit):
+    def visible_scan_begin(self, identity, limit):
         self.visible_calls.append((identity, limit))
         if self.fail:
             raise ValueError("world down")
-        return list(self.visible_blocks)
+        return {"scanId": "scan-1", "total": 1}
+
+    def visible_scan_status(self, scan_id):
+        self.scan_status_calls.append(scan_id)
+        if self.fail:
+            raise ValueError("world down")
+        state = getattr(self, "scan_state", "complete")
+        return {"scanId": scan_id, "state": state, "done": 1, "total": 1,
+                "complete": state == "complete", "blocks": list(self.visible_blocks)}
+
+    def visible_scan_cancel(self, scan_id):
+        self.scan_cancels.append(scan_id)
+        return {"canceled": True}
 
     def world_time(self):
         if self.fail:
@@ -136,6 +150,7 @@ class AskServiceLlmTests(unittest.TestCase):
         self.assertEqual(context["visible_blocks_nearby"], ["chest", "crafting_table", "dirt", "lit_furnace"])
         self.assertEqual(context["stations_nearby"], ["chest", "crafting_table", "furnace"])
         self.assertEqual(context["entities_nearby"], ["cow"])
+        self.assertEqual(harness.world.scan_cancels, [])
         prompt = harness.llm.calls[0][0]["parts"][0]["text"]
         self.assertNotIn("Owner", prompt)
         self.assertNotIn("position", prompt)
@@ -143,6 +158,20 @@ class AskServiceLlmTests(unittest.TestCase):
         self.assertNotIn("nameTag", prompt)
         self.assertFalse(any(secret_sentence in message for _level, message in harness.logs))
         self.assertIn("mode=llm steps=1 fallback=no repair=no", harness.logs[-1][1])
+
+    def test_a_slow_scan_uses_its_partial_result_at_the_time_limit_and_is_canceled(self):
+        harness = self.harness()
+        harness.world.scan_state = "reading"
+        harness.world.visible_blocks = ["minecraft:birch_log"]
+        harness.service._sleep = lambda seconds: harness.clock.advance(seconds)
+        self.assertTrue(harness.service.submit("come here", harness.principal))
+        self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+
+        context = self.context_json(harness)
+        self.assertEqual(context["visible_blocks_nearby"], ["birch_log"])
+        self.assertEqual(harness.world.scan_cancels, ["scan-1"])
+        self.assertGreater(len(harness.world.scan_status_calls), 1)
+        self.assertTrue(harness.finish())
 
     def test_two_or_more_steps_open_a_stateless_run_this_plan_form(self):
         harness = self.harness(llm=FakeLlm(answer_steps("walk right 30", "come", note="Walking first.")))

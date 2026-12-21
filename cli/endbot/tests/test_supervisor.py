@@ -212,6 +212,21 @@ class HappyPathTests(SupervisorTestCase):
         self.assertTrue((log_dir / "server.log").is_file())
         self.assertIn("fake BDS ready", (log_dir / "server.log").read_text(encoding="utf-8"))
 
+    def test_endbotd_log_round_trips_non_ascii_text_through_the_utf8_capture(self) -> None:
+        line = "unicode log: αβγ café"
+        environment = {
+            "PYTHONUTF8": "0",
+            "PYTHONIOENCODING": "cp932",
+            "FAKE_ENDBOTD_UNICODE_LINE": line,
+        }
+        with patch.dict(os.environ, environment):
+            self.start_supervisor()
+            self.wait_for("fake BDS ready")
+        request_stop(self.run_dir)
+        self.assertEqual(self.join(), 0)
+        log_dir = Path(self.last_exit()["logDir"])
+        self.assertIn(line, (log_dir / "endbotd.log").read_text(encoding="utf-8"))
+
 
 class PreviousRunTests(SupervisorTestCase):
     def running_leftover(self) -> subprocess.Popen:

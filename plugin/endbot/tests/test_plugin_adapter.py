@@ -226,6 +226,7 @@ class PluginAdapterTests(unittest.TestCase):
 
             self.assertEqual(attachments, [("endbot.command.control", True), ("endbot.command.controllers", True)])
             self.assertIn((plugin._terrain_reads.tick, {"delay": 1, "period": 1}), tasks)
+            self.assertIn((plugin._visible_scans.tick, {"delay": 1, "period": 1}), tasks)
             self.assertIs(self.module.EndbotPlugin.permissions["endbot.command.control"]["default"], False)
 
     def linked_plugin(self, answer=None):

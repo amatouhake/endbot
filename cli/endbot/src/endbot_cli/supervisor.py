@@ -89,6 +89,14 @@ class SupervisorOptions:
     refresh_runtime_config: Callable[[], None] | None = None
 
 
+def _utf8_python_environment() -> dict[str, str]:
+    """Force a Python child's standard streams to UTF-8 without changing other children."""
+    environment = dict(os.environ)
+    environment["PYTHONUTF8"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
+    return environment
+
+
 class _OutputReader(threading.Thread):
     """Drains one child's stdout into its log file and an echo queue."""
 
@@ -554,7 +562,12 @@ class Supervisor:
         try:
             # endbotd stops when its stdin closes, so it gets a pipe; the runtime keeps DEVNULL.
             stdin = subprocess.PIPE if child is self._endbotd else subprocess.DEVNULL
-            process = spawn_child(command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            spawn_options = {}
+            if child is self._endbotd:
+                spawn_options["env"] = _utf8_python_environment()
+            process = spawn_child(
+                command, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **spawn_options
+            )
         except OSError as error:
             self._echo(f"[supervisor] {child.label} could not be spawned: {error}")
             child.process = None

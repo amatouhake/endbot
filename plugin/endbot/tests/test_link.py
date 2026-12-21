@@ -507,6 +507,23 @@ class WorldCallTests(LinkHarness):
         )
         self.assertEqual(self.endbotd.world.terrain_cancel(readId="read"), {"canceled": True})
 
+        self.world.visible_scan_begin = lambda identity_id, limit: {
+            "scanId": f"scan-{identity_id}-{limit}", "total": 20_005,
+        }
+        self.world.visible_scan_status = lambda scanId: {
+            "scanId": scanId, "state": "complete", "done": 1, "total": 1,
+            "complete": True, "blocks": ["minecraft:birch_log"],
+        }
+        self.world.visible_scan_cancel = lambda scanId: {"canceled": scanId == "scan"}
+        begun = self.endbotd.world.visible_scan_begin("bot", 64)
+        self.assertEqual(begun["scanId"], "scan-bot-64")
+        self.assertEqual(
+            self.endbotd.world.visible_scan_status(scanId="scan"),
+            {"scanId": "scan", "state": "complete", "done": 1, "total": 1,
+             "complete": True, "blocks": ["minecraft:birch_log"]},
+        )
+        self.assertEqual(self.endbotd.world.visible_scan_cancel(scanId="scan"), {"canceled": True})
+
     def test_world_failures_keep_their_exception_class(self):
         self.linked()
         with self.assertRaises(ValueError) as raised:

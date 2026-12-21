@@ -653,8 +653,15 @@ class AskLlmLinkWorld(CapacityWorld):
     def inventory(self, name, identity_id=None):
         return {"slots": [{"slot": "1", "name": "minecraft:apple", "count": 2}]}
 
-    def visible_block_types(self, identity_id, limit):
-        return ["minecraft:dirt", "minecraft:crafting_table"]
+    def visible_scan_begin(self, identity_id, limit):
+        return {"scanId": "scan", "total": 1}
+
+    def visible_scan_status(self, scan_id):
+        return {"scanId": scan_id, "state": "complete", "done": 1, "total": 1,
+                "complete": True, "blocks": ["minecraft:dirt", "minecraft:crafting_table"]}
+
+    def visible_scan_cancel(self, scan_id):
+        return {"canceled": True}
 
     def world_time(self):
         return {"time": 1000, "phase": "day"}

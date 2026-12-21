@@ -23,6 +23,14 @@ from endbotd.config import EndbotdConfig
 from endbotd.service import EndbotService
 
 
+def _configure_utf8_stdio() -> None:
+    """endbotd's log is a UTF-8 text stream regardless of the platform console encoding."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
 def _watch_stdin(stop: threading.Event) -> None:
     try:
         while sys.stdin.buffer.read(4096):
@@ -33,6 +41,7 @@ def _watch_stdin(stop: threading.Event) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_utf8_stdio()
     parser = argparse.ArgumentParser(prog="endbotd", description="Endbot's control plane")
     parser.add_argument("--config", required=True, type=Path, help="path to endbotd.toml")
     arguments = parser.parse_args(argv)

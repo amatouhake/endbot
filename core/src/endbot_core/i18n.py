@@ -1012,6 +1012,8 @@ JA: dict[str, str] = {
     "feet must be finite coordinates": "足元の座標は有限な数値である必要があります",
     "goto needs exactly one target or coordinates": "goto には target か coordinates のどちらか 1 つだけが必要です",
     "terrain reads are unavailable": "地形読み取りを利用できません",
+    "visible-block scans are unavailable": "可視ブロック走査を利用できません",
+    "budget must be a positive integer": "読み取り割り当て数は正の整数である必要があります",
     "goto requires the matching updated Endbot runtime": "goto には対応する新しい Endbot runtime が必要です",
     "goto is unavailable because endbotd navigation orchestration is not running": (
         "endbotd の歩行経路制御が動いていないため goto を利用できません"

@@ -250,11 +250,14 @@ Each request contains the fixed planning instructions, the sentence itself, and 
   within 16 blocks (lit furnace forms count as their kind);
 - the types of non-player entities within 16 blocks.
 
-Each list holds types only, once each, at most 64. The wide block scan is deliberately budgeted because it runs
-on the server thread: it reads the Bot's own vertical column and horizontal layers near the Bot's feet before deeper
-cells, nearest first, reads no cell twice and stops after 3,072 distinct cell reads. Every type reported still uses
-the exposed-block rule; when the budget is exhausted, cells not yet scanned are simply omitted. `stations_nearby`
-is filtered from that same scan.
+Each list holds types only, once each, at most 64. The wide block scan is a server-thread job because Endstone
+block reads must not occupy one tick for too long: it scans cells nearest first in 3D, reads no cell twice, shares
+its cache with the exposure checks, and covers the whole 16-block sphere unless the 64-type limit finishes it first.
+The plugin advances it by at most 2,000 fresh block reads per server tick (about 3 ms at the measured Endstone read
+cost, before Python bookkeeping). endbotd polls it for up to 3 seconds; if it is still running, endbotd uses the
+nearest-first partial list instead of failing the request and cancels the job. A scan abandoned by its caller is
+dropped after 15 seconds. Every type reported, partial or complete, still uses the exposed-block rule;
+`stations_nearby` is filtered from that same scan.
 
 A plan that needs correcting makes one more call carrying the same request, the model's first answer and Endbot's
 one-sentence reason. When the call falls back, the `decision` request above is sent as well.

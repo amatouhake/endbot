@@ -292,14 +292,17 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `craft <item> [count]` | `作って` `クラフト` | Crafts that many of the item (default 1, max 64), first in the inventory grid and then at a crafting table when the recipe needs one; walks to a visible table within 16 blocks when none is in reach | `count` made |
 | `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block (default `furnace`); walks to a visible one within 16 blocks when none is in reach | both are in; smelting is not waited for |
 | `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | Takes the output of the nearest such block (default `furnace`); walks to a visible one within 16 blocks when none is in reach | taken |
-| `put <item> <count\|all> [into chest\|barrel]` | `入れて` `しまって` | Puts that many (max 3456), or everything held, into the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
+| `put <item> <count\|all> [into chest\|barrel]` | `入れて` `しまって` | Puts that many (max 3456), or all held of that item, into the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
+| `put everything [into chest\|barrel]` | `入れて 全部` `しまって 全部` | Puts every item type in the 36 main inventory slots into the nearest such container (default `chest`) | moved |
 | `take <item> <count\|all> [from chest\|barrel]` | `取って` | Takes that many (max 3456), or all it can, from the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
-| `give <item> [count\|all]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1), or everything held; holding fewer or failing to reach you gives nothing | dropped |
+| `give <item> [count\|all]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1), or all held of it; holding fewer or failing to reach you gives nothing | dropped |
+| `give everything` | `渡して 全部` `ちょうだい 全部` | Comes to you, then drops every item type in the 36 main inventory slots | dropped |
 | `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
 | `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
 | `walk <forward\|back\|left\|right> [seconds\|forever]` | `歩いて` | Walks that way (default 1 second, max 600); `forever` (`ずっと`) walks until stopped | the move ended or stopped |
 | `hold <item>` | `持って` | Holds the item | at once |
-| `drop <item> [count\|all]` | `捨てて` | Drops that many where the bot stands (default 1), or everything held, without coming first; holding fewer drops nothing | dropped |
+| `drop <item> [count\|all]` | `捨てて` | Drops that many where the bot stands (default 1), or all held of it, without coming first; holding fewer drops nothing | dropped |
+| `drop everything` | `捨てて 全部` | Drops every item type in the 36 main inventory slots where the bot stands, without coming first | dropped |
 | `eat` | `食べて` | Holds the first food it carries and uses it until eaten | one was eaten, or it fails when full |
 | `wait <seconds\|morning\|noon\|evening\|night>` | `待って` | Waits seconds (max 600) or until that time | the time came |
 
@@ -309,9 +312,10 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - Block and item types always mean a type (`mine once` mines a block called `once`, not the crosshair); a bare name
   gets `minecraft:`.
 - `walk` also accepts the directions `前` `後ろ` `左` `右`; `back` uses the move API's `backward`.
-- `chest`, `barrel`, `all`, `forever`, `until`, `into`, `from`, `night`, `morning` and `full` are case-insensitive.
-- `all`, `stack` and numeric slots are never item types in these steps. `drop`, `give` and `smelt` also refuse armor
-  slot names; use the `minecraft:` prefix for an item whose bare name is a keyword.
+- `chest`, `barrel`, `all`, `everything`, `forever`, `until`, `into`, `from`, `night`, `morning` and `full` are
+  case-insensitive.
+- `all`, `everything`, `全部`, `stack` and numeric slots are never item types in these steps. `drop`, `give` and
+  `smelt` also refuse armor slot names; use the `minecraft:` prefix for an item whose bare name is a keyword.
 - `craft` tries the 2x2 inventory grid first. Only when that refuses because the recipe needs a crafting table does
   it retry at a crafting table. Making fewer than asked fails with the craft reply's reason; when nothing can be made
   for lack of ingredients, the reply names what one craft takes.
@@ -321,6 +325,10 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
   station and another visible one may be tried. A walk stopped or replaced by another input ends the step instead.
 - `put` checks what the main inventory holds before moving anything: holding none, or fewer than a number, moves
   nothing. A partial move (usually a full container) fails and names how many went in.
+- The `everything` moves read the 36 main inventory slots (hotbar included) when that step runs. The offhand and
+  armor/equipment slots never move; explicit `give <item> all` and `drop <item> all` are unchanged and may still
+  move matching equipment. An empty main inventory fails with `nothing to give`, `nothing to drop` or
+  `nothing to put`; a full container stops `put everything` with the same partial-move failure as `put ... all`.
 - `take` fails when nothing of the item is there. Fewer than a number fails and names how many came out; `all` is
   the container API's best-effort all, so a partial `take ... all` still succeeds when something moved.
 - `mine` keeps working in reach exactly as before. When nothing of the type is in reach, it searches visible blocks

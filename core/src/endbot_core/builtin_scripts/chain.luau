@@ -42,7 +42,9 @@ local ALIASES = {
 }
 local lower = string.lower
 -- Names the item-moving skills treat as something other than one item type; none empties slots or armor.
-local NOT_ITEMS = {all = true, stack = true, offhand = true, head = true, chest = true, legs = true, feet = true}
+local NOT_ITEMS = {all = true, stack = true, offhand = true, head = true, chest = true, legs = true, feet = true,
+    everything = true}
+local EVERYTHING_WORDS = {everything = true, ["全部"] = true}
 local FURNACE_KINDS = {furnace = true, blast_furnace = true, smoker = true}
 local FURNACE_SLOTS = {input = "1", fuel = "2", output = "3"}
 local FOODS = " bread cooked_beef cooked_porkchop cooked_chicken cooked_mutton cooked_rabbit cooked_cod"
@@ -85,6 +87,10 @@ end
 local function forever(word)
     word = lower(word or "")
     return word == "forever" or word == "ずっと"
+end
+
+local function everythingWord(word)
+    return EVERYTHING_WORDS[lower(word or "")] == true
 end
 
 -- One step's text to {skill, ...arguments}; nil and the reason when it is not a valid step.
@@ -181,6 +187,20 @@ local function parseStep(text)
         end
         return step
     else -- mine, give, drop, craft, put and take take a type, then how much
+        if (skill == "give" or skill == "drop" or skill == "put") and everythingWord(rest[1]) then
+            if skill == "put" then
+                local usage = "put everything [into chest|barrel]"
+                if rest[2] == nil then return {skill = "put", everything = true, kind = "chest"} end
+                if lower(rest[2]) ~= "into" or rest[3] == nil or rest[4] ~= nil then return nil, usage end
+                local kind = lower(rest[3])
+                if kind ~= "chest" and kind ~= "barrel" then
+                    return nil, "put: container must be chest or barrel"
+                end
+                return {skill = "put", everything = true, kind = kind}
+            end
+            if rest[2] ~= nil then return nil, skill .. " everything" end
+            return {skill = skill, everything = true}
+        end
         if not typeName(rest[1]) then
             return nil, skill .. " needs " .. (if skill == "mine" then "a block" else "an item") .. " type"
         end
@@ -303,6 +323,40 @@ local function mainUsage(inv)
         end
     end
     return used, total
+end
+
+-- The 36 main inventory slots, hotbar included, in slot order. Equipment labels are not numbers,
+-- so armor and the offhand never appear here.
+local function mainRows(inv)
+    local rows = {}
+    for _, slot in (inv.data and inv.data.slots) or {} do
+        local number = tonumber(slot.slot)
+        if number ~= nil and number % 1 == 0 and number >= 1 and number <= 36
+                and slot.name ~= nil and (slot.count or 0) > 0 then
+            table.insert(rows, {slot = tostring(number), count = slot.count})
+        end
+    end
+    table.sort(rows, function(a, b) return tonumber(a.slot) < tonumber(b.slot) end)
+    return rows
+end
+
+local function everythingRows(b, verb)
+    local inv = b:inventory()
+    if not inv.ok then return nil, inv.reason end
+    local rows = mainRows(inv)
+    if #rows == 0 then return nil, "nothing to " .. verb end
+    return rows
+end
+
+-- Dropping one numbered main slot can never fall through to equipment, unlike an item selector.
+local function dropEverything(b, verb)
+    local rows, why = everythingRows(b, verb)
+    if rows == nil then return false, why end
+    for _, row in rows do
+        local r = b:drop(row.slot)
+        if not r.ok then return false, r.reason end
+    end
+    return true
 end
 
 local function slotNamed(slots, label)
@@ -463,6 +517,7 @@ local function dropExactly(b, step)
 end
 
 function skills.drop(b, step)
+    if step.everything then return dropEverything(b, "drop") end
     return dropExactly(b, step)
 end
 
@@ -495,6 +550,16 @@ local function movedEnough(r, wanted, direction)
 end
 
 function skills.put(b, step)
+    if step.everything then
+        local rows, why = everythingRows(b, "put")
+        if rows == nil then return false, why end
+        local total = 0
+        for _, row in rows do total += row.count end
+        local r = withStation(b, step.kind, {}, function()
+            return b:put("all", {into = step.kind})
+        end)
+        return movedEnough(r, total, "went in")
+    end
     local count, why = heldAmount(b, step, nil, true)
     if count == nil then return false, why end
     local r = withStation(b, step.kind, {}, function()
@@ -1007,6 +1072,7 @@ end
 function skills.give(b, step)
     local ok, why = skills.come(b)
     if not ok then return false, why end
+    if step.everything then return dropEverything(b, "give") end
     return dropExactly(b, step)
 end
 

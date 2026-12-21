@@ -313,20 +313,11 @@ class AskServiceLlmTests(unittest.TestCase):
         self.assertEqual(harness.runs, [])
         self.assertIn("outcome=done", harness.logs[-1][1])
 
-    def test_an_everything_step_is_expanded_before_the_plan_form_and_chain(self):
+    def test_an_everything_step_reaches_chain_unexpanded(self):
         harness = self.harness(llm=FakeLlm(answer_steps("give everything", note="Everything you carry.")))
         self.assertTrue(harness.service.submit("give me everything you have", harness.principal))
-        self.assertTrue(wait_for(lambda: len(harness.deliveries) == 2, timeout=2))
-        view = harness.deliveries[1][2]
-        self.assertIsInstance(view, ActionScreen)
-        self.assertEqual(
-            view.content,
-            '"give me everything you have"\n\nEverything you carry.\n1. give apple all\n2. give oak_log all',
-        )
-        self.assertEqual(
-            view.items[0].action.commands,
-            (("run", "chain", 'Alice "give apple all; give oak_log all"'),),
-        )
+        self.assertTrue(wait_for(lambda harness=harness: harness.runs, timeout=2))
+        self.assertEqual(harness.runs, [(["run", "chain", 'Alice "give everything"'], harness.principal)])
         self.assertTrue(harness.finish())
 
     def test_a_namespaced_chest_is_an_item_through_the_planner_path(self):

@@ -509,64 +509,83 @@ class ThirdReviewRegressionTests(unittest.TestCase):
         )
 
 
-class EverythingExpansionTests(unittest.TestCase):
-    def test_give_drop_and_put_expand_every_type_in_sorted_order(self):
-        world = experiment_world(
-            inventory={"oak_log": 3, "apple": 2, "cobblestone": 4},
-            visible_blocks=frozenset(),
-        )
-        expected = {
-            "give": ["give apple all", "give cobblestone all", "give oak_log all"],
-            "drop": ["drop apple all", "drop cobblestone all", "drop oak_log all"],
-            "put": ["put apple all", "put cobblestone all", "put oak_log all"],
-        }
-        for skill, steps in expected.items():
-            with self.subTest(skill=skill):
-                expanded = expand([f"{skill} everything"], world, recipes_with())
-                self.assertEqual(expanded, steps)
-                self.assertNotIn(f"{skill} everything", expanded)
+class EverythingStepTests(unittest.TestCase):
+    def test_everything_stays_one_chain_step_even_with_many_types(self):
+        inventory = {f"item_{index:02d}": 1 for index in range(17)}
+        world = experiment_world(inventory=inventory, visible_blocks=frozenset())
+        for step in ("give everything", "drop everything", "put everything"):
+            with self.subTest(step=step):
+                self.assertEqual(expand([step], world, recipes_with()), [step])
 
-    def test_put_everything_accepts_an_explicit_barrel(self):
+    def test_put_everything_keeps_an_explicit_barrel(self):
         world = experiment_world(
             inventory={"oak_log": 3, "apple": 2},
             visible_blocks=frozenset(),
             reachable=frozenset({"barrel"}),
         )
-        self.assertEqual(
-            expand(["put everything into barrel"], world, recipes_with()),
-            ["put apple all into barrel", "put oak_log all into barrel"],
-        )
+        self.assertEqual(expand(["put everything into barrel"], world, recipes_with()), ["put everything into barrel"])
 
-    def test_everything_uses_the_inventory_after_earlier_steps(self):
-        world = experiment_world(inventory={"apple": 1}, visible_blocks=frozenset({"dirt"}))
-        self.assertEqual(
-            expand(["mine dirt 2", "give apple 1", "give everything"], world, recipes_with()),
-            ["mine dirt 2", "give apple 1", "give dirt all"],
+    def test_everything_is_accepted_when_uncertain_tag_leftovers_may_remain(self):
+        world = experiment_world(
+            inventory={"oak_planks": 2, "birch_planks": 1}, visible_blocks=frozenset()
         )
+        steps = ["make stick 4", "give stick 4", "give everything"]
+        self.assertEqual(expand(steps, world, recipes_with()), ["craft stick 4", "give stick 4", "give everything"])
 
-    def test_an_empty_inventory_at_that_point_is_a_plan_problem(self):
+    def test_everything_is_refused_when_interchangeable_ingredients_are_certainly_used_up(self):
+        world = experiment_world(
+            inventory={"oak_planks": 1, "birch_planks": 1}, visible_blocks=frozenset()
+        )
+        message = problem(["make stick 4", "give stick 4", "give everything"], world, recipes_with())
+        self.assertIn('step 3 "give everything": the Bot has nothing to give', message)
+
+    def test_everything_is_accepted_after_an_uncertain_until_mine(self):
+        world = experiment_world(inventory={}, visible_blocks=frozenset({"dirt"}))
+        steps = ["mine dirt until night", "put everything"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+
+    def test_an_all_move_removes_even_the_uncertain_amount_of_that_type(self):
+        world = experiment_world(inventory={}, visible_blocks=frozenset({"dirt"}))
+        message = problem(["mine dirt until night", "give dirt all", "drop everything"], world, recipes_with())
+        self.assertIn('step 3 "drop everything": the Bot has nothing to drop', message)
+
+    def test_uncertainty_about_another_type_is_enough_to_accept_everything(self):
+        world = experiment_world(inventory={"apple": 1, "cooked_chicken": 2}, visible_blocks=frozenset())
+        steps = ["eat", "give cooked_chicken all", "drop everything"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+
+    def test_a_certainly_empty_inventory_at_that_point_is_a_plan_problem(self):
         world = experiment_world(inventory={})
         for step, skill in (
             ("give everything", "give"),
             ("drop everything", "drop"),
             ("put everything", "put"),
-            ("put everything into barrel", "put"),
         ):
             with self.subTest(step=step):
                 self.assertEqual(
                     problem([step], world, recipes_with()),
                     f'step 1 "{step}": the Bot has nothing to {skill}',
                 )
+        world = experiment_world(inventory={}, reachable=frozenset({"barrel"}))
+        self.assertEqual(
+            problem(["put everything into barrel"], world, recipes_with()),
+            'step 1 "put everything into barrel": the Bot has nothing to put',
+        )
         world = experiment_world(inventory={"apple": 1})
         message = problem(["give apple 1", "drop everything"], world, recipes_with())
         self.assertIn('step 2 "drop everything": the Bot has nothing to drop', message)
 
-    def test_more_than_sixteen_types_still_hit_the_expanded_step_limit(self):
-        inventory = {f"item_{index:02d}": 1 for index in range(17)}
-        world = experiment_world(inventory=inventory, visible_blocks=frozenset())
-        message = problem(["give everything"], world, recipes_with())
-        self.assertIn("17 steps", message)
-        self.assertIn("limit of 16", message)
+    def test_later_steps_see_an_empty_inventory_until_something_new_arrives(self):
+        world = experiment_world(inventory={"apple": 1}, visible_blocks=frozenset({"dirt"}))
+        message = problem(["drop everything", "give apple 1"], world, recipes_with())
+        self.assertIn('step 2 "give apple 1": the Bot would have 0 apple at that point', message)
+        steps = ["drop everything", "mine dirt 1", "give dirt 1"]
+        self.assertEqual(expand(steps, world, recipes_with()), steps)
+
+    def test_put_everything_does_not_leave_the_stored_items_in_the_main_inventory(self):
+        world = experiment_world(inventory={"apple": 1}, visible_blocks=frozenset())
+        message = problem(["put everything", "give apple 1"], world, recipes_with())
+        self.assertIn('step 2 "give apple 1": the Bot would have 0 apple at that point', message)
 
     def test_everything_is_reserved_as_a_plain_item_type(self):
         for step in ("give everything 1", "drop everything all", "put everything 2 into chest", "craft everything"):

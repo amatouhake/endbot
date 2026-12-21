@@ -112,6 +112,10 @@ NEIGHBOURS_BY_FACE = ((0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), 
 FACE_SAMPLES = ((0.0, 0.0), (-0.4, -0.4), (-0.4, 0.4), (0.4, -0.4), (0.4, 0.4))
 
 
+def _mineable_type(block_type: str) -> bool:
+    return block_type not in NON_MINING_TARGETS and block_type not in UNBREAKABLE
+
+
 def _sight_through(block_type: str) -> bool:
     """A player sees past it (BOT-030): air, liquids, plants, leaves, glass, ice and partial shapes such as slabs,
     stairs, fences, panes and doors. Used for what `blocks` lists; never for aiming."""
@@ -176,6 +180,29 @@ WORLD_LIMIT = 30_000_000
 # A cell's distance from the Bot's feet differs from its offset length by at most half a cell diagonal.
 CELL_SLACK = math.sqrt(3) / 2
 _OFFSETS = {}
+_HORIZONTAL_OFFSETS = {}
+# The wide type scan runs on the server thread. A flat world has only one or two types, so the
+# early type limit never stops it; cap its cell reads instead. Horizontal layers are scanned near the
+# Bot's feet first, so trees, stations and surface blocks across the whole radius are seen before
+# deeper cells near the Bot. Cells past the budget are omitted, never reported with a different
+# visibility rule.
+VISIBLE_SCAN_READS = 3072
+
+
+class _VisibleScanDone(Exception):
+    pass
+
+
+def _horizontal_offsets(radius: int) -> list[tuple[int, int]]:
+    """Horizontal cell offsets within ``radius`` (plus slack), nearest first; cached per radius."""
+    if radius not in _HORIZONTAL_OFFSETS:
+        span = range(-radius - 1, radius + 2)
+        _HORIZONTAL_OFFSETS[radius] = sorted(
+            ((dx, dz) for dx in span for dz in span
+             if math.sqrt(dx * dx + dz * dz) <= radius + CELL_SLACK),
+            key=lambda offset: offset[0] * offset[0] + offset[1] * offset[1],
+        )
+    return _HORIZONTAL_OFFSETS[radius]
 
 
 def _search_offsets(radius: int) -> list[tuple[float, int, int, int]]:
@@ -979,10 +1006,10 @@ class EndstoneWorld:
             x, y, z = origin[0] + dx, origin[1] + dy, origin[2] + dz
             if not low <= y <= high or not areas.contains(area, (x, y, z)):
                 continue
-            if not wanted(str(dimension.get_block_at(x, y, z).type)):
-                continue
             distance = math.dist(feet, (x + 0.5, y + 0.5, z + 0.5))
-            if distance <= radius and _exposed(dimension, x, y, z):
+            if distance > radius or not wanted(str(dimension.get_block_at(x, y, z).type)):
+                continue
+            if _exposed(dimension, x, y, z):
                 found.append({"x": x, "y": y, "z": z, "distance": round(distance, 1), "exact": distance})
                 found.sort(key=lambda entry: entry["exact"])
         return found
@@ -998,34 +1025,106 @@ class EndstoneWorld:
                 for entry in found[:limit]]
 
     def visible_block_types(self, identity_id: str, limit: int = SEARCH_LIMIT_MAX) -> list[str]:
-        """Mineable block types the Bot can target where it stands, nearest first and without coordinates.
+        """Mineable block types visible within BLOCKS_RANGE, without coordinates.
 
-        This is the typed ``destroy`` target search generalised to every type: candidates come from the
-        same scan as ``find_blocks``/``reachable_block``, and a type is listed only when the same
-        reach/line-of-sight rule accepts one occurrence. Air, liquids and unbreakable blocks are out.
+        Visibility is the ``find_blocks`` rule: an exposed face a player could see, not x-ray and not
+        limited to the destroy reach. Air, liquids and unbreakable blocks are out. This scan is type-oriented:
+        every cell is read at most once, exposure is checked only for a type not already found, and the one
+        ordering sort happens after scanning rather than after every candidate.
         """
         bot = self._bot(identity_id)
         if type(limit) is not int or not 1 <= limit <= SEARCH_LIMIT_MAX:
             raise ValueError(f"limit must be 1-{SEARCH_LIMIT_MAX}")
         location = bot.location
         dimension = location.dimension
+        low, high = DIMENSION_HEIGHTS.get(dimension.name, (-64, 319))
+        feet = self._coordinates(location)
+        origin = [math.floor(value) for value in feet]
+        cache = {}
+        cache_get = cache.get
+        get_block_at = dimension.get_block_at
 
-        def mineable(block_type: str) -> bool:
-            return block_type not in NON_MINING_TARGETS and block_type not in UNBREAKABLE
+        def type_at(x: int, y: int, z: int) -> str:
+            cell = (x, y, z)
+            if cell not in cache:
+                if len(cache) >= VISIBLE_SCAN_READS:
+                    raise _VisibleScanDone
+                cache[cell] = str(dimension.get_block_at(x, y, z).type)
+            return cache[cell]
 
-        entries = self._scan_candidates(location, math.ceil(REACH) + 1, None, None, mineable)
-        eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         found = []
+        distances = {}
         seen = set()
-        for entry in entries:
-            cell = [entry["x"], entry["y"], entry["z"]]
-            block_type = str(dimension.get_block_at(*cell).type)
-            if block_type in seen or not self._reach(dimension, eye, cell)["reachable"]:
-                continue
-            seen.add(block_type)
-            found.append(block_type)
-            if len(found) >= limit:
-                break
+        radius_squared = BLOCKS_RANGE * BLOCKS_RANGE
+        fx, fy, fz = (feet[index] - origin[index] for index in range(3))
+        vertical = [0]
+        for distance in range(1, BLOCKS_RANGE + 2):
+            vertical.extend((-distance, distance))
+        try:
+            # A block directly above or below the Bot is unusually important and very cheap to cover:
+            # read that vertical column before the wide horizontal layers.
+            for dy in vertical:
+                y = origin[1] + dy
+                if not low <= y <= high:
+                    continue
+                sy = fy - (dy + 0.5)
+                squared = (fx - 0.5) * (fx - 0.5) + sy * sy + (fz - 0.5) * (fz - 0.5)
+                if squared > radius_squared:
+                    continue
+                cell = (origin[0], y, origin[2])
+                block_type = cache_get(cell)
+                if block_type is None:
+                    if len(cache) >= VISIBLE_SCAN_READS:
+                        raise _VisibleScanDone
+                    block_type = str(get_block_at(*cell).type)
+                    cache[cell] = block_type
+                if _mineable_type(block_type) and block_type not in seen:
+                    exposed = any(
+                        _sight_through(type_at(origin[0] + ox, y + oy, origin[2] + oz))
+                        for ox, oy, oz in NEIGHBOURS
+                    )
+                    if exposed:
+                        seen.add(block_type)
+                        distances[block_type] = math.sqrt(squared)
+                        found.append(block_type)
+                        if len(found) >= limit:
+                            raise _VisibleScanDone
+            for dy in vertical:
+                y = origin[1] + dy
+                if not low <= y <= high:
+                    continue
+                sy = fy - (dy + 0.5)
+                yy = sy * sy
+                if yy > radius_squared:
+                    continue
+                for dx, dz in _horizontal_offsets(BLOCKS_RANGE):
+                    sx, sz = fx - (dx + 0.5), fz - (dz + 0.5)
+                    squared = sx * sx + yy + sz * sz
+                    if squared > radius_squared:
+                        continue
+                    x, z = origin[0] + dx, origin[2] + dz
+                    cell = (x, y, z)
+                    block_type = cache_get(cell)
+                    if block_type is None:
+                        if len(cache) >= VISIBLE_SCAN_READS:
+                            raise _VisibleScanDone
+                        block_type = str(get_block_at(x, y, z).type)
+                        cache[cell] = block_type
+                    if not _mineable_type(block_type) or block_type in seen:
+                        continue
+                    exposed = any(
+                        _sight_through(type_at(x + ox, y + oy, z + oz)) for ox, oy, oz in NEIGHBOURS
+                    )
+                    if not exposed:
+                        continue
+                    seen.add(block_type)
+                    distances[block_type] = math.sqrt(squared)
+                    found.append(block_type)
+                    if len(found) >= limit:
+                        raise _VisibleScanDone
+        except _VisibleScanDone:
+            pass
+        found.sort(key=distances.__getitem__)
         return found
 
     def resolve_dismount(self, identity_id: str, vehicle_runtime_id: str | None) -> dict[str, float] | None:

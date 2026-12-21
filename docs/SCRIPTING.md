@@ -288,12 +288,12 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `come` | `来て` `こっち来て` | Walks to whoever started the run; teleports only when it cannot walk there (too far, no path, search too large, terrain read timeout) | it arrived |
 | `tp` | `teleport` `テレポートして` `テレポート` `ワープして` `ワープ` | Teleports to whoever started the run at once (`tp me`) | the teleport is acknowledged |
 | `hit [entity] [count [every]\|forever]` | `殴って` `攻撃して` | Attacks the entity type (default: the nearest), `every` ticks apart; `forever` is the count-less endless form | `count` hits, or stopped |
-| `mine <block> [count\|until night\|morning\|full]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best`; `until` mines in batches | `count` blocks, or the condition |
-| `craft <item> [count]` | `作って` `クラフト` | Crafts that many of the item (default 1, max 64), first in the inventory grid and then at the nearest crafting table when the recipe needs one | `count` made |
-| `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block in reach (default `furnace`) | both are in; smelting is not waited for |
-| `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | Takes the output of the nearest such block in reach (default `furnace`) | taken |
-| `put <item> <count\|all> [into chest\|barrel]` | `入れて` `しまって` | Puts that many (max 3456), or everything held, into the nearest such container in reach (default `chest`) | moved |
-| `take <item> <count\|all> [from chest\|barrel]` | `取って` | Takes that many (max 3456), or all it can, from the nearest such container in reach (default `chest`) | moved |
+| `mine <block> [count\|until night\|morning\|full]` | `掘って` | Mines blocks of that type (default 1), holding the best tool it carries for each block, as `tool best`; when none is in reach it walks beside a visible block within 16 blocks and resumes; `until` mines in batches | `count` blocks, or the condition |
+| `craft <item> [count]` | `作って` `クラフト` | Crafts that many of the item (default 1, max 64), first in the inventory grid and then at a crafting table when the recipe needs one; walks to a visible table within 16 blocks when none is in reach | `count` made |
+| `smelt <item> [count] [in furnace\|blast_furnace\|smoker]` | `焼いて` | Puts that many of the item (default 1, max 64) and enough fuel into the nearest such block (default `furnace`); walks to a visible one within 16 blocks when none is in reach | both are in; smelting is not waited for |
+| `collect [from furnace\|blast_furnace\|smoker]` | `取り出して` | Takes the output of the nearest such block (default `furnace`); walks to a visible one within 16 blocks when none is in reach | taken |
+| `put <item> <count\|all> [into chest\|barrel]` | `入れて` `しまって` | Puts that many (max 3456), or everything held, into the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
+| `take <item> <count\|all> [from chest\|barrel]` | `取って` | Takes that many (max 3456), or all it can, from the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
 | `give <item> [count\|all]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1), or everything held; holding fewer or failing to reach you gives nothing | dropped |
 | `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
 | `jump [count]` | `ジャンプ` `跳んで` | Jumps `count` times (default 1, max 64) | `count` jumps |
@@ -313,16 +313,26 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - `all`, `stack` and numeric slots are never item types in these steps. `drop`, `give` and `smelt` also refuse armor
   slot names; use the `minecraft:` prefix for an item whose bare name is a keyword.
 - `craft` tries the 2x2 inventory grid first. Only when that refuses because the recipe needs a crafting table does
-  it retry at the nearest crafting table in reach. Making fewer than asked fails with the craft reply's reason; when
-  nothing can be made for lack of ingredients, the reply names what one craft takes.
+  it retry at a crafting table. Making fewer than asked fails with the craft reply's reason; when nothing can be made
+  for lack of ingredients, the reply names what one craft takes.
+- `craft`, `smelt`, `collect`, `put` and `take` use a station already in reach exactly as before. When the operation
+  finds none, they search visible station blocks up to 16 blocks away, nearest first, and walk to a standable cell
+  from which one is in reach; a lit furnace, blast furnace or smoker counts as its kind. A path failure skips that
+  station and another visible one may be tried. A walk stopped or replaced by another input ends the step instead.
 - `put` checks what the main inventory holds before moving anything: holding none, or fewer than a number, moves
   nothing. A partial move (usually a full container) fails and names how many went in.
 - `take` fails when nothing of the item is there. Fewer than a number fails and names how many came out; `all` is
   the container API's best-effort all, so a partial `take ... all` still succeeds when something moved.
+- `mine` keeps working in reach exactly as before. When nothing of the type is in reach, it searches visible blocks
+  up to 16 blocks away, nearest first, and walks toward a standable cell in mining reach of the nearest one it has
+  not already failed to use. When the closest cell has no path (for example beside a cactus), a small number of cells
+  farther back are tried. A failed walk, or one that does not bring the block into reach, skips that block. Mining
+  stops when no visible block of the type remains; when visible blocks remain but none can be reached, the step fails
+  with that reason. A walk stopped or replaced by another input ends the step instead.
 - `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
   at night (13000-22999) ends at once without mining. `full` means all 36
   main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as
-  cobblestone from stone), so a full inventory costs one batch whose drops stay on the ground. Running out of reachable blocks ends
+  cobblestone from stone), so a full inventory costs one batch whose drops stay on the ground. Running out of visible blocks ends
   successfully after at least one block, otherwise fails as `mine` does; a frozen daylight cycle gives up after a day.
 - `smelt` checks the whole count before moving anything. One fuel type is chosen in this order: `coal` or `charcoal`
   (8 items each), `coal_block` (80), `blaze_rod` (12), planks that burn (1.5), logs or wood that burn, including

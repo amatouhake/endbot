@@ -146,7 +146,7 @@ TOOL_COST = {"wooden": 0, "stone": 1, "copper": 2, "iron": 3, "golden": 4, "diam
 class World:
     inventory: Mapping[str, int]  # item -> count the Bot carries (main inventory)
     visible_blocks: frozenset[str]  # block types the Bot can see nearby (it can mine these)
-    reachable: frozenset[str]  # crafting_table, furnace, blast_furnace, smoker, chest, barrel
+    reachable: frozenset[str]  # visible stations: tables, furnaces, chests and barrels
     entities: frozenset[str]  # non-player entity types nearby
 
 
@@ -1065,7 +1065,7 @@ class _Planner:
             if count <= 0 or state.inventory.get(item, 0) < count:
                 raise _SimulationProblem(f"the Bot would have {state.inventory.get(item, 0)} {item} at that point")
             if skill == "put" and (step.kind or "chest") not in self.reachable:
-                raise _SimulationProblem(f"no {step.kind or 'chest'} is in reach")
+                raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
             if step.all:
                 self._move_all(state, item)
             else:
@@ -1073,7 +1073,7 @@ class _Planner:
             return state
         if skill == "take":
             if (step.kind or "chest") not in self.reachable:
-                raise _SimulationProblem(f"no {step.kind or 'chest'} is in reach")
+                raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
             self._add(state, step.name or "", 1 if step.all else step.count or 1)
             return state
         raise _SimulationProblem(f"unknown skill {skill}")
@@ -1129,7 +1129,7 @@ class _Planner:
     def _apply_smelt(self, step: _Step, state: _State) -> _State:
         kind = step.kind or "furnace"
         if kind not in self.reachable:
-            raise _SimulationProblem(f"no {kind} is in reach")
+            raise _SimulationProblem(f"no {kind} is visible nearby")
         source = step.name or ""
         count = step.count or 1
         choice = step.smelt_choice or self._smelt_output(source, kind)
@@ -1155,7 +1155,7 @@ class _Planner:
     def _apply_collect(self, step: _Step, state: _State) -> _State:
         kind = step.kind or "furnace"
         if kind not in self.reachable:
-            raise _SimulationProblem(f"no {kind} is in reach")
+            raise _SimulationProblem(f"no {kind} is visible nearby")
         hearth = state.hearths.get(kind, _Hearth())
         if hearth.output_count <= 0 or hearth.output is None:
             raise _SimulationProblem(f"nothing in the {kind} is finished yet")
@@ -1282,7 +1282,7 @@ class _Planner:
             raise _NoWay(item, f"{item} needs a crafting table")
         smelt_blocks = sorted({recipe.block for recipe in data.smelting})
         if smelt_blocks and not any(block in self.reachable for block in smelt_blocks):
-            raise _NoWay(item, f"{item} needs a reachable {' or '.join(smelt_blocks)}")
+            raise _NoWay(item, f"{item} needs a visible {' or '.join(smelt_blocks)}")
         if failures:
             raise failures[0]
         raise _NoWay(item)

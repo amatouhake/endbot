@@ -21,7 +21,8 @@ const furnaceSlots = ({ input = null, fuel = null, output = null } = {}) => [
 // Furnaces, chests and barrels are small mutable models; `after` keeps a job active for that many waits first.
 function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, eat = false,
   furnace = {}, putLimits = {}, putReasons = {}, take = {}, craft = null, containers = {},
-  miningStatus = {}, after = {} } = {}) {
+  miningStatus = {}, after = {}, visibleBlocks = {}, onGoto = null, position = null,
+  blockTypeAt = null } = {}) {
   const calls = [];
   const jobWaits = [];
   const activeAfter = { ...after };
@@ -180,7 +181,14 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
     options: {
       onOperation(event) {
         calls.push([event.operation, event.params]);
-        if (refuse[event.operation]) return { ok: false, code: 'conflict', reason: refuse[event.operation] };
+        const refusal = typeof refuse[event.operation] === 'function'
+          ? refuse[event.operation](event, calls) : refuse[event.operation];
+        if (refusal) {
+          if (typeof refusal === 'object') {
+            return { ok: false, code: refusal.code ?? 'conflict', reason: refusal.reason };
+          }
+          return { ok: false, code: 'conflict', reason: refusal };
+        }
         if (event.operation === 'inventory') {
           // By default the Bot holds plenty of whatever it is asked to drop.
           return { ok: true, code: 'ok', data: { name: 'Alice', slots: inventory } };
@@ -197,11 +205,26 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
         }
         if (event.operation === 'status') {
           const detail = typeof miningStatus === 'function' ? miningStatus() : miningStatus;
-          return { ok: true, code: 'ok', data: { name: 'Alice', mining: {
-            active: true, state: 'active', blocksBroken: 0, ...detail,
-          } } };
+          return { ok: true, code: 'ok', data: { name: 'Alice', position: position ?? { x: 0, y: 64, z: 0 },
+            mining: { active: true, state: 'active', blocksBroken: 0, ...detail } } };
         }
         if (event.operation === 'drop') removeInventory(event.params.selector, event.params.count ?? 1);
+        if (event.operation === 'block') {
+          const type = blockTypeAt ? blockTypeAt(event.params.x, event.params.y, event.params.z)
+            : (event.params.y < 64 ? 'minecraft:stone' : 'minecraft:air');
+          return { ok: true, code: 'ok', data: { ...event.params, type, reachable: false } };
+        }
+        if (event.operation === 'blocks') {
+          const rows = typeof visibleBlocks === 'function' ? visibleBlocks(event.params)
+            : (Array.isArray(visibleBlocks) ? visibleBlocks : visibleBlocks[event.params.type] ?? []);
+          return { ok: true, code: 'ok', data: {
+            type: event.params.type, radius: 8, blocks: rows.map(row => ({ ...row })),
+          } };
+        }
+        if (event.operation === 'goto' && onGoto) {
+          const problem = onGoto(event.params);
+          if (problem) return { ok: false, code: 'conflict', reason: problem };
+        }
         const kind = {
           tp: 'tp', goto: 'goto', attack: 'attack', destroy: 'mining', move: 'move', jump: 'jump', use: 'use',
         }[event.operation];
@@ -222,10 +245,11 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
           const index = inventory.findIndex(slot => slot.name === 'minecraft:bread');
           if (index >= 0 && --inventory[index].count === 0) inventory.splice(index, 1);
         }
-        const end = ends[kind] ?? {
+        let end = ends[kind] ?? {
           tp: 'arrived', goto: 'arrived', attack: 'count reached', mining: 'block count reached',
           move: 'duration elapsed', jump: 'count reached', use: 'completed',
         }[kind];
+        if (typeof end === 'function') end = end(calls);
         if (end === 'timeout') {
           const detail = typeof miningStatus === 'function' ? miningStatus() : miningStatus;
           const results = kind === 'mining' ? [{ name: 'Alice', ok: false, code: 'timeout', reason: 'timeout',
@@ -248,6 +272,9 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
 }
 
 const ops = calls => calls.filter(call => call[0] !== 'wait');
+const firstMineWaits = () => calls => (
+  calls.filter(call => call[0] === 'destroy').length === 1 ? 'timeout' : 'block count reached'
+);
 
 function clockedRun(fake, start, drift = 0) {
   let time = start;
@@ -932,6 +959,161 @@ test('collect takes the output and logs it, including a partial move reason', as
     && (event.message ?? event.text) === 'collected iron_ingot x2 (full)'));
 });
 
+test('craft walks to a visible table when none is in reach', async () => {
+  const table = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const craftCalls = [];
+  const fake = fakeBot({
+    visibleBlocks: { 'minecraft:crafting_table': [table] },
+    craft(params) {
+      craftCalls.push({ ...params });
+      if (!params.at) {
+        return { ok: false, code: 'invalid_argument', reason: 'needs a table',
+          data: { reason: 'needs_crafting_table' } };
+      }
+      if (!table.reachable) {
+        return { ok: false, code: 'invalid_argument', reason: 'No crafting_table in sight within 6 blocks' };
+      }
+      return { ok: true, code: 'ok', data: { made: 1, crafts: 1, asked: 1 } };
+    },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) table.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'craft iron_pickaxe' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(craftCalls, [
+    { item: 'minecraft:iron_pickaxe', count: 1 },
+    { item: 'minecraft:iron_pickaxe', count: 1, at: 'crafting_table' },
+    { item: 'minecraft:iron_pickaxe', count: 1, at: 'crafting_table' },
+  ]);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1);
+});
+
+test('smelt walks to a visible furnace when none is in reach', async () => {
+  const furnace = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    slots: [
+      { slot: '1', name: 'minecraft:raw_iron', count: 8 }, { slot: '2', name: 'minecraft:coal', count: 1 },
+    ],
+    visibleBlocks: { 'minecraft:furnace': [furnace] },
+    refuse: { container() {
+      return furnace.reachable ? null
+        : { code: 'invalid_argument', reason: 'No furnace in sight within 6 blocks' };
+    } },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) furnace.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'smelt raw_iron 8' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'container').length, 2);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'blocks').map(call => call[1].type), [
+    'minecraft:furnace', 'minecraft:lit_furnace', 'minecraft:furnace', 'minecraft:lit_furnace',
+  ]);
+});
+
+test('put and take walk to a visible chest when none is in reach', async () => {
+  for (const operation of ['put', 'take']) {
+    const chest = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+    const fake = fakeBot({
+      slots: [{ slot: '1', name: 'minecraft:cobblestone', count: 5 }],
+      containers: { chest: [{ slot: '1', name: 'minecraft:cobblestone', count: 5 }] },
+      visibleBlocks: { 'minecraft:chest': [chest] },
+      refuse: { [operation]() {
+        return chest.reachable ? null : { code: 'invalid_argument', reason: 'No chest in sight within 6 blocks' };
+      } },
+      onGoto(params) {
+        if (params.x === 7 && params.y === 64 && params.z === 0) chest.reachable = true;
+      },
+    });
+    const run = startRun(source, { bot: 'Alice', steps: `${operation} cobblestone 1` }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'done', `${operation}: ${end.message}`);
+    assert.equal(ops(fake.calls).filter(call => call[0] === operation).length, 2, operation);
+    assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1, operation);
+  }
+});
+
+test('collect walks to a visible furnace when none is in reach', async () => {
+  const furnace = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    furnace: { output: { name: 'minecraft:iron_ingot', count: 3 } },
+    visibleBlocks: { 'minecraft:furnace': [furnace] },
+    refuse: { take() {
+      return furnace.reachable ? null
+        : { code: 'invalid_argument', reason: 'No furnace in sight within 6 blocks' };
+    } },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) furnace.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'collect' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'take').length, 2);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1);
+});
+
+test('a station walk no_path skips that station and tries the next', async () => {
+  const first = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const second = { x: 10, y: 64, z: 2, distance: 10, reachable: false };
+  const fake = fakeBot({
+    visibleBlocks: { 'minecraft:crafting_table': [first, second] },
+    craft(params) {
+      if (!params.at) {
+        return { ok: false, code: 'invalid_argument', reason: 'needs a table',
+          data: { reason: 'needs_crafting_table' } };
+      }
+      if (!second.reachable) {
+        return { ok: false, code: 'invalid_argument', reason: 'No crafting_table in sight within 6 blocks' };
+      }
+      return { ok: true, code: 'ok', data: { made: 1, crafts: 1, asked: 1 } };
+    },
+    onGoto(params) {
+      if (params.z === first.z && params.x >= first.x - 3 && params.x < first.x) return 'no_path';
+      if (params.x === second.x - 1 && params.z === second.z - 1) second.reachable = true;
+      return null;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'craft iron_pickaxe' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'goto'), [
+    ['goto', { x: 7, y: 64, z: 0 }],
+    ['goto', { x: 6, y: 64, z: 0 }],
+    ['goto', { x: 5, y: 64, z: 0 }],
+    ['goto', { x: 9, y: 64, z: 1 }],
+  ]);
+});
+
+test('a stopped or replaced station walk ends the step instead of skipping the station', async () => {
+  for (const reason of ['stopped', 'replaced']) {
+    const table = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+    const craftCalls = [];
+    const fake = fakeBot({
+      visibleBlocks: { 'minecraft:crafting_table': [table] },
+      ends: { goto: reason },
+      craft(params) {
+        craftCalls.push({ ...params });
+        if (!params.at) {
+          return { ok: false, code: 'invalid_argument', reason: 'needs a table',
+            data: { reason: 'needs_crafting_table' } };
+        }
+        return { ok: false, code: 'invalid_argument', reason: 'No crafting_table in sight within 6 blocks' };
+      },
+    });
+    const run = startRun(source, { bot: 'Alice', steps: 'craft iron_pickaxe' }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'error');
+    assert.match(end.message, new RegExp(`${reason}$`));
+    assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1, reason);
+    assert.equal(craftCalls.filter(params => params.at).length, 1, reason);
+  }
+});
+
 test('collect with nothing in the output fails without taking anything', async () => {
   const fake = fakeBot();
   const run = startRun(source, { bot: 'Alice', steps: 'collect' }, fake.options);
@@ -964,7 +1146,7 @@ test('an endless hit as the last step keeps the run until the attack is stopped'
   ]);
 });
 
-test('craft uses the grid, retries a table recipe at a table, and reports shortfalls', async () => {
+test('craft retries a table recipe in reach without walking, and reports shortfalls', async () => {
   let fake = fakeBot();
   let run = startRun(source, { bot: 'Alice', steps: 'craft oak_planks 4' }, fake.options);
   assert.equal((await run.done).type, 'done');
@@ -985,6 +1167,10 @@ test('craft uses the grid, retries a table recipe at a table, and reports shortf
   assert.deepEqual(craftCalls, [
     { item: 'minecraft:iron_pickaxe', count: 1 },
     { item: 'minecraft:iron_pickaxe', count: 1, at: 'crafting_table' },
+  ]);
+  assert.deepEqual(ops(fake.calls), [
+    ['craft', { item: 'minecraft:iron_pickaxe', count: 1 }],
+    ['craft', { item: 'minecraft:iron_pickaxe', count: 1, at: 'crafting_table' }],
   ]);
 
   const missing = 'Not enough ingredients for oak_planks: one craft takes oak_log x1';
@@ -1106,6 +1292,216 @@ test('walk accepts 600 seconds and forever walks in slices until stopped', async
   assert.deepEqual(ops(fake.calls), [['move', { direction: 'backward' }]]);
 });
 
+test('mine walks before starting when a typed target is missing in reach', async () => {
+  const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    visibleBlocks: [block],
+    refuse: { destroy(_event, calls) {
+      return calls.filter(call => call[0] === 'destroy').length === 1
+        ? { code: 'invalid_argument', reason: 'No birch_log in sight within 6 blocks' } : null;
+    } },
+    onGoto(params) {
+      if (params.x === block.x - 1 && params.y === block.y && params.z === block.z) block.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log' }, fake.options);
+  const firstEnd = await run.done;
+  assert.equal(firstEnd.type, 'done', firstEnd.message);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'destroy'), [
+    ['destroy', { type: 'minecraft:birch_log', tool: 'best' }],
+    ['destroy', { type: 'minecraft:birch_log', tool: 'best' }],
+  ]);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1);
+});
+
+test('mine walks to a visible block when nothing is in reach, then resumes mining', async () => {
+  const block = { x: 8, y: 67, z: 0, distance: 8, reachable: false };
+  let fake;
+  fake = fakeBot({
+    visibleBlocks: [block],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    onGoto(params) {
+      if (params.x === block.x - 1 && params.y === 64 && params.z === block.z) block.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  const search = { type: 'minecraft:birch_log', limit: 64, area: 'within 16' };
+  assert.deepEqual(ops(fake.calls), [
+    ['destroy', { type: 'minecraft:birch_log', count: 1, tool: 'best' }],
+    ['jobStop', 'mining'],
+    ['blocks', search],
+    ['status', {}],
+    ['block', { x: 7, y: 64, z: 0 }],
+    ['block', { x: 7, y: 65, z: 0 }],
+    ['block', { x: 7, y: 63, z: 0 }],
+    ['goto', { x: 7, y: 64, z: 0 }],
+    ['blocks', search],
+    ['destroy', { type: 'minecraft:birch_log', count: 1, tool: 'best' }],
+  ]);
+});
+
+test('mine chooses a standable side cell instead of a blocked neighbour', async () => {
+  const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    visibleBlocks: [block],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    position: { x: 20, y: 64, z: 0 },
+    blockTypeAt(x, y, z) {
+      if (x === 9 && z === 0 && (y === 64 || y === 65)) return 'minecraft:stone';
+      return y < 64 ? 'minecraft:stone' : 'minecraft:air';
+    },
+    onGoto(params) {
+      if (params.x === 10 && params.y === 64 && params.z === 0) block.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  const sideEnd = await run.done;
+  assert.equal(sideEnd.type, 'done', sideEnd.message);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'goto'), [
+    ['goto', { x: 10, y: 64, z: 0 }],
+  ]);
+});
+
+test('mine does not search or walk while blocks are already in reach', async () => {
+  const fake = fakeBot({ visibleBlocks: [{ x: 2, y: 64, z: 0, distance: 2, reachable: true }] });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls), [
+    ['destroy', { type: 'minecraft:birch_log', count: 1, tool: 'best' }],
+  ]);
+});
+
+test('mine skips a block it cannot walk to and tries the next visible one', async () => {
+  const first = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const second = { x: 10, y: 64, z: 2, distance: 10, reachable: false };
+  let fake;
+  fake = fakeBot({
+    visibleBlocks: [first, second],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    onGoto(params) {
+      if (params.z === first.z && params.x >= first.x - 3 && params.x < first.x) return 'no_path';
+      if (params.x === second.x - 1 && params.z === second.z - 1) second.reachable = true;
+      return null;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  const skipEnd = await run.done;
+  assert.equal(skipEnd.type, 'done', skipEnd.message);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'goto'), [
+    ['goto', { x: 7, y: 64, z: 0 }],
+    ['goto', { x: 6, y: 64, z: 0 }],
+    ['goto', { x: 5, y: 64, z: 0 }],
+    ['goto', { x: 9, y: 64, z: 1 }],
+  ]);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 2);
+});
+
+test('mine steps back from a hazard-adjacent cell when no_path', async () => {
+  const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  let failAdjacent = false;
+  const fake = fakeBot({
+    visibleBlocks: [block],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: {
+      mining: firstMineWaits(),
+      goto() {
+        if (!failAdjacent) return 'arrived';
+        failAdjacent = false;
+        return 'no_path';
+      },
+    },
+    onGoto(params) {
+      if (params.x === 7 && params.y === 64 && params.z === 0) failAdjacent = true;
+      if (params.x === 6 && params.y === 64 && params.z === 0) block.reachable = true;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine cactus 1' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'goto'), [
+    ['goto', { x: 7, y: 64, z: 0 }],
+    ['goto', { x: 6, y: 64, z: 0 }],
+  ]);
+});
+
+test('a stopped or replaced walk ends mine instead of skipping the block', async () => {
+  const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  for (const reason of ['stopped', 'replaced']) {
+    const fake = fakeBot({
+      visibleBlocks: [{ ...block }],
+      miningStatus: { state: 'waiting', blocksBroken: 0 },
+      ends: { mining: firstMineWaits(), goto: reason },
+    });
+    const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+    const end = await run.done;
+    assert.equal(end.type, 'error');
+    assert.match(end.message, new RegExp(`${reason}$`));
+    assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1, reason);
+    assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 1, reason);
+  }
+});
+
+test('mine does not retry a block forever when walking leaves it out of reach', async () => {
+  const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const fake = fakeBot({
+    visibleBlocks: [block],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: 'timeout' },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /walking did not bring it into reach/);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'goto').length, 1);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 1);
+});
+
+test('mine stops when a reachable read and the mining loop keep disagreeing', async () => {
+  const fake = fakeBot({
+    visibleBlocks: [{ x: 2, y: 64, z: 0, distance: 2, reachable: true }],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: 'timeout' },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /a visible birch_log stayed out of reach/);
+  assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 2);
+});
+
+test('mine stops with a clear reason when no visible block remains', async () => {
+  const fake = fakeBot({ ends: { mining: 'timeout' }, miningStatus: { state: 'waiting', blocksBroken: 0 } });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine stone 1' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /No stone in sight within 16 blocks/);
+  assert.equal(ops(fake.calls).some(call => call[0] === 'goto'), false);
+});
+
+test('mine until walks and resumes the rest of the batch', async () => {
+  const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  let fake;
+  fake = fakeBot({
+    visibleBlocks: [block],
+    miningStatus: { state: 'waiting', blocksBroken: 2 },
+    ends: { mining: firstMineWaits() },
+    onGoto(params) {
+      if (params.x === block.x - 1 && params.y === block.y && params.z === block.z) block.reachable = true;
+    },
+  });
+  const clock = clockedRun(fake, 23980);
+  const run = startRun(source, { bot: 'Alice', steps: 'mine stone until morning' }, clock.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'destroy'), [
+    ['destroy', { type: 'minecraft:stone', count: 4, tool: 'best' }],
+    ['destroy', { type: 'minecraft:stone', count: 2, tool: 'best' }],
+  ]);
+});
+
 test('mine until full stops once every slot is used and a batch added nothing', async () => {
   const slots = Array.from({ length: 35 }, (_, index) => ({
     slot: String(index + 1), name: 'minecraft:dirt', count: 64,
@@ -1170,15 +1566,15 @@ test('mine until ends when blocks run out, successfully only after mining one', 
   let run = startRun(source, { bot: 'Alice', steps: 'mine stone until full' }, clock.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(fake.jobWaits, [0, 0]);
-  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['inventory', 'destroy', 'jobStop']);
+  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['inventory', 'destroy', 'jobStop', 'blocks']);
 
   fake = fakeBot({ ends: { mining: 'timeout' }, miningStatus: { state: 'waiting', blocksBroken: 0 } });
   clock = clockedRun(fake, 0);
   run = startRun(source, { bot: 'Alice', steps: 'mine stone until full' }, clock.options);
   const end = await run.done;
   assert.equal(end.type, 'error');
-  assert.match(end.message, /No stone in sight within 6 blocks/);
-  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['inventory', 'destroy', 'jobStop']);
+  assert.match(end.message, /No stone in sight within 16 blocks/);
+  assert.deepEqual(ops(fake.calls).map(call => call[0]), ['inventory', 'destroy', 'jobStop', 'blocks']);
 });
 
 test('mine until does not mistake retargeting for running out of blocks', async () => {
@@ -1223,7 +1619,8 @@ test('hit forever is the endless form', async () => {
   assert.deepEqual(ops(fake.calls), [['attack', { target: '@zombie', mode: 'continuous' }]]);
 });
 
-test('the built-in source fits half the hard source cap with room to spare', () => {
+test('the built-in source fits the hard source cap with room to spare', () => {
+  // Built-ins run with the runner's 64 KiB cap; max-script-bytes still bounds player-written scripts.
   // The store reads built-ins with CRLF turned into LF, so a Windows checkout's line endings do not count.
-  assert.ok(Buffer.byteLength(source.replace(/\r\n/g, '\n')) < 32768);
+  assert.ok(Buffer.byteLength(source.replace(/\r\n/g, '\n')) < 64 * 1024);
 });

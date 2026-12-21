@@ -93,7 +93,7 @@ def build_context(
     time_of_day: str,
     inventory: Mapping[str, int],
     visible_blocks: Sequence[str],
-    within_reach: Sequence[str],
+    stations_nearby: Sequence[str],
     entities: Sequence[str],
 ) -> dict:
     """The only facts the planning request may contain, canonical and bounded.
@@ -118,7 +118,7 @@ def build_context(
         "time_of_day": str(time_of_day),
         "inventory": dict(sorted(items.items())),
         "visible_blocks_nearby": _type_list(visible_blocks),
-        "within_reach": _type_list(within_reach),
+        "stations_nearby": _type_list(stations_nearby),
         "entities_nearby": _type_list(entities, players=False),
     }
 

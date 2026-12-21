@@ -650,20 +650,149 @@ local function miningEnd(w)
     return true
 end
 
-local function mineBatch(b, name)
-    local r = b:destroy(name, {count = MINE_BATCH, tool = "best"})
+local function mineKey(block)
+    return block.x .. ":" .. block.y .. ":" .. block.z
+end
+
+local OPEN_CELLS = {air = true, cave_air = true, void_air = true, light_block = true, short_grass = true,
+    tall_grass = true, grass = true, fern = true, large_fern = true, deadbush = true, seagrass = true,
+    kelp = true, vine = true, glow_lichen = true, snow_layer = true, reeds = true, wheat = true,
+    carrots = true, potatoes = true, beetroot = true, redstone_wire = true, tripwire = true,
+    pink_petals = true, red_mushroom = true, brown_mushroom = true}
+local OPEN_PARTS = {"rail", "torch", "button", "lever", "pressure_plate", "sapling", "_sign", "banner",
+    "carpet", "flower", "tulip", "dandelion", "poppy", "orchid", "allium", "bluet", "daisy",
+    "lily_of_the_valley", "rose", "lilac", "peony"}
+local NOT_FLOOR = {water = true, flowing_water = true, lava = true, flowing_lava = true, fire = true,
+    soul_fire = true}
+
+local function typeAt(b, x, y, z)
+    local r = b:block(x, y, z)
+    return if r.ok and r.data then bare(r.data.type) else nil
+end
+
+-- The walking terrain's passable names, minus water and the plants it treats as hazards.
+local function openCell(name)
+    if name == nil then return false end
+    if OPEN_CELLS[name] then return true end
+    if string.sub(name, -6) == "_block" then return false end
+    for _, part in OPEN_PARTS do
+        if string.find(name, part, 1, true) then return true end
+    end
+    return false
+end
+
+-- A conservative standable cell: solid floor, with room for feet and head. Unknown blocks are solid,
+-- so a name the small list does not know simply makes the pathfinder decide a fallback.
+local function standable(b, x, y, z)
+    if not openCell(typeAt(b, x, y, z)) or not openCell(typeAt(b, x, y + 1, z)) then return false end
+    local floor = typeAt(b, x, y - 1, z)
+    return floor ~= nil and not openCell(floor) and not NOT_FLOOR[floor]
+end
+
+-- Prefer a visible side cell the Bot can stand in, at the block's height or below it. The final
+-- fallback is still beside the block, never inside its cell.
+local function walkSpot(b, block)
+    local first, position = 0, nil
+    local s = b:status()
+    if s.ok and s.data and s.data.position then
+        position = s.data.position
+        local feet = math.floor(position.y)
+        if block.y > feet then first = -math.min(3, block.y - feet) end
+    end
+    local levels, have = {}, {}
+    for _, dy in {first, 0, -1, 1, -2, -3} do
+        if dy <= 1 and dy >= -3 and not have[dy] then
+            have[dy] = true
+            table.insert(levels, dy)
+        end
+    end
+    local sides = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+    if position then
+        local dx, dz = position.x - (block.x + 0.5), position.z - (block.z + 0.5)
+        local nearest = if math.abs(dx) > math.abs(dz) then (if dx > 0 then {1, 0} else {-1, 0})
+            else (if dz > 0 then {0, 1} else {0, -1})
+        for index, side in sides do
+            if side[1] == nearest[1] and side[2] == nearest[2] then
+                table.remove(sides, index)
+                table.insert(sides, 1, side)
+                break
+            end
+        end
+    end
+    for _, dy in levels do
+        for _, side in sides do
+            local x, y, z = block.x + side[1], block.y + dy, block.z + side[2]
+            if standable(b, x, y, z) then return x, y, z end
+        end
+    end
+    local side = sides[1]
+    return block.x + side[1], block.y, block.z + side[2]
+end
+
+local function walkNear(b, block)
+    local r = b:goto(walkSpot(b, block))
     if not r.ok then return false, r.reason end
-    if r.job == nil then return true, nil, MINE_BATCH, 0, false end
+    if r.job == nil then return true end
+    local w = await(r.job, COME_WALK_TICKS)
+    if w == nil then
+        r.job:stop()
+        return false, "the walk did not finish in time"
+    end
+    if not w.ok or w.reason ~= "arrived" then return false, w.reason end
+    return true
+end
+
+-- Finds a target mining can use now, or walks beside the nearest visible candidate. A candidate
+-- whose walk fails, or that still is not in reach after the walk, is not tried again.
+local function nearMineable(b, name, skipped)
+    local problem, walked, moved = nil, nil, false
+    while true do
+        local r = b:blocks(name, {limit = 64, area = area.sphere(16)})
+        if not r.ok then return nil, r.reason end
+        local rows = (r.data and r.data.blocks) or {}
+        local choice = nil
+        for _, block in rows do
+            if block.reachable then return true, nil, false, moved end
+            if choice == nil and not skipped[mineKey(block)] then choice = block end
+        end
+        if walked ~= nil then
+            skipped[walked] = true
+            problem = "walking did not bring it into reach"
+            walked = nil
+        elseif choice == nil then
+            if #rows == 0 then return false, nil, true end
+            return false, "no visible " .. bare(name) .. " could be reached"
+                .. (if problem then " (" .. problem .. ")" else "")
+        else
+            local ok, why = walkNear(b, choice)
+            local key = mineKey(choice)
+            if ok then
+                walked = key
+                moved = true
+            else
+                skipped[key] = true
+                problem = why
+            end
+        end
+    end
+end
+
+local function mineBatch(b, name, count, budget)
+    local options = {tool = "best"}
+    if count then options.count = count end
+    local r = b:destroy(name, options)
+    if not r.ok then return false, r.reason, 0, 0, false, r.code == "invalid_argument" end
+    if r.job == nil then return true, nil, count or 1, 0, false end
     local elapsed, waiting = 0, false
     while true do
-        if elapsed >= 1800 then return false, "not done in time" end
+        if elapsed >= budget then return false, "not done in time" end
         wait(MINE_POLL)
         elapsed += MINE_POLL
         local w = r.job:wait{timeout = 0}
         if w.code ~= "timeout" then
             local ok, why = miningEnd(w)
             if not ok then return false, why end
-            return true, nil, MINE_BATCH, elapsed, false
+            return true, nil, count or 1, elapsed, false
         end
         local mining = w.results and w.results[1] and w.results[1].mining or {}
         if mining.state == "waiting" then
@@ -678,16 +807,46 @@ local function mineBatch(b, name)
     end
 end
 
+-- Mines one count across as many walks as it takes. `exhausted` means no visible block remains.
+local function mineUnit(b, name, count, skipped, budget)
+    local left, got, spent, stalled = count, 0, 0, 0
+    while true do
+        local ok, why, broken, elapsed, exhausted, refused = mineBatch(b, name, left, budget)
+        if not ok and not refused then return false, why end
+        local progress = false
+        if ok then
+            got += broken
+            spent += elapsed
+            progress = broken > 0
+            if not exhausted then return true, nil, got, spent, false end
+            if left then
+                left -= broken
+                if left <= 0 then return true, nil, got, spent, false end
+            end
+        end
+        local ready, problem, empty, moved = nearMineable(b, name, skipped)
+        if ready == nil then return false, problem end
+        if not ready then
+            if empty then return true, nil, got, spent, true end
+            return false, problem
+        end
+        if moved or progress then
+            stalled = 0
+        else
+            stalled += 1
+            if stalled >= 2 then return false, "a visible " .. bare(name) .. " stayed out of reach" end
+        end
+    end
+end
+
 function skills.mine(b, step)
     -- The best tool the Bot carries for each block, as `destroy ... tool best`.
     if not step.condition then
-        local r = if step.count == nil then b:destroy(step.name, {tool = "best"})
-            else b:destroy(step.name, {count = step.count, tool = "best"})
-        if not r.ok then return false, r.reason end
-        if r.job == nil then return true end
-        local w = await(r.job, 600 + (step.count or 1) * 300)
-        if w == nil then return false, "not done in time" end -- the run's cleanup stops only its own mining
-        return miningEnd(w)
+        local ok, why, _, _, exhausted = mineUnit(b, step.name, step.count, {},
+            600 + (step.count or 1) * 300)
+        if not ok then return false, why end
+        if exhausted then return false, "No " .. bare(step.name) .. " in sight within 16 blocks" end
+        return true
     end
     local target = TIMES[step.condition]
     local mined, waited, now, needed, passed = 0, 0, 0, 0, 0
@@ -699,7 +858,7 @@ function skills.mine(b, step)
         -- Already night (13000-22999): the condition holds, so the step is done.
         if needed == 0 or (step.condition == "night" and now >= 13000 and now < 23000) then return true end
     end
-    local before = nil
+    local before, skipped = nil, {}
     while true do
         if step.condition == "full" then
             local inv = b:inventory()
@@ -708,13 +867,13 @@ function skills.mine(b, step)
             if used >= 36 and before ~= nil and total <= before then return true end
             before = total
         end
-        local ok, why, count, elapsed, exhausted = mineBatch(b, step.name)
+        local ok, why, count, elapsed, exhausted = mineUnit(b, step.name, MINE_BATCH, skipped, 1800)
         if not ok then return false, why end
         mined += count
         waited += elapsed
         if exhausted then
             if mined > 0 then return true end
-            return false, "No " .. bare(step.name) .. " in sight within 6 blocks"
+            return false, "No " .. bare(step.name) .. " in sight within 16 blocks"
         end
         if target then
             local previous = now

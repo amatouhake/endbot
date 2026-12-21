@@ -564,8 +564,8 @@ Not run:
   as a server resource pack instead of a global one ([#277](https://github.com/amatouhake/endbot/issues/277)).
 - in game: a player target re-checked after the player moved away; `give` actually dropping items; and the `chain`
   skills `look`, `jump`, `walk`, `hold`, `drop`, `eat`, `wait`, `smelt`, `collect`, `craft`, `put` and `take`, plus
-  the `mine ... until ...` and `hit ... forever` forms. These have only unit tests against a fake host. `eat` cannot
-  work on peaceful.
+  walking `mine` searches beyond reach, the `mine ... until ...` and `hit ... forever` forms. These have only unit
+  tests against a fake host. `eat` cannot work on peaceful.
 
 ### Permissions and endbotd
 

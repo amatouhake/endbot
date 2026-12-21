@@ -167,7 +167,7 @@ class WorldTests(unittest.TestCase):
             self.server.players[player.name.casefold()] = player
         self.world = EndstoneWorld(self.server)
 
-    def test_visible_block_types_use_destroy_reach_and_hide_occluded_unbreakable_and_fluid_blocks(self):
+    def test_visible_block_types_use_the_wide_visibility_rule_and_reachable_types_stay_in_reach(self):
         identity = str(self.alice.unique_id)
         self.mining_blocks({
             (0, 65, 2): "stone",
@@ -175,15 +175,21 @@ class WorldTests(unittest.TestCase):
             (2, 65, 0): "bedrock",
             (2, 65, 1): "water",
             (0, 65, 8): "oak_log",
+            (0, 65, 15): "birch_log",
+            (0, 65, 17): "spruce_log",
         })
-        self.assertEqual(self.world.visible_block_types(identity), ["minecraft:stone"])
+        self.assertEqual(self.world.visible_block_types(identity), [
+            "minecraft:stone", "minecraft:dirt", "minecraft:oak_log", "minecraft:birch_log",
+        ])
+        self.assertEqual(self.world.reachable_block_types(identity), ["minecraft:stone"])
 
-    def test_visible_block_types_use_the_reachable_block_feet_to_centre_candidate_filter(self):
+    def test_visible_block_types_are_not_limited_to_the_reachable_block_candidate_filter(self):
         identity = str(self.alice.unique_id)
         self.alice.location.x = 0.5
         self.alice.location.z = 0.5
         self.mining_blocks({(0, 71, 0): "crafting_table"})
-        self.assertEqual(self.world.visible_block_types(identity), [])
+        self.assertEqual(self.world.visible_block_types(identity), ["minecraft:crafting_table"])
+        self.assertEqual(self.world.reachable_block_types(identity), [])
         self.server.create_block_data = lambda _block_type: SimpleNamespace()
         with self.assertRaises(LocalizedError):
             self.world.reachable_block(identity, "minecraft:crafting_table", 6.0)

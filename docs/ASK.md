@@ -240,8 +240,8 @@ Each request contains the fixed planning instructions, the sentence itself, and 
 - the Bot's name;
 - the time of day as one of `day`, `sunset`, `night` or `sunrise`;
 - the item types and counts in the Bot's main inventory (not armor or offhand);
-- the types of blocks the Bot can mine from where it stands (within its 6-block reach and line of sight);
-- which of crafting table, furnace, blast furnace, smoker, chest and barrel are within that reach;
+- the types of mineable blocks the Bot can see within 16 blocks (the exposed-block rule of `bot:blocks`);
+- which of crafting table, furnace, blast furnace, smoker, chest and barrel are within its 6-block reach;
 - the types of non-player entities within 16 blocks.
 
 Each list holds types only, once each, at most 64. A plan that needs correcting makes one more call carrying the

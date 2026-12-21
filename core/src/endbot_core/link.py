@@ -77,7 +77,7 @@ WORLD_METHODS = frozenset({
     "resolve_mining_batch", "resolve_interaction_batch", "resolve_goto",
     "terrain_begin", "terrain_status", "terrain_cancel",
     "resolve_dismount", "assert_name_available", "capacity", "world_time", "online_players", "entity_sight",
-    "visible_block_types",
+    "visible_block_types", "reachable_block_types",
 })
 
 

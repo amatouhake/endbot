@@ -649,10 +649,13 @@ class AskService:
             if not isinstance(visible_blocks, list):
                 raise TypeError("visible blocks result is malformed")
             visible_names = [block for block in visible_blocks if isinstance(block, str)]
+            reachable_blocks = self._world.reachable_block_types(profile["identityId"], ENTITY_CANDIDATE_LIMIT)
+            if not isinstance(reachable_blocks, list):
+                raise TypeError("reachable blocks result is malformed")
             reachable = sorted({
                 REACHABLE_BLOCKS[block.removeprefix("minecraft:")]
-                for block in visible_names
-                if block.removeprefix("minecraft:") in REACHABLE_BLOCKS
+                for block in reachable_blocks
+                if isinstance(block, str) and block.removeprefix("minecraft:") in REACHABLE_BLOCKS
             })
 
             result = self._control.request("entities", name=bot_name, limit=ENTITY_CANDIDATE_LIMIT)

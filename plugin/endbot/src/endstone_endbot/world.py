@@ -112,6 +112,10 @@ NEIGHBOURS_BY_FACE = ((0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), 
 FACE_SAMPLES = ((0.0, 0.0), (-0.4, -0.4), (-0.4, 0.4), (0.4, -0.4), (0.4, 0.4))
 
 
+def _mineable_type(block_type: str) -> bool:
+    return block_type not in NON_MINING_TARGETS and block_type not in UNBREAKABLE
+
+
 def _sight_through(block_type: str) -> bool:
     """A player sees past it (BOT-030): air, liquids, plants, leaves, glass, ice and partial shapes such as slabs,
     stairs, fences, panes and doors. Used for what `blocks` lists; never for aiming."""
@@ -979,10 +983,10 @@ class EndstoneWorld:
             x, y, z = origin[0] + dx, origin[1] + dy, origin[2] + dz
             if not low <= y <= high or not areas.contains(area, (x, y, z)):
                 continue
-            if not wanted(str(dimension.get_block_at(x, y, z).type)):
-                continue
             distance = math.dist(feet, (x + 0.5, y + 0.5, z + 0.5))
-            if distance <= radius and _exposed(dimension, x, y, z):
+            if distance > radius or not wanted(str(dimension.get_block_at(x, y, z).type)):
+                continue
+            if _exposed(dimension, x, y, z):
                 found.append({"x": x, "y": y, "z": z, "distance": round(distance, 1), "exact": distance})
                 found.sort(key=lambda entry: entry["exact"])
         return found
@@ -998,11 +1002,10 @@ class EndstoneWorld:
                 for entry in found[:limit]]
 
     def visible_block_types(self, identity_id: str, limit: int = SEARCH_LIMIT_MAX) -> list[str]:
-        """Mineable block types the Bot can target where it stands, nearest first and without coordinates.
+        """Mineable block types visible within BLOCKS_RANGE, nearest first and without coordinates.
 
-        This is the typed ``destroy`` target search generalised to every type: candidates come from the
-        same scan as ``find_blocks``/``reachable_block``, and a type is listed only when the same
-        reach/line-of-sight rule accepts one occurrence. Air, liquids and unbreakable blocks are out.
+        Visibility is the ``find_blocks`` rule: an exposed face a player could see, not x-ray and not
+        limited to the destroy reach. Air, liquids and unbreakable blocks are out.
         """
         bot = self._bot(identity_id)
         if type(limit) is not int or not 1 <= limit <= SEARCH_LIMIT_MAX:
@@ -1010,10 +1013,29 @@ class EndstoneWorld:
         location = bot.location
         dimension = location.dimension
 
-        def mineable(block_type: str) -> bool:
-            return block_type not in NON_MINING_TARGETS and block_type not in UNBREAKABLE
+        entries = self._scan_candidates(location, BLOCKS_RANGE, None, None, _mineable_type)
+        found = []
+        seen = set()
+        for entry in entries:
+            cell = [entry["x"], entry["y"], entry["z"]]
+            block_type = str(dimension.get_block_at(*cell).type)
+            if block_type in seen:
+                continue
+            seen.add(block_type)
+            found.append(block_type)
+            if len(found) >= limit:
+                break
+        return found
 
-        entries = self._scan_candidates(location, math.ceil(REACH) + 1, None, None, mineable)
+    def reachable_block_types(self, identity_id: str, limit: int = SEARCH_LIMIT_MAX) -> list[str]:
+        """Mineable block types the Bot can target where it stands, nearest first and without coordinates."""
+        bot = self._bot(identity_id)
+        if type(limit) is not int or not 1 <= limit <= SEARCH_LIMIT_MAX:
+            raise ValueError(f"limit must be 1-{SEARCH_LIMIT_MAX}")
+        location = bot.location
+        dimension = location.dimension
+
+        entries = self._scan_candidates(location, math.ceil(REACH) + 1, None, None, _mineable_type)
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
         found = []
         seen = set()

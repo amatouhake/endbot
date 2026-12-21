@@ -147,6 +147,9 @@ class ServerThreadWorld:
     def visible_block_types(self, identity_id, limit):
         return self._bridge.call(lambda: self._world.visible_block_types(identity_id, limit))
 
+    def reachable_block_types(self, identity_id, limit):
+        return self._bridge.call(lambda: self._world.reachable_block_types(identity_id, limit))
+
     def resolve_area(self, identity_id, area):
         return self._bridge.call(lambda: self._world.resolve_area(identity_id, area))
 

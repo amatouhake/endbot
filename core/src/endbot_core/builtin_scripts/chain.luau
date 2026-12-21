@@ -466,10 +466,14 @@ function skills.drop(b, step)
     return dropExactly(b, step)
 end
 
+local withStation
+
 function skills.craft(b, step)
     local r = b:craft(step.name, {count = step.count})
     if not r.ok and r.data and r.data.reason == "needs_crafting_table" then
-        r = b:craft(step.name, {count = step.count, at = "crafting_table"})
+        r = withStation(b, "crafting_table", {}, function()
+            return b:craft(step.name, {count = step.count, at = "crafting_table"})
+        end)
     end
     if not r.ok then return false, r.reason end
     local made = (r.data and r.data.made) or 0
@@ -493,12 +497,18 @@ end
 function skills.put(b, step)
     local count, why = heldAmount(b, step, nil, true)
     if count == nil then return false, why end
-    return movedEnough(b:put(step.name, {count = count, into = step.kind}), count, "went in")
+    local r = withStation(b, step.kind, {}, function()
+        return b:put(step.name, {count = count, into = step.kind})
+    end)
+    return movedEnough(r, count, "went in")
 end
 
 function skills.take(b, step)
     local options = {from = step.kind, count = step.count}
-    return movedEnough(b:take(step.name, options), step.count, "came out")
+    local r = withStation(b, step.kind, {}, function()
+        return b:take(step.name, options)
+    end)
+    return movedEnough(r, step.count, "came out")
 end
 
 function skills.smelt(b, step)
@@ -507,7 +517,9 @@ function skills.smelt(b, step)
     if not inv.ok then return false, inv.reason end
     local held = countHeld(inv, step.name, true)
     if held < count then return false, string.format("has %d %s, not %d", held, bare(step.name), count) end
-    local before = b:container(step.kind)
+    local before = withStation(b, step.kind, {}, function()
+        return b:container(step.kind)
+    end)
     if not before.ok then return false, before.reason end
     local slots = before.data and before.data.slots
     local at = before.data and before.data.container
@@ -549,7 +561,9 @@ function skills.smelt(b, step)
 end
 
 function skills.collect(b, step)
-    local r = b:take("all", {from = step.kind})
+    local r = withStation(b, step.kind, {}, function()
+        return b:take("all", {from = step.kind})
+    end)
     if not r.ok then
         if r.code == "not_found" then return false, "nothing to collect" end
         return false, r.reason
@@ -689,9 +703,57 @@ local function standable(b, x, y, z)
     return floor ~= nil and not openCell(floor) and not NOT_FLOOR[floor]
 end
 
--- Prefer a visible side cell the Bot can stand in, at the block's height or below it. The final
--- fallback is still beside the block, never inside its cell.
-local function walkSpot(b, block)
+local WALK_ATTEMPTS = 3
+local WALK_POSITION_SCAN = 32
+-- Endbotd's detailed walking failures. Everything else (stopped, replaced, died, disconnected,
+-- or a state refusal) ends the step instead of being blamed on one target block.
+local PATH_WALK = {no_path = true, too_far = true, node_limit = true, ["read timeout"] = true,
+    stuck = true, ["target moved"] = true, ["target lost"] = true}
+
+local function horizontalPositions(block, position)
+    local rings = {}
+    for ring = 1, 5 do
+        local row = {}
+        for dx = -ring, ring do
+            for dz = -ring, ring do
+                if math.max(math.abs(dx), math.abs(dz)) == ring and math.sqrt(dx * dx + dz * dz) <= 5 then
+                    table.insert(row, {dx, dz})
+                end
+            end
+        end
+        table.sort(row, function(a, c)
+            local function score(side)
+                local x, z = block.x + side[1] + 0.5, block.z + side[2] + 0.5
+                if position then
+                    local px, pz = position.x - x, position.z - z
+                    return px * px + pz * pz
+                end
+                return side[1] * side[1] + side[2] * side[2]
+            end
+            local as, cs = score(a), score(c)
+            if as ~= cs then return as < cs end
+            local am, cm = math.abs(a[1]) + math.abs(a[2]), math.abs(c[1]) + math.abs(c[2])
+            if am ~= cm then return am < cm end
+            if a[1] ~= c[1] then return a[1] < c[1] end
+            return a[2] < c[2]
+        end)
+        rings[ring] = row
+    end
+    -- The nearest approach cell in each ring comes before sideways alternatives. Thus a hazard
+    -- that makes the adjacent cell unpathable is next retried from one cell farther back.
+    local positions = {}
+    for ring = 1, 5 do
+        if rings[ring][1] then table.insert(positions, rings[ring][1]) end
+    end
+    for ring = 1, 5 do
+        for index = 2, #rings[ring] do table.insert(positions, rings[ring][index]) end
+    end
+    return positions
+end
+
+-- Lazily returns standable cells in reach of the block, approach side first. Laziness keeps an
+-- ordinary successful walk to three block reads; further cells are examined only after no_path.
+local function walkSpotter(b, block)
     local first, position = 0, nil
     local s = b:status()
     if s.ok and s.data and s.data.position then
@@ -706,50 +768,84 @@ local function walkSpot(b, block)
             table.insert(levels, dy)
         end
     end
-    local sides = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
-    if position then
-        local dx, dz = position.x - (block.x + 0.5), position.z - (block.z + 0.5)
-        local nearest = if math.abs(dx) > math.abs(dz) then (if dx > 0 then {1, 0} else {-1, 0})
-            else (if dz > 0 then {0, 1} else {0, -1})
-        for index, side in sides do
-            if side[1] == nearest[1] and side[2] == nearest[2] then
-                table.remove(sides, index)
-                table.insert(sides, 1, side)
-                break
+    local positions = horizontalPositions(block, position)
+    local index, checked, returned = 1, 0, false
+    return function()
+        while index <= #positions and checked < WALK_POSITION_SCAN do
+            local side = positions[index]
+            index += 1
+            checked += 1
+            for _, dy in levels do
+                local x, y, z = block.x + side[1], block.y + dy, block.z + side[2]
+                if standable(b, x, y, z) then
+                    returned = true
+                    return {x, y, z}
+                end
             end
         end
-    end
-    for _, dy in levels do
-        for _, side in sides do
-            local x, y, z = block.x + side[1], block.y + dy, block.z + side[2]
-            if standable(b, x, y, z) then return x, y, z end
+        -- The final fallback is still beside the block, never inside its cell.
+        if not returned and positions[1] then
+            returned = true
+            return {block.x + positions[1][1], block.y, block.z + positions[1][2]}
         end
+        return nil
     end
-    local side = sides[1]
-    return block.x + side[1], block.y, block.z + side[2]
 end
 
-local function walkNear(b, block)
-    local r = b:goto(walkSpot(b, block))
-    if not r.ok then return false, r.reason end
+local function tryWalk(b, spot)
+    local r = b:goto(spot[1], spot[2], spot[3])
+    if not r.ok then return false, r.reason, PATH_WALK[r.reason] == true end
     if r.job == nil then return true end
     local w = await(r.job, COME_WALK_TICKS)
     if w == nil then
         r.job:stop()
-        return false, "the walk did not finish in time"
+        return false, "the walk did not finish in time", false
     end
-    if not w.ok or w.reason ~= "arrived" then return false, w.reason end
+    if not w.ok or w.reason ~= "arrived" then return false, w.reason, PATH_WALK[w.reason] == true end
     return true
 end
 
--- Finds a target mining can use now, or walks beside the nearest visible candidate. A candidate
--- whose walk fails, or that still is not in reach after the walk, is not tried again.
-local function nearMineable(b, name, skipped)
-    local problem, walked, moved = nil, nil, false
-    while true do
+local function walkNear(b, block)
+    local problem = "no standable cell"
+    local nextSpot = walkSpotter(b, block)
+    for _ = 1, WALK_ATTEMPTS do
+        local spot = nextSpot()
+        if spot == nil then break end
+        local ok, why, path = tryWalk(b, spot)
+        if ok then return true end
+        if not path then return false, why, false end
+        problem = why
+    end
+    return false, problem, true
+end
+
+local function visibleRows(b, names)
+    if type(names) ~= "table" then names = {names} end
+    local rows = {}
+    for _, name in names do
         local r = b:blocks(name, {limit = 64, area = area.sphere(16)})
         if not r.ok then return nil, r.reason end
-        local rows = (r.data and r.data.blocks) or {}
+        for _, block in (r.data and r.data.blocks) or {} do table.insert(rows, block) end
+    end
+    table.sort(rows, function(a, c)
+        local ad, cd = a.distance or 0, c.distance or 0
+        if ad ~= cd then return ad < cd end
+        if a.x ~= c.x then return a.x < c.x end
+        if a.y ~= c.y then return a.y < c.y end
+        return a.z < c.z
+    end)
+    return rows
+end
+
+-- Finds a target the Bot can use now, or walks beside the nearest visible candidate. A candidate
+-- whose path fails, or that still is not in reach after the walk, is not tried again. A stopped
+-- or replaced walk is an operator/runtime outcome and ends the step instead.
+local function nearVisible(b, names, label, skipped)
+    local what = bare(label or (if type(names) == "table" then names[1] else names))
+    local problem, walked, moved = nil, nil, false
+    while true do
+        local rows, why = visibleRows(b, names)
+        if rows == nil then return nil, why end
         local choice = nil
         for _, block in rows do
             if block.reachable then return true, nil, false, moved end
@@ -761,20 +857,42 @@ local function nearMineable(b, name, skipped)
             walked = nil
         elseif choice == nil then
             if #rows == 0 then return false, nil, true end
-            return false, "no visible " .. bare(name) .. " could be reached"
+            return false, "no visible " .. what .. " could be reached"
                 .. (if problem then " (" .. problem .. ")" else "")
         else
-            local ok, why = walkNear(b, choice)
+            local ok, walkWhy, path = walkNear(b, choice)
             local key = mineKey(choice)
             if ok then
                 walked = key
                 moved = true
+            elseif not path then
+                return nil, walkWhy
             else
                 skipped[key] = true
-                problem = why
+                problem = walkWhy
             end
         end
     end
+end
+
+local function stationNames(kind)
+    local base = bare(kind)
+    if FURNACE_KINDS[base] then return {qualified(base), qualified("lit_" .. base)} end
+    return {qualified(base)}
+end
+
+-- A station operation first uses the in-reach station exactly as before. Only its "none here"
+-- invalid argument makes the chain search and walk; the operation is then retried once.
+withStation = function(b, kind, skipped, act)
+    local r = act()
+    if r.ok or r.code ~= "invalid_argument" then return r end
+    local ready, problem, empty = nearVisible(b, stationNames(kind), kind, skipped)
+    if ready == nil then return {ok = false, reason = problem} end
+    if not ready then
+        if empty then return {ok = false, reason = "No " .. bare(kind) .. " in sight within 16 blocks"} end
+        return {ok = false, reason = problem}
+    end
+    return act()
 end
 
 local function mineBatch(b, name, count, budget)
@@ -824,7 +942,7 @@ local function mineUnit(b, name, count, skipped, budget)
                 if left <= 0 then return true, nil, got, spent, false end
             end
         end
-        local ready, problem, empty, moved = nearMineable(b, name, skipped)
+        local ready, problem, empty, moved = nearVisible(b, name, name, skipped)
         if ready == nil then return false, problem end
         if not ready then
             if empty then return true, nil, got, spent, true end

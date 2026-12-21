@@ -55,22 +55,14 @@ class LlmWorld(CandidateWorld):
     def __init__(self):
         super().__init__()
         self.visible_blocks = []
-        self.reachable_blocks = []
         self.phase = "day"
         self.visible_calls = []
-        self.reachable_calls = []
 
     def visible_block_types(self, identity, limit):
         self.visible_calls.append((identity, limit))
         if self.fail:
             raise ValueError("world down")
         return list(self.visible_blocks)
-
-    def reachable_block_types(self, identity, limit):
-        self.reachable_calls.append((identity, limit))
-        if self.fail:
-            raise ValueError("world down")
-        return list(self.reachable_blocks)
 
     def world_time(self):
         if self.fail:
@@ -107,7 +99,6 @@ class LlmHarness(DirectHarness):
             "minecraft:lit_furnace",
             "minecraft:chest",
         ]
-        self.world.reachable_blocks = ["minecraft:crafting_table", "minecraft:lit_furnace"]
         self.control.entities = [
             {"runtimeId": "9", "type": "minecraft:cow", "position": {"x": 1, "y": 64, "z": 2}, "nameTag": "secret"},
             {"runtimeId": "10", "type": "minecraft:player", "position": {"x": 2, "y": 64, "z": 2}},
@@ -136,14 +127,14 @@ class AskServiceLlmTests(unittest.TestCase):
         context = self.context_json(harness)
         self.assertEqual(
             list(context),
-            ["bot", "time_of_day", "inventory", "visible_blocks_nearby", "within_reach", "entities_nearby"],
+            ["bot", "time_of_day", "inventory", "visible_blocks_nearby", "stations_nearby", "entities_nearby"],
         )
         self.assertEqual(context["bot"], "Alice")
         self.assertEqual(context["time_of_day"], "day")
         self.assertEqual(context["inventory"], {"apple": 2, "oak_log": 3})
         self.assertNotIn("torch", context["inventory"])  # equipment slots are not chain inventory
         self.assertEqual(context["visible_blocks_nearby"], ["chest", "crafting_table", "dirt", "lit_furnace"])
-        self.assertEqual(context["within_reach"], ["crafting_table", "furnace"])
+        self.assertEqual(context["stations_nearby"], ["chest", "crafting_table", "furnace"])
         self.assertEqual(context["entities_nearby"], ["cow"])
         prompt = harness.llm.calls[0][0]["parts"][0]["text"]
         self.assertNotIn("Owner", prompt)

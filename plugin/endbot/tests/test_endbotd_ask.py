@@ -656,9 +656,6 @@ class AskLlmLinkWorld(CapacityWorld):
     def visible_block_types(self, identity_id, limit):
         return ["minecraft:dirt", "minecraft:crafting_table"]
 
-    def reachable_block_types(self, identity_id, limit):
-        return ["minecraft:crafting_table"]
-
     def world_time(self):
         return {"time": 1000, "phase": "day"}
 

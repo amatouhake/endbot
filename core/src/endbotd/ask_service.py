@@ -36,7 +36,7 @@ LLM_FALLBACK_CODES = {"rate_limited", "unavailable", "bad_response"}
 
 # These blocks are the ones chain's crafting, smelting and container steps target. A lit furnace
 # is the same container block in another state.
-REACHABLE_BLOCKS = {
+STATION_BLOCKS = {
     "crafting_table": "crafting_table",
     "furnace": "furnace",
     "lit_furnace": "furnace",
@@ -414,7 +414,7 @@ class AskService:
         world = World(
             inventory=dict(context["inventory"]),
             visible_blocks=frozenset(context["visible_blocks_nearby"]),
-            reachable=frozenset(context["within_reach"]),
+            reachable=frozenset(context["stations_nearby"]),
             entities=frozenset(context["entities_nearby"]),
         )
         recipes = self._recipes(bot)
@@ -649,13 +649,10 @@ class AskService:
             if not isinstance(visible_blocks, list):
                 raise TypeError("visible blocks result is malformed")
             visible_names = [block for block in visible_blocks if isinstance(block, str)]
-            reachable_blocks = self._world.reachable_block_types(profile["identityId"], ENTITY_CANDIDATE_LIMIT)
-            if not isinstance(reachable_blocks, list):
-                raise TypeError("reachable blocks result is malformed")
-            reachable = sorted({
-                REACHABLE_BLOCKS[block.removeprefix("minecraft:")]
-                for block in reachable_blocks
-                if isinstance(block, str) and block.removeprefix("minecraft:") in REACHABLE_BLOCKS
+            stations = sorted({
+                STATION_BLOCKS[block.removeprefix("minecraft:")]
+                for block in visible_names
+                if block.removeprefix("minecraft:") in STATION_BLOCKS
             })
 
             result = self._control.request("entities", name=bot_name, limit=ENTITY_CANDIDATE_LIMIT)
@@ -681,7 +678,7 @@ class AskService:
             time_of_day=phase,
             inventory=inventory,
             visible_blocks=visible_names,
-            within_reach=reachable,
+            stations_nearby=stations,
             entities=entities,
         )
         return bot_name, context

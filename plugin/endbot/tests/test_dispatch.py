@@ -85,10 +85,6 @@ class DispatchTests(unittest.TestCase):
                 calls.append(("visible_block_types", *args))
                 return ["minecraft:stone"]
 
-            def reachable_block_types(self, *args):
-                calls.append(("reachable_block_types", *args))
-                return ["minecraft:crafting_table"]
-
             def reachable_block(self, *args):
                 calls.append(("reachable_block", *args))
                 return [1, 64, 2]
@@ -103,13 +99,11 @@ class DispatchTests(unittest.TestCase):
         world.find_blocks("bot-id", "minecraft:oak_log", 10)
         world.find_blocks("bot-id", "minecraft:oak_log", 3, area)
         self.assertEqual(world.visible_block_types("bot-id", 64), ["minecraft:stone"])
-        self.assertEqual(world.reachable_block_types("bot-id", 64), ["minecraft:crafting_table"])
         world.reachable_block("bot-id", "minecraft:oak_log", 6.0, area=area)
         world.resolve_area("bot-id", area)
         self.assertEqual(calls, [("find_blocks", "bot-id", "minecraft:oak_log", 10, None),
                                  ("find_blocks", "bot-id", "minecraft:oak_log", 3, area),
                                  ("visible_block_types", "bot-id", 64),
-                                 ("reachable_block_types", "bot-id", 64),
                                  ("reachable_block", "bot-id", "minecraft:oak_log", 6.0, area),
                                  ("resolve_area", "bot-id", area)])
 

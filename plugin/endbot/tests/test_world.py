@@ -167,7 +167,7 @@ class WorldTests(unittest.TestCase):
             self.server.players[player.name.casefold()] = player
         self.world = EndstoneWorld(self.server)
 
-    def test_visible_block_types_use_the_wide_visibility_rule_and_reachable_types_stay_in_reach(self):
+    def test_visible_block_types_use_the_wide_visibility_rule(self):
         identity = str(self.alice.unique_id)
         self.mining_blocks({
             (0, 65, 2): "stone",
@@ -181,7 +181,6 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(self.world.visible_block_types(identity), [
             "minecraft:stone", "minecraft:dirt", "minecraft:oak_log", "minecraft:birch_log",
         ])
-        self.assertEqual(self.world.reachable_block_types(identity), ["minecraft:stone"])
 
     def test_visible_block_types_are_not_limited_to_the_reachable_block_candidate_filter(self):
         identity = str(self.alice.unique_id)
@@ -189,10 +188,44 @@ class WorldTests(unittest.TestCase):
         self.alice.location.z = 0.5
         self.mining_blocks({(0, 71, 0): "crafting_table"})
         self.assertEqual(self.world.visible_block_types(identity), ["minecraft:crafting_table"])
-        self.assertEqual(self.world.reachable_block_types(identity), [])
         self.server.create_block_data = lambda _block_type: SimpleNamespace()
         with self.assertRaises(LocalizedError):
             self.world.reachable_block(identity, "minecraft:crafting_table", 6.0)
+
+    def test_the_visible_type_scan_stops_at_the_type_limit(self):
+        identity = str(self.alice.unique_id)
+        cells = {}
+        for index, (dx, dz) in enumerate(world_module._horizontal_offsets(world_module.BLOCKS_RANGE)):
+            if index > world_module.SEARCH_LIMIT_MAX:
+                break
+            cells[(dx, 64, dz)] = f"scan_type_{index}"
+        self.mining_blocks(cells)
+        read_block = self.alice.location.dimension.get_block_at
+        reads = 0
+
+        def counting(x, y, z):
+            nonlocal reads
+            reads += 1
+            return read_block(x, y, z)
+
+        self.alice.location.dimension.get_block_at = counting
+        self.assertEqual(len(self.world.visible_block_types(identity)), world_module.SEARCH_LIMIT_MAX)
+        self.assertLess(reads, 1000)
+
+    def test_the_flat_visible_type_scan_is_bounded_well_below_the_full_sphere(self):
+        identity = str(self.alice.unique_id)
+        reads = 0
+
+        def flat(x, y, z):
+            nonlocal reads
+            reads += 1
+            name = "stone" if y < 64 else "air"
+            return SimpleNamespace(type=f"minecraft:{name}", data=SimpleNamespace(runtime_id=1))
+
+        self.alice.location.dimension.get_block_at = flat
+        self.assertEqual(self.world.visible_block_types(identity), ["minecraft:stone"])
+        self.assertLessEqual(reads, world_module.VISIBLE_SCAN_READS)
+        self.assertLess(reads, 5000)
 
     def test_the_time_of_day_is_the_level_time_modulo_24000_with_its_phase(self):
         # #306 Q-C10 a: the fields a world.time occurrence carries.

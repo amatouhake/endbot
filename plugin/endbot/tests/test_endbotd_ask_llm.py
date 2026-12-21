@@ -127,14 +127,14 @@ class AskServiceLlmTests(unittest.TestCase):
         context = self.context_json(harness)
         self.assertEqual(
             list(context),
-            ["bot", "time_of_day", "inventory", "visible_blocks_nearby", "within_reach", "entities_nearby"],
+            ["bot", "time_of_day", "inventory", "visible_blocks_nearby", "stations_nearby", "entities_nearby"],
         )
         self.assertEqual(context["bot"], "Alice")
         self.assertEqual(context["time_of_day"], "day")
         self.assertEqual(context["inventory"], {"apple": 2, "oak_log": 3})
         self.assertNotIn("torch", context["inventory"])  # equipment slots are not chain inventory
         self.assertEqual(context["visible_blocks_nearby"], ["chest", "crafting_table", "dirt", "lit_furnace"])
-        self.assertEqual(context["within_reach"], ["chest", "crafting_table", "furnace"])
+        self.assertEqual(context["stations_nearby"], ["chest", "crafting_table", "furnace"])
         self.assertEqual(context["entities_nearby"], ["cow"])
         prompt = harness.llm.calls[0][0]["parts"][0]["text"]
         self.assertNotIn("Owner", prompt)

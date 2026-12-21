@@ -22,16 +22,16 @@ class ContextTests(unittest.TestCase):
             time_of_day="sunset",
             inventory={"minecraft:oak_log": 3, "oak_log": 2, "minecraft:air": 0, "bad item": 5, "apple": 0},
             visible_blocks=["minecraft:oak_log", "oak_log", "minecraft:lit_furnace", "not a block"],
-            within_reach=["minecraft:chest", "chest", "minecraft:furnace"],
+            stations_nearby=["minecraft:chest", "chest", "minecraft:furnace"],
             entities=["minecraft:zombie", "zombie", "minecraft:player", "not an entity"],
         )
         self.assertEqual(
             list(context),
-            ["bot", "time_of_day", "inventory", "visible_blocks_nearby", "within_reach", "entities_nearby"],
+            ["bot", "time_of_day", "inventory", "visible_blocks_nearby", "stations_nearby", "entities_nearby"],
         )
         self.assertEqual(context["inventory"], {"oak_log": 5})
         self.assertEqual(context["visible_blocks_nearby"], ["lit_furnace", "oak_log"])
-        self.assertEqual(context["within_reach"], ["chest", "furnace"])
+        self.assertEqual(context["stations_nearby"], ["chest", "furnace"])
         self.assertEqual(context["entities_nearby"], ["zombie"])
 
     def test_every_type_list_is_capped_at_64(self) -> None:
@@ -41,16 +41,16 @@ class ContextTests(unittest.TestCase):
             time_of_day="day",
             inventory={},
             visible_blocks=blocks,
-            within_reach=blocks,
+            stations_nearby=blocks,
             entities=blocks,
         )
-        for key in ("visible_blocks_nearby", "within_reach", "entities_nearby"):
+        for key in ("visible_blocks_nearby", "stations_nearby", "entities_nearby"):
             self.assertEqual(len(context[key]), MAX_CONTEXT_TYPES)
 
     def test_the_prompt_places_the_json_context_before_the_request(self) -> None:
         context = build_context(
             bot="Bot", time_of_day="night", inventory={"minecraft:torch": 2},
-            visible_blocks=["minecraft:coal_ore"], within_reach=["minecraft:furnace"], entities=["minecraft:cow"],
+            visible_blocks=["minecraft:coal_ore"], stations_nearby=["minecraft:furnace"], entities=["minecraft:cow"],
         )
         text = prompt_text(context, "make light")
         self.assertIn("## Step language", text)

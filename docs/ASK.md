@@ -82,7 +82,7 @@ step, and Endbot works out the rest from the server's own recipes and the Bot's 
 gathering wood or ore, crafting the table, sticks and other parts, fuel, smelting, waiting and collecting.
 
 Before anything runs, Endbot simulates the whole plan against the Bot's inventory and surroundings. A plan that
-cannot work (an item the Bot does not have, no reachable furnace, a block that cannot be mined with its tools, more
+cannot work (an item the Bot does not have, no visible furnace, a block that cannot be mined with its tools, more
 than 16 steps) is sent back to the model once with the reason; if the corrected plan still cannot work, the request
 is refused with that reason. A plan that the check is unsure about is refused rather than run.
 
@@ -240,13 +240,19 @@ Each request contains the fixed planning instructions, the sentence itself, and 
 - the Bot's name;
 - the time of day as one of `day`, `sunset`, `night` or `sunrise`;
 - the item types and counts in the Bot's main inventory (not armor or offhand);
-- the types of blocks the Bot can mine from where it stands (within its 6-block reach and line of sight);
-- which of crafting table, furnace, blast furnace, smoker, chest and barrel are within that reach;
+- the types of mineable blocks found by the bounded 16-block scan using the exposed-block rule of `bot:blocks`;
+- `stations_nearby`: which of crafting table, furnace, blast furnace, smoker, chest and barrel are visible
+  within 16 blocks (lit furnace forms count as their kind);
 - the types of non-player entities within 16 blocks.
 
-Each list holds types only, once each, at most 64. A plan that needs correcting makes one more call carrying the
-same request, the model's first answer and Endbot's one-sentence reason. When the call falls back, the `decision`
-request above is sent as well.
+Each list holds types only, once each, at most 64. The wide block scan is deliberately budgeted because it runs
+on the server thread: it reads the Bot's own vertical column and horizontal layers near the Bot's feet before deeper
+cells, nearest first, reads no cell twice and stops after 3,072 distinct cell reads. Every type reported still uses
+the exposed-block rule; when the budget is exhausted, cells not yet scanned are simply omitted. `stations_nearby`
+is filtered from that same scan.
+
+A plan that needs correcting makes one more call carrying the same request, the model's first answer and Endbot's
+one-sentence reason. When the call falls back, the `decision` request above is sent as well.
 
 The recipes Endbot uses to expand `make` steps come from the server itself and are not sent.
 

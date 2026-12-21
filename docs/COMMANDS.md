@@ -1350,7 +1350,7 @@ Natural-language commands, Groups, scripts and the web, each with its own page.
 
 ### Asking in plain language
 
-`/botask <sentence>` turns one plain-language sentence into one checked `chain` step on one online Bot you may
+`/botask <sentence>` turns one plain-language sentence into checked `chain` steps on one online Bot you may
 control. It works only where the operator has enabled it and scripting.
 
 ```text
@@ -1359,8 +1359,9 @@ control. It works only where the operator has enabled it and scripting.
 ```
 
 A confident answer shows the exact `/botscript run chain` command and runs it as if typed. A less confident answer
-opens a confirmation form with the likely commands and **Cancel**. The scope, privacy and operator setup are in
-[ASK.md](ASK.md).
+opens a confirmation form with the likely commands and **Cancel**. Where the operator chose the `llm` mode, a
+sentence can also become a plan of several steps, such as "make an iron pickaxe"; a plan of two or more steps opens
+a **Run this plan?** form first. The scope, privacy and operator setup are in [ASK.md](ASK.md).
 
 ### Shared Group menus and results
 

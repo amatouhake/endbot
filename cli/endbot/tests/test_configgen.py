@@ -74,6 +74,7 @@ class RuntimeConfigTests(ConfigGenTestCase):
         ask = tomllib.loads(target.read_text(encoding="utf-8"))["ask"]
         self.assertEqual(ask, {
             "enabled": False,
+            "debug-log": False,
             "mode": "decision",
             "model": "gemini-decision-2",
             "llm-model": "gemini-3.5-flash-lite",
@@ -84,12 +85,12 @@ class RuntimeConfigTests(ConfigGenTestCase):
         })
         self.assertTrue(Path(ask["key-path"]).is_absolute())
 
-        self.write_web("[ask]\nenabled = true\nmode = 'llm'\nmodel = 'gemini-decision-2.1'\n"
+        self.write_web("[ask]\nenabled = true\ndebug-log = true\nmode = 'llm'\nmodel = 'gemini-decision-2.1'\n"
                        "llm-model = 'gemma-3-12b-it'\nconfirm-below = 1\n"
                        "timeout-seconds = 3\nper-player-per-minute = 12\n")
         target, _ = generate_endbotd_config(self.server, self.paths, self.config())
         ask = tomllib.loads(target.read_text(encoding="utf-8"))["ask"]
-        self.assertEqual((ask["enabled"], ask["mode"]), (True, "llm"))
+        self.assertEqual((ask["enabled"], ask["debug-log"], ask["mode"]), (True, True, "llm"))
         self.assertEqual((ask["model"], ask["llm-model"]), ("gemini-decision-2.1", "gemma-3-12b-it"))
         self.assertEqual((ask["confirm-below"], ask["timeout-seconds"], ask["per-player-per-minute"]), (1.0, 3, 12))
         self.assertEqual(ask["key-path"], str(self.paths.ask_key.resolve()))

@@ -55,6 +55,10 @@ class ContextTests(unittest.TestCase):
         text = prompt_text(context, "make light")
         self.assertIn("## Step language", text)
         self.assertIn("make <item> [count]", text)
+        self.assertIn("give everything / drop everything / put everything [into chest|barrel]", text)
+        self.assertIn("A make/craft request ends with make only", text)
+        self.assertIn("「作って」 alone does not mean bring it", text)
+        self.assertIn('持ち物全部渡して → {"steps": ["give everything"]', text)
         self.assertIn("write it as minecraft:chest / minecraft:barrel", text)
         self.assertLess(text.index("## Context"), text.index("## Request"))
         encoded = text.split("## Context\n", 1)[1].split("\n\n## Request", 1)[0]

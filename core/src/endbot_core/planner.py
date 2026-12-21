@@ -1,8 +1,8 @@
 """Expand and check language-model-written ``chain`` plans.
 
 The module is pure: it reads the world and recipe data it is given, never asks Endbot or the filesystem.
-``make`` is the only step understood here that ``chain`` itself does not know. The ``recipes`` callback is asked
-with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation.
+``make`` and the ``everything`` moves are understood here but not by ``chain`` itself. The ``recipes`` callback
+is asked with a bare lowercase item name and answers in the shape of the runtime's ``recipe`` operation.
 
 Known limits:
 - Tag members and fuel are not chosen across the whole plan, and a smelting recipe that makes several items per input
@@ -37,7 +37,7 @@ DIRECTIONS = {"forward": "forward", "back": "back", "left": "left", "right": "ri
               "前": "forward", "後ろ": "back", "左": "left", "右": "right"}
 FURNACE_KINDS = frozenset({"furnace", "blast_furnace", "smoker"})
 CONTAINER_KINDS = frozenset({"chest", "barrel"})
-NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet"})
+NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet", "everything"})
 
 # The first-word spellings chain accepts. The planner's output always uses the English one.
 ALIASES = {
@@ -253,6 +253,7 @@ class _Step:
     explicit_kind: bool = False
     craft_choice: _CraftChoice | None = None
     smelt_choice: _SmeltChoice | None = None
+    everything: bool = False
 
     def canonical(self) -> str:
         parts = [self.skill]
@@ -514,6 +515,18 @@ def _parse_step(text: str, index: int) -> _Step:
 
     if skill not in {"mine", "give", "drop", "craft", "put", "take"}:
         raise _parse_problem(index, text, f"unknown skill {words[0]}")
+    if rest and rest[0].lower() == "everything":
+        if skill in {"give", "drop"}:
+            if len(rest) == 1:
+                return _Step(skill, text, everything=True)
+            raise _parse_problem(index, text, f"{skill} everything")
+        if skill == "put":
+            if len(rest) == 1:
+                return _Step("put", text, kind="chest", everything=True)
+            if len(rest) == 3 and rest[1].lower() == "into" and rest[2].lower() in CONTAINER_KINDS:
+                return _Step("put", text, kind=rest[2].lower(), explicit_kind=True, everything=True)
+            raise _parse_problem(index, text, "put everything [into chest|barrel]")
+        raise _parse_problem(index, text, f"{skill} needs one item type, not {rest[0]}")
     if not rest or not _type_name(rest[0]):
         raise _parse_problem(index, text, f"{skill} needs a type")
     keyword = rest[0].lower()
@@ -732,6 +745,12 @@ class _Planner:
         while position < len(parsed):
             step = parsed[position]
             index = position + 1
+            if step.everything:
+                for expanded_step in self._expand_everything(step, state, index):
+                    plan.append(expanded_step)
+                    state = self._apply_checked(expanded_step, state, index)
+                position += 1
+                continue
             if step.skill != "make":
                 step = self._with_craft_choice(step, state)
                 plan.append(step)
@@ -745,6 +764,23 @@ class _Planner:
             plan.extend(expanded)
             position = end
         return plan
+
+    def _expand_everything(self, step: _Step, state: _State, index: int) -> list[_Step]:
+        """One concrete all-item move per type in the inventory at this point, in deterministic order."""
+        items = sorted(item for item, count in state.inventory.items() if count > 0)
+        if not items:
+            raise _problem(index, step.text, f"the Bot has nothing to {step.skill}")
+        expanded = []
+        for item in items:
+            if step.skill == "put":
+                expanded_step = _Step(
+                    "put", step.text, name=item, all=True, kind=step.kind or "chest",
+                    explicit_kind=step.explicit_kind,
+                )
+            else:
+                expanded_step = _Step(step.skill, step.text, name=item, all=True)
+            expanded.append(expanded_step)
+        return expanded
 
     def _expand_make_group(self, group: list[_Step], first_index: int,
                            state: _State) -> tuple[list[_Step], _State]:

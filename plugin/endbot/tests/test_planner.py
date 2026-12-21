@@ -509,6 +509,76 @@ class ThirdReviewRegressionTests(unittest.TestCase):
         )
 
 
+class EverythingExpansionTests(unittest.TestCase):
+    def test_give_drop_and_put_expand_every_type_in_sorted_order(self):
+        world = experiment_world(
+            inventory={"oak_log": 3, "apple": 2, "cobblestone": 4},
+            visible_blocks=frozenset(),
+        )
+        expected = {
+            "give": ["give apple all", "give cobblestone all", "give oak_log all"],
+            "drop": ["drop apple all", "drop cobblestone all", "drop oak_log all"],
+            "put": ["put apple all", "put cobblestone all", "put oak_log all"],
+        }
+        for skill, steps in expected.items():
+            with self.subTest(skill=skill):
+                expanded = expand([f"{skill} everything"], world, recipes_with())
+                self.assertEqual(expanded, steps)
+                self.assertNotIn(f"{skill} everything", expanded)
+
+    def test_put_everything_accepts_an_explicit_barrel(self):
+        world = experiment_world(
+            inventory={"oak_log": 3, "apple": 2},
+            visible_blocks=frozenset(),
+            reachable=frozenset({"barrel"}),
+        )
+        self.assertEqual(
+            expand(["put everything into barrel"], world, recipes_with()),
+            ["put apple all into barrel", "put oak_log all into barrel"],
+        )
+
+    def test_everything_uses_the_inventory_after_earlier_steps(self):
+        world = experiment_world(inventory={"apple": 1}, visible_blocks=frozenset({"dirt"}))
+        self.assertEqual(
+            expand(["mine dirt 2", "give apple 1", "give everything"], world, recipes_with()),
+            ["mine dirt 2", "give apple 1", "give dirt all"],
+        )
+
+    def test_an_empty_inventory_at_that_point_is_a_plan_problem(self):
+        world = experiment_world(inventory={})
+        for step, skill in (
+            ("give everything", "give"),
+            ("drop everything", "drop"),
+            ("put everything", "put"),
+            ("put everything into barrel", "put"),
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(
+                    problem([step], world, recipes_with()),
+                    f'step 1 "{step}": the Bot has nothing to {skill}',
+                )
+        world = experiment_world(inventory={"apple": 1})
+        message = problem(["give apple 1", "drop everything"], world, recipes_with())
+        self.assertIn('step 2 "drop everything": the Bot has nothing to drop', message)
+
+    def test_more_than_sixteen_types_still_hit_the_expanded_step_limit(self):
+        inventory = {f"item_{index:02d}": 1 for index in range(17)}
+        world = experiment_world(inventory=inventory, visible_blocks=frozenset())
+        message = problem(["give everything"], world, recipes_with())
+        self.assertIn("17 steps", message)
+        self.assertIn("limit of 16", message)
+
+    def test_everything_is_reserved_as_a_plain_item_type(self):
+        for step in ("give everything 1", "drop everything all", "put everything 2 into chest", "craft everything"):
+            with self.subTest(step=step):
+                self.assertIn("everything", problem([step], experiment_world(), recipes_with()))
+        world = experiment_world(inventory={"everything": 1}, visible_blocks=frozenset())
+        self.assertEqual(
+            expand(["give minecraft:everything 1"], world, recipes_with()),
+            ["give minecraft:everything 1"],
+        )
+
+
 class SimulationTests(unittest.TestCase):
     def test_collect_before_enough_waiting_is_a_plan_problem(self):
         steps = ["smelt raw_iron 3 in furnace", "wait 9", "collect from furnace"]

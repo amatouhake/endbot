@@ -199,6 +199,17 @@ class _VisibleScanBudget(Exception):
     pass
 
 
+# Kept in a scan result even past its type limit: planning needs them whatever else is nearby.
+VISIBLE_SCAN_STATIONS = frozenset({
+    "crafting_table", "furnace", "lit_furnace", "blast_furnace", "lit_blast_furnace", "smoker", "lit_smoker",
+    "chest", "barrel",
+})
+
+
+def _bare_type(name: str) -> str:
+    return name.split(":", 1)[1] if name.startswith("minecraft:") else name
+
+
 class VisibleScanReader:
     """A resumable nearest-first visible-block type scan; use it only on the server thread.
 
@@ -233,8 +244,12 @@ class VisibleScanReader:
         return self._complete
 
     def blocks(self) -> list[str]:
-        """The types found so far, ordered by the distance of their first scanned exposed block."""
-        return sorted(self._found, key=self._distances.__getitem__)
+        """The types found so far, nearest first, at most ``limit``; station types are never cut by the limit."""
+        ordered = sorted(self._found, key=self._distances.__getitem__)
+        stations = [name for name in ordered if _bare_type(name) in VISIBLE_SCAN_STATIONS]
+        others = [name for name in ordered if _bare_type(name) not in VISIBLE_SCAN_STATIONS]
+        kept = set(stations[:self.limit] + others[:max(0, self.limit - len(stations))])
+        return [name for name in ordered if name in kept]
 
     def read(self, budget: int) -> dict[str, object]:
         """Read at most ``budget`` blocks and report this call's progress and elapsed time."""
@@ -270,8 +285,6 @@ class VisibleScanReader:
                 self._seen.add(block_type)
                 self._distances[block_type] = math.sqrt(squared)
                 self._found.append(block_type)
-                if len(self._found) >= self.limit:
-                    self._complete = True
             self._index += 1
         if self._index >= self.total:
             self._complete = True

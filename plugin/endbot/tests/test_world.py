@@ -203,27 +203,22 @@ class WorldTests(unittest.TestCase):
         with self.assertRaises(LocalizedError):
             self.world.reachable_block(identity, "minecraft:crafting_table", 6.0)
 
-    def test_the_visible_type_scan_stops_at_the_type_limit(self):
+    def test_the_visible_type_scan_keeps_stations_past_the_type_limit(self):
         identity = str(self.alice.unique_id)
         cells = {}
         horizontal = sorted(
-            ((dx, dz) for dx in range(-5, 6) for dz in range(-5, 6) if dx * dx + dz * dz <= 25),
+            ((dx, dz) for dx in range(-6, 7) for dz in range(-6, 7) if dx * dx + dz * dz <= 36),
             key=lambda offset: offset[0] * offset[0] + offset[1] * offset[1],
         )
         for index, (dx, dz) in enumerate(horizontal[:world_module.SEARCH_LIMIT_MAX + 1]):
             cells[(dx, 65, dz)] = f"scan_type_{index}"
+        farthest = horizontal[world_module.SEARCH_LIMIT_MAX + 1]
+        cells[(farthest[0], 65, farthest[1])] = "crafting_table"
         self.mining_blocks(cells)
-        read_block = self.alice.location.dimension.get_block_at
-        reads = 0
-
-        def counting(x, y, z):
-            nonlocal reads
-            reads += 1
-            return read_block(x, y, z)
-
-        self.alice.location.dimension.get_block_at = counting
-        self.assertEqual(len(self.visible_types(identity)), world_module.SEARCH_LIMIT_MAX)
-        self.assertLess(reads, 1000)
+        types = self.visible_types(identity)
+        self.assertEqual(len(types), world_module.SEARCH_LIMIT_MAX)
+        self.assertIn("minecraft:crafting_table", types)
+        self.assertNotIn(f"scan_type_{world_module.SEARCH_LIMIT_MAX}", types)
 
     def test_the_flat_visible_type_scan_is_not_truncated_by_a_total_read_budget(self):
         identity = str(self.alice.unique_id)

@@ -163,7 +163,10 @@ class VisibleScanCase(unittest.TestCase):
         dimension = CountingDimension({(0, 63, 0): "minecraft:dirt"})
         _player, _server, service, world = self.make_world(dimension, budget=10, clock=clock, expire_seconds=10.0)
         begun = world.visible_scan_begin(IDENTITY, 1)
-        service.tick()
+        for _ in range(10000):
+            service.tick()
+            if world.visible_scan_status(begun["scanId"])["state"] == "complete":
+                break
         self.assertEqual(world.visible_scan_status(begun["scanId"])["state"], "complete")
 
         clock.now = 10.0

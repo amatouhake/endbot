@@ -1684,6 +1684,65 @@ test('mine opens the way to a drop under its own kind of block, and through noth
   }
 });
 
+test('mine opens the way when a cell beside the drop is reached but too far to pick it up', async () => {
+  let roof = 'minecraft:dirt';
+  let left = [dropAt('2', 3, 3)];
+  const fake = fakeBot({
+    drops: calls => (mined(calls) ? left : []),
+    blockTypeAt: (x, y) => (x === 3 && y === 65 ? roof : y < 64 ? 'minecraft:stone' : 'minecraft:air'),
+    refuse: { destroy(event) {
+      if (event.params.y === 65) roof = 'minecraft:air';
+      return null;
+    } },
+    onGoto(params) {
+      if (params.x === 3) left = [];
+      return null;
+    },
+  });
+  const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt' }, fake.options).done;
+  assert.equal(end.type, 'done', end.message);
+  assert.equal(left.length, 0);
+  assert.equal(roof, 'minecraft:air');
+});
+
+test('stopping the Bot while it opens the way to a drop ends the run; a block that will not break does not', async () => {
+  for (const [state, reason, type] of [
+    ['canceled', 'stopped', 'error'],
+    ['canceled', 'target changed', 'error'],
+    ['failed', 'target moved out of reach', 'done'],
+  ]) {
+    let opening = false;
+    const fake = fakeBot({
+      drops: calls => (mined(calls) ? [dropAt('2', 3, 3)] : []),
+      blockTypeAt: (x, y) => (x === 3 && y === 65 ? 'minecraft:dirt' : y < 64 ? 'minecraft:stone' : 'minecraft:air'),
+      refuse: { destroy(event) {
+        opening = event.params.y !== undefined;
+        return null;
+      } },
+      ends: { goto: 'no_path' },
+    });
+    const { onWaitJob } = fake.options;
+    fake.options.onWaitJob = event => {
+      const answer = onWaitJob(event);
+      if (event.job.kind !== 'mining' || !opening) return answer;
+      const results = [{ name: 'Alice', ok: true, code: 'ok', reason, mining: { state, reason } }];
+      return { ok: true, code: 'ok', reason, results };
+    };
+    const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt; jump' }, fake.options).done;
+    assert.equal(end.type, type, reason);
+    if (type === 'error') assert.match(end.message, new RegExp(reason));
+    assert.equal(fake.calls.some(call => call[0] === 'jump'), type === 'done', reason);
+  }
+});
+
+test('mine makes up for drops that fell too far away to pick up', async () => {
+  const fake = fakeBot({ lost: [1], drops: calls => (mined(calls) ? [dropAt('2', 3, 12)] : []) });
+  const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 1' }, fake.options).done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(fake.calls.filter(call => call[0] === 'destroy').map(call => call[1].count), [1, 1]);
+  assert.deepEqual(walks(fake.calls), []);
+});
+
 test('a drop in a hole one block high is picked up from the cell beside it', async () => {
   let left = [{ ...dropAt('2', 3, 3), position: { x: 3.1, y: 64, z: 0.5 } }];
   const fake = fakeBot({

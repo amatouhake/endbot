@@ -1036,7 +1036,8 @@ end
 
 -- Picks one drop up from its own cell or, when the Bot cannot stand there (a hole one block high) or
 -- stops just short, from a cell beside it, nearest first and at most one block lower. Returns whether
--- it was picked up, then why not, whether that was only a path failure, and whether the Bot got there.
+-- it was picked up, then why not, whether that was only a path failure, whether the Bot got to one of
+-- those cells, and whether that was the drop's own.
 local function pickUp(b, target)
     local at = target.position
     local x, y, z = math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)
@@ -1049,7 +1050,7 @@ local function pickUp(b, target)
         return dx * dx + dz * dz + (y - cell[2])
     end
     table.sort(cells, function(a, c) return far(a) < far(c) end)
-    local problem, tried, reached = "no standable cell", 0, false
+    local problem, tried, reached, inside = "no standable cell", 0, false, false
     for _, cell in cells do
         if tried >= PICKUP_CELLS then break end
         if standable(b, cell[1], cell[2], cell[3]) then
@@ -1058,6 +1059,7 @@ local function pickUp(b, target)
             if not ok and not path then return false, why, false, reached end
             if ok then
                 reached = true
+                if cell[1] == x and cell[2] == y and cell[3] == z then inside = true end
                 wait(PICKUP_WAIT)
                 if not dropLeft(b, target.runtimeId) then return true end
                 problem = "not picked up"
@@ -1066,7 +1068,7 @@ local function pickUp(b, target)
             end
         end
     end
-    return false, problem, true, reached
+    return false, problem, true, reached, inside
 end
 
 -- The runtime IDs of the drops around the Bot now, or nil when they cannot be read.
@@ -1080,7 +1082,8 @@ end
 
 -- Makes a way to a drop that no path leads to: in a hole one block high, or under an overhang that leaves
 -- no room to step down. Of the two blocks above it, it mines those of the type being mined (the grass on
--- top counts as dirt) and nothing else. Returns whether it mined any.
+-- top counts as dirt) and nothing else. Returns whether it mined any, then why it was stopped, if it was:
+-- a block that merely would not break is left at that.
 local function openAbove(b, name, drop)
     local at, wanted = drop.position, bare(name)
     local x, y, z = math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)
@@ -1092,8 +1095,16 @@ local function openAbove(b, name, drop)
             if not r.ok then return opened end
             if r.job then
                 local w = await(r.job, 300)
-                if w == nil then r.job:stop() end
-                if w == nil or not w.ok then return opened end
+                if w == nil then
+                    r.job:stop()
+                    return opened
+                end
+                local ok, why = miningEnd(w)
+                if not ok then
+                    local mining = w.results and w.results[1] and w.results[1].mining
+                    if mining and mining.state == "failed" then return opened end
+                    return opened, why or "stopped"
+                end
             end
             opened = true
         elseif not openCell(above) then
@@ -1108,15 +1119,18 @@ end
 -- them. Picking up is best effort: a drop without a path stays, and two drops in a row that
 -- are reached but not picked up (a full inventory) end it. Only a stopped or replaced walk fails. `trip.home` keeps
 -- the place the Bot left, because blocks seen from there can be out of sight from the last drop.
--- The third result says whether the batch left any drop to pick up.
+-- The third result says whether the batch dropped anything, near enough to pick up or not.
 local function collectDrops(b, name, known, trip)
     if known == nil then return true end
     wait(PICKUP_WAIT)
-    local fresh, misses = {}, 0
+    local fresh, misses, seen = {}, 0, false
     for _, drop in dropRows(b) or {} do
-        if not known[drop.runtimeId] and (drop.distance or 0) <= PICKUP_RADIUS then fresh[drop.runtimeId] = true end
+        if not known[drop.runtimeId] then
+            seen = true
+            if (drop.distance or 0) <= PICKUP_RADIUS then fresh[drop.runtimeId] = true end
+        end
     end
-    if next(fresh) == nil then return true end
+    if next(fresh) == nil then return true, nil, seen end
     if trip.home == nil then
         local s = b:status()
         local at = s.ok and s.data and s.data.position
@@ -1131,13 +1145,17 @@ local function collectDrops(b, name, known, trip)
             end
         end
         if choice == nil then return true, nil, true end
-        local ok, why, path, reached = pickUp(b, choice)
-        if not ok and path and not reached and openAbove(b, name, choice) then
-            wait(PICKUP_WAIT)
-            if dropLeft(b, choice.runtimeId) then
-                ok, why, path, reached = pickUp(b, choice)
-            else
-                ok = true
+        local ok, why, path, reached, inside = pickUp(b, choice)
+        if not ok and path and not inside then
+            local opened, stopped = openAbove(b, name, choice)
+            if stopped then return false, stopped end
+            if opened then
+                wait(PICKUP_WAIT)
+                if dropLeft(b, choice.runtimeId) then
+                    ok, why, path, reached = pickUp(b, choice)
+                else
+                    ok = true
+                end
             end
         end
         if not ok and not path then return false, why end

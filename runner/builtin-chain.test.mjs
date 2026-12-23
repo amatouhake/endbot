@@ -1767,6 +1767,43 @@ test('mine goes on away from water when drops did not arrive, and at the water w
   assert.deepEqual(result, { walks: [], batches: [3, 2] });
 });
 
+test('mine goes back to the water when no other block came into reach, after three walks at most', async () => {
+  const wet = { x: 2, y: 64, z: 0, distance: 2, reachable: true, besideLiquid: true };
+  const dry = [[0, 8], [10, 0], [0, -12], [-14, 0]].map(([x, z]) => (
+    { x, y: 64, z, distance: Math.hypot(x, z), reachable: false, besideLiquid: false }));
+  const start = { x: 0.5, y: 64, z: 0.5 };
+  for (const [reaches, blocked, tried, back] of [
+    [null, null, 3, true],    // none comes into reach
+    [12, null, 3, false],     // the third does, after two walks that did not help
+    [12, 8, 3, false],        // the same when no path led to the first
+  ]) {
+    for (const block of dry) block.reachable = false;
+    wet.reachable = true;
+    const visited = [];
+    const away = (block, params) => Math.hypot(block.x - params.x, block.z - params.z);
+    const near = params => dry.reduce((a, c) => (away(c, params) < away(a, params) ? c : a));
+    const fake = fakeBot({
+      visibleBlocks: [wet, ...dry], position: start, lost: [1],
+      drops: calls => (mined(calls) ? [dropAt(String(calls.length), 40, 12)] : []),
+      onGoto(params) {
+        if (params.x === 0 && params.z === 0) { wet.reachable = true; visited.push('home'); return null; }
+        const block = near(params);
+        if (block.distance === blocked) { visited.push(`no path ${block.distance}`); return 'no_path'; }
+        wet.reachable = false;
+        block.reachable = block.distance === reaches;
+        visited.push(block.distance);
+        return null;
+      },
+    });
+    const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 2' }, fake.options).done;
+    assert.equal(end.type, 'done', end.message);
+    const blocks = new Set(visited.filter(v => v !== 'home').map(v => String(v).replace('no path ', '')));
+    assert.equal(blocks.size, tried, JSON.stringify(visited));
+    assert.equal(visited.at(-1) === 'home', back, JSON.stringify(visited));
+    assert.deepEqual(fake.calls.filter(call => call[0] === 'destroy').map(call => call[1].count), [2, 1]);
+  }
+});
+
 test('mine walks to a farther block before one beside water', async () => {
   const wet = { x: 7, y: 64, z: 0, distance: 7, reachable: false, besideLiquid: true };
   const dry = { x: 0, y: 64, z: 12, distance: 12, reachable: false, besideLiquid: false };

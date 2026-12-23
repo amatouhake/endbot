@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from itertools import islice
 from time import perf_counter_ns
 from uuid import UUID
 
@@ -818,8 +819,8 @@ class EndstoneWorld:
         self._known_block(block_type)
         location = bot.location
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
-        candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX,
-                                self._area(area, location),
+        area = self._area(area, location)
+        candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX, area,
                                 FURNACE_TYPE_FORMS.get(block_type) if container else None)
         candidates.sort(key=lambda entry: math.dist(eye, (entry["x"] + 0.5, entry["y"] + 0.5, entry["z"] + 0.5)))
         beside_liquid = None
@@ -832,9 +833,26 @@ class EndstoneWorld:
                     return cell
                 beside_liquid = beside_liquid or cell
         if beside_liquid is not None:
+            if len(candidates) == SEARCH_LIMIT_MAX:
+                return self._dry_beyond(location, eye, block_type, reach, area, candidates) or beside_liquid
             return beside_liquid
         raise LocalizedError("No {block} in sight within {reach} blocks",
                              block=block_type.removeprefix("minecraft:"), reach=f"{reach:g}")
+
+    def _dry_beyond(self, location, eye, block_type: str, reach: float, area: dict | None,
+                    checked: list[dict]) -> list[int] | None:
+        """The nearest reachable cell no liquid touches, past the ``checked`` ones a full candidate list held.
+
+        Tries at most SEARCH_LIMIT_MAX lines of sight, as the list before it did.
+        """
+        seen = {(entry["x"], entry["y"], entry["z"]) for entry in checked}
+        rest = [[entry["x"], entry["y"], entry["z"]] for entry in self._scan_candidates(
+            location, math.ceil(reach) + 1, None, area, block_type.__eq__)]
+        rest = sorted((cell for cell in rest if tuple(cell) not in seen),
+                      key=lambda cell: math.dist(eye, [value + 0.5 for value in cell]))
+        dry = (cell for cell in rest if not self._beside_liquid(location.dimension, cell))
+        return next((cell for cell in islice(dry, SEARCH_LIMIT_MAX)
+                     if self._visible_point(location.dimension, eye, cell, min(reach, REACH)) is not None), None)
 
     @staticmethod
     def _beside_liquid(dimension, cell) -> bool:

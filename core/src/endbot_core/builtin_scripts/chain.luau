@@ -950,17 +950,17 @@ local function nearVisible(b, names, label, skipped, dry)
             if not skipped[mineKey(block)] and (choice == nil
                 or (dry and choice.besideLiquid and not block.besideLiquid)) then choice = block end
         end
-        if dry == "only" and walks >= DRY_WALKS then return false, nil, false, moved end
-        walks += 1
         if walked ~= nil then
             skipped[walked] = true
             problem = "walking did not bring it into reach"
             walked = nil
         elseif choice == nil then
-            if #rows == 0 then return false, nil, true end
+            if #rows == 0 then return false, nil, true, moved end
             return false, "no visible " .. what .. " could be reached"
-                .. (if problem then " (" .. problem .. ")" else "")
+                .. (if problem then " (" .. problem .. ")" else ""), false, moved
         else
+            if dry == "only" and walks >= DRY_WALKS then return false, nil, false, moved end
+            walks += 1
             local ok, walkWhy, path = walkNear(b, choice, search)
             local key = mineKey(choice)
             if ok then
@@ -1121,6 +1121,13 @@ local function openAbove(b, name, drop)
     return opened
 end
 
+-- The cell the Bot stands in, or nil when it cannot be read.
+local function standing(b)
+    local s = b:status()
+    local at = s.ok and s.data and s.data.position
+    return if at then {math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)} else nil
+end
+
 -- Walks to the drops the last batch left, nearest first: those near the place it mined from that
 -- `known`, read there before the batch, does not have. A drop first seen on the way is not one of
 -- them. Picking up is best effort: a drop without a path stays, and two drops in a row that
@@ -1138,11 +1145,7 @@ local function collectDrops(b, name, known, trip)
         end
     end
     if next(fresh) == nil then return true, nil, seen end
-    if trip.home == nil then
-        local s = b:status()
-        local at = s.ok and s.data and s.data.position
-        if at then trip.home = {math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)} end
-    end
+    if trip.home == nil then trip.home = standing(b) end
     for _ = 1, PICKUP_WALKS do
         local choice = nil
         for _, drop in dropRows(b) or {} do
@@ -1203,9 +1206,16 @@ local function mineUnit(b, name, count, skipped, budget, trip)
         if lost then
             -- The drops did not arrive: go on at a block that is not beside water or lava, if there is one.
             lost = false
+            local from = standing(b)
             local ready, problem, _, moved = nearVisible(b, name, name, table.clone(skipped), "only")
             if ready == nil then return false, problem end
-            if moved then trip.home = nil end
+            if ready and moved then
+                trip.home = nil
+            elseif moved and from then
+                -- No such block came into reach: the rest is where the Bot was.
+                local back, backWhy, path = tryWalk(b, from)
+                if not back and not path then return false, backWhy end
+            end
         end
         local known = knownDrops(b)
         local before = if spare > 0 then carried(b) else nil

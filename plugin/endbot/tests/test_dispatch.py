@@ -1,7 +1,9 @@
 import queue
 import threading
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from endbot_core.command_runner import AsyncCommandRunner
 from endbot_core.commands import CommandResult, reply, strip_colors
@@ -791,6 +793,25 @@ class LoggerSinkTests(unittest.TestCase):
         logger = FakeLogger()
         LoggerSink(logger).write("debug", "fallback")
         self.assertEqual(logger.calls, [("info", "fallback")])
+
+    def test_a_scripts_own_walk_end_stays_in_the_log(self):
+        player = Principal("player", name="Alex", xuid="1", player_id="p")
+        for source, job, told in ((replace(player, kind="run", run_id="r"), "goto", False),
+                                  (replace(player, kind="run", run_id="r"), "destroy", True),
+                                  (replace(player, kind="job"), "goto", True)):
+            with self.subTest(kind=source.kind, job=job):
+                scheduled, sent, recorder = ScheduledCallbacks(), [], RecordingSink()
+                sender = SimpleNamespace(send_message=sent.append, send_error_message=sent.append)
+                bridge = ServerThreadBridge(scheduled.schedule)
+                self.addCleanup(bridge.close)
+                runner = AsyncCommandRunner(object(), bridge, lambda source, sender=sender: sender,
+                                            log_sink=recorder)
+                self.addCleanup(runner.close)
+                runner.publish(Event(source, "job.ended",
+                                     {"bot": "Alice", "job": job, "reason": reason("arrived")}))
+                scheduled.run_next()
+                self.assertEqual(len(recorder.calls), 1)
+                self.assertEqual(bool(sent), told)
 
     def test_runner_writes_the_same_event_and_audit_calls_a_recorder_receives(self):
         def run(sink):

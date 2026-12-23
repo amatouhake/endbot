@@ -751,9 +751,14 @@ local OPEN_PARTS = {"rail", "torch", "button", "lever", "pressure_plate", "sapli
 local NOT_FLOOR = {water = true, flowing_water = true, lava = true, flowing_lava = true, fire = true,
     soul_fire = true}
 
-local function typeAt(b, x, y, z)
+-- Each read is one operation, a noticeable wait. `seen` keeps the cells one search has read.
+local function typeAt(b, x, y, z, seen)
+    local key = x .. "," .. y .. "," .. z
+    if seen and seen[key] then return seen[key] end
     local r = b:block(x, y, z)
-    return if r.ok and r.data then bare(r.data.type) else nil
+    local name = if r.ok and r.data then bare(r.data.type) else nil
+    if seen then seen[key] = name end
+    return name
 end
 
 -- The walking terrain's passable names, minus water and the plants it treats as hazards.
@@ -769,9 +774,9 @@ end
 
 -- A conservative standable cell: solid floor, with room for feet and head. Unknown blocks are solid,
 -- so a name the small list does not know simply makes the pathfinder decide a fallback.
-local function standable(b, x, y, z)
-    if not openCell(typeAt(b, x, y, z)) or not openCell(typeAt(b, x, y + 1, z)) then return false end
-    local floor = typeAt(b, x, y - 1, z)
+local function standable(b, x, y, z, seen)
+    if not openCell(typeAt(b, x, y, z, seen)) or not openCell(typeAt(b, x, y + 1, z, seen)) then return false end
+    local floor = typeAt(b, x, y - 1, z, seen)
     return floor ~= nil and not openCell(floor) and not NOT_FLOOR[floor]
 end
 
@@ -825,7 +830,7 @@ end
 
 -- Lazily returns standable cells in reach of the block, approach side first. Laziness keeps an
 -- ordinary successful walk to three block reads; further cells are examined only after no_path.
-local function walkSpotter(b, block)
+local function walkSpotter(b, block, seen)
     local first, position = 0, nil
     local s = b:status()
     if s.ok and s.data and s.data.position then
@@ -849,7 +854,7 @@ local function walkSpotter(b, block)
             checked += 1
             for _, dy in levels do
                 local x, y, z = block.x + side[1], block.y + dy, block.z + side[2]
-                if standable(b, x, y, z) then
+                if standable(b, x, y, z, seen) then
                     returned = true
                     return {x, y, z}
                 end
@@ -877,16 +882,24 @@ local function tryWalk(b, spot)
     return true
 end
 
-local function walkNear(b, block)
+-- `search` is shared by the blocks of one search, which are often one tree: the cells read (`seen`) and
+-- those no path led to (`failed`), so that they are not each read and tried again.
+local function walkNear(b, block, search)
     local problem = "no standable cell"
-    local nextSpot = walkSpotter(b, block)
+    local nextSpot = walkSpotter(b, block, search.seen)
     for _ = 1, WALK_ATTEMPTS do
         local spot = nextSpot()
         if spot == nil then break end
-        local ok, why, path = tryWalk(b, spot)
-        if ok then return true end
-        if not path then return false, why, false end
-        problem = why
+        local key = table.concat(spot, ",")
+        if search.failed[key] then
+            problem = "no_path"
+        else
+            local ok, why, path = tryWalk(b, spot)
+            if ok then return true end
+            if not path then return false, why, false end
+            if why == "no_path" then search.failed[key] = true end
+            problem = why
+        end
     end
     return false, problem, true
 end
@@ -915,6 +928,7 @@ end
 local function nearVisible(b, names, label, skipped)
     local what = bare(label or (if type(names) == "table" then names[1] else names))
     local problem, walked, moved = nil, nil, false
+    local search = {seen = {}, failed = {}}
     while true do
         local rows, why = visibleRows(b, names)
         if rows == nil then return nil, why end
@@ -932,11 +946,12 @@ local function nearVisible(b, names, label, skipped)
             return false, "no visible " .. what .. " could be reached"
                 .. (if problem then " (" .. problem .. ")" else "")
         else
-            local ok, walkWhy, path = walkNear(b, choice)
+            local ok, walkWhy, path = walkNear(b, choice, search)
             local key = mineKey(choice)
             if ok then
                 walked = key
                 moved = true
+                search.failed = {}  -- a path may lead there from the new place
             elseif not path then
                 return nil, walkWhy
             else

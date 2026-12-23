@@ -17,6 +17,7 @@ MAX_CONTEXT_TYPES = 64
 MAX_MODEL_TEXT = 200
 MAX_STEPS = 16
 TYPE_NAME = re.compile(r"^[A-Za-z0-9_:]+$")
+NOTE_STEP = re.compile(r"[\"']?note[\"']?\s*:(.*)", re.IGNORECASE | re.DOTALL)
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 PROMPT = """You plan actions for a Minecraft Bedrock Bot. A player typed one request in chat (English,
@@ -159,6 +160,11 @@ def parse_answer(text: str) -> Answer:
         note = document.get("note", "")
         if not isinstance(note, str):
             raise BadAnswer("note must be a string")
+        # A small model sometimes writes the note as the last step. No skill is called note, so it is unambiguous.
+        misplaced = NOTE_STEP.fullmatch(steps[-1].strip()) if len(steps) > 1 else None
+        if misplaced:
+            steps = steps[:-1]
+            note = note or misplaced[1].strip().strip("\"'").strip()
         return Answer(tuple(steps), note)
     if keys == {"refuse"} and isinstance(document["refuse"], str) and document["refuse"].strip():
         return Answer(refuse=document["refuse"])

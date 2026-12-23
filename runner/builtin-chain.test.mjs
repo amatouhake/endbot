@@ -1459,6 +1459,50 @@ test('mine skips a block it cannot walk to and tries the next visible one', asyn
   assert.equal(ops(fake.calls).filter(call => call[0] === 'destroy').length, 2);
 });
 
+test('mine does not walk again to a cell no path led to for another block of the same tree', async () => {
+  const log = y => ({ x: 8, y, z: 0, distance: 8 + (y - 64) / 10, reachable: false });
+  const other = { x: 10, y: 64, z: 2, distance: 10, reachable: false };
+  const fake = fakeBot({
+    visibleBlocks: [log(64), log(65), log(66), other],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    onGoto(params) {
+      if (params.z === 0) return 'no_path';
+      if (params.x === other.x - 1 && params.z === other.z - 1) other.reachable = true;
+      return null;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  const walks = ops(fake.calls).filter(call => call[0] === 'goto').map(call => JSON.stringify(call[1]));
+  assert.equal(new Set(walks).size, walks.length, walks.join(' '));
+  const reads = ops(fake.calls).filter(call => call[0] === 'block').map(call => JSON.stringify(call[1]));
+  assert.equal(new Set(reads).size, reads.length, 'a cell is read once in one search');
+  assert.equal(walks.at(-1), JSON.stringify({ x: 9, y: 64, z: 1 }));
+});
+
+test('mine tries a cell without a path again once it has walked somewhere else', async () => {
+  const low = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
+  const high = { x: 8, y: 65, z: 0, distance: 8.1, reachable: false };
+  let walked = false;
+  const fake = fakeBot({
+    visibleBlocks: [low, high],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    onGoto(params) {
+      if (params.x === 7 && !walked) return 'no_path';
+      if (params.x === 7) high.reachable = true;
+      walked = true;  // the next cell is reached, but the block is not in reach from it
+      return null;
+    },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
+  const end = await run.done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(ops(fake.calls).filter(call => call[0] === 'goto').map(call => call[1].x), [7, 6, 7]);
+});
+
 test('mine steps back from a hazard-adjacent cell when no_path', async () => {
   const block = { x: 8, y: 64, z: 0, distance: 8, reachable: false };
   let failAdjacent = false;

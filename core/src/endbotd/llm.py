@@ -34,6 +34,8 @@ RESPONSE_SCHEMA = {
         "refuse": {"type": "STRING"},
         "ask": {"type": "STRING"},
     },
+    # The prompt's order. Without it the model left the note out or wrote it as one more step.
+    "propertyOrdering": ["steps", "note", "refuse", "ask"],
 }
 
 

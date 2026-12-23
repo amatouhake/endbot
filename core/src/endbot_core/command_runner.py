@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
 from endbot_core.commands import ERROR, WARNING, CommandResult, reply, strip_colors
-from endbot_core.events import Event, EventLogSink, render
+from endbot_core.events import Event, EventLogSink, log_only, render
 from endbot_core.i18n import tr
 from endbot_core.menu_views import menu_view
 from endbot_core.principal import Principal
@@ -160,6 +160,8 @@ class AsyncCommandRunner:
                     self._log_sink.write(event.level, strip_colors(line))
                 if source.player_id is None:
                     return  # The console already shows the log entry.
+            if log_only(event):
+                return
             # A controller who has logged off still gets the console log entry.
             sender = self._resolve_sender(source)
             for line in render(event, "chat"):

@@ -79,6 +79,17 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(parse_answer('{"refuse":"no"}').refuse, "no")
         self.assertEqual(parse_answer('{"ask":"which one?"}').ask, "which one?")
 
+    def test_a_note_written_as_the_last_step_is_read_as_the_note(self) -> None:
+        for step in ('note: \\"渡します。\\"', "note: 渡します。", '\\"note\\": \\"渡します。\\"', "Note:渡します。"):
+            with self.subTest(step=step):
+                answer = parse_answer('{"steps":["mine dirt 6","give dirt 6","' + step + '"]}')
+                self.assertEqual(answer.steps, ("mine dirt 6", "give dirt 6"))
+                self.assertEqual(answer.note, "渡します。")
+        self.assertEqual(parse_answer('{"steps":["come","note: b"],"note":"a"}').note, "a")
+        # Only as the last of several steps: anything else is left for the planner to refuse.
+        self.assertEqual(parse_answer('{"steps":["note: a"]}').steps, ("note: a",))
+        self.assertEqual(parse_answer('{"steps":["note: a","come"]}').steps, ("note: a", "come"))
+
     def test_steps_may_omit_the_note_and_are_limited_to_16_non_empty_strings(self) -> None:
         self.assertEqual(parse_answer('{"steps":["come"]}').note, "")
         parse_answer('{"steps":[' + ",".join('"come"' for _ in range(16)) + "]}")

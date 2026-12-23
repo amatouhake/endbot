@@ -1190,6 +1190,12 @@ class _Planner:
             raise _SimulationProblem(f"{block} is not visible nearby")
         if placed and (step.count or 1) > placed:
             raise _SimulationProblem(f"only {placed} {block} would be there at that point")
+        if placed and step.condition:
+            # `until night` at night mines nothing, so whether the block comes back is not known.
+            raise _SimulationProblem(f"mining a placed {block} needs a count, not a condition")
+        if placed and block in state.hearths:
+            # A burning furnace is another block (lit_furnace), and it burns on after the last item.
+            raise _SimulationProblem(f"the placed {block} may still be burning at that point")
         entry = BLOCKS.get(_qualified(block))
         if entry is not None and entry[2] is not None:
             tools = HARVEST[entry[2]]
@@ -1202,11 +1208,9 @@ class _Planner:
             gained = count * each
             self._add(state, item, gained, upper_count=MAX_MAIN_ITEMS if step.condition else gained)
         if placed:
-            left = 0 if step.condition else placed - count
-            state.placed[block] = left
-            if not left:
-                state.stored.pop(block, None)
-                state.hearths.pop(block, None)
+            state.placed[block] = placed - count
+            # Which of several was mined is not known, so neither is what the ones left hold.
+            state.stored.pop(block, None)
         return state
 
     def _apply_craft(self, step: _Step, state: _State) -> _State:

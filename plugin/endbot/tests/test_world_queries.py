@@ -556,6 +556,21 @@ class SelectorTests(unittest.TestCase):
         self.assertNotIn("face", parse_command(["Alice", "interact", "1", "64", "2"]).parameters)
         self.assertEqual(parse_command(["Alice", "attack"]).operation, "action")
 
+    def test_mining_takes_a_block_beside_water_or_lava_last(self):
+        log = Block("minecraft:oak_log")
+        for liquid in ("water", "flowing_water", "lava"):
+            for side in ((1, 65, 3), (0, 64, 3), (0, 66, 3), (0, 65, 4)):
+                blocks = {(0, 65, 3): log, (-3, 65, 3): log, side: Block(f"minecraft:{liquid}")}
+                with self.subTest(liquid=liquid, side=side):
+                    there = world(blocks)
+                    target = (BOT["identityId"], "minecraft:oak_log", 6.0)
+                    self.assertEqual(there.reachable_block(*target), [0, 65, 3])
+                    self.assertEqual(there.reachable_block(*target, dry=True), [-3, 65, 3])
+                    self.assertEqual({(row["x"], row["besideLiquid"]) for row in there.find_blocks(
+                        BOT["identityId"], "minecraft:oak_log", 64)}, {(0, True), (-3, False)})
+        only = world({(0, 65, 3): log, (1, 65, 3): Block("minecraft:water")})
+        self.assertEqual(only.reachable_block(BOT["identityId"], "minecraft:oak_log", 6.0, dry=True), [0, 65, 3])
+
     def test_reachable_block_needs_line_of_sight_and_known_types(self):
         from endbot_core.i18n import LocalizedError
 

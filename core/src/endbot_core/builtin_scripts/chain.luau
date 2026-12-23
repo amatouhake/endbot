@@ -16,6 +16,7 @@ local MAX_STEPS, MAX_COUNT, MAX_INTERVAL = 16, 1000, 1200
 local MAX_JUMP_COUNT, MAX_WAIT_SECONDS, DAY_TICKS = 64, 600, 24000
 local MINE_BATCH, MINE_POLL = 4, 20
 local PICKUP_WAIT, PICKUP_WALKS, PICKUP_RADIUS = 15, 8, 10
+local DRY_WALKS = 3
 local PICKUP_CELLS = 2 -- cells tried for one drop before it is left
 local COME_WALK_TICKS = 3700 -- endbotd caps one goto walk at 3600 ticks
 local WAIT_SLICE = 200 -- ticks per job:wait, so a stop or a revoked grant is noticed between slices
@@ -932,19 +933,25 @@ end
 
 -- Finds a target the Bot can use now, or walks beside the nearest visible candidate. A candidate
 -- whose path fails, or that still is not in reach after the walk, is not tried again. A stopped
--- or replaced walk is an operator/runtime outcome and ends the step instead.
-local function nearVisible(b, names, label, skipped)
+-- or replaced walk is an operator/runtime outcome and ends the step instead. `dry` is about blocks beside
+-- water or lava, whose drops are lost: "first" walks to them last, "only" leaves them out and
+-- tries no more than DRY_WALKS walks.
+local function nearVisible(b, names, label, skipped, dry)
     local what = bare(label or (if type(names) == "table" then names[1] else names))
     local problem, walked, moved = nil, nil, false
-    local search = {seen = {}, failed = {}}
+    local search, walks = {seen = {}, failed = {}}, 0
     while true do
         local rows, why = visibleRows(b, names)
         if rows == nil then return nil, why end
         local choice = nil
         for _, block in rows do
+            if dry == "only" and block.besideLiquid then continue end
             if block.reachable then return true, nil, false, moved end
-            if choice == nil and not skipped[mineKey(block)] then choice = block end
+            if not skipped[mineKey(block)] and (choice == nil
+                or (dry and choice.besideLiquid and not block.besideLiquid)) then choice = block end
         end
+        if dry == "only" and walks >= DRY_WALKS then return false, nil, false, moved end
+        walks += 1
         if walked ~= nil then
             skipped[walked] = true
             problem = "walking did not bring it into reach"
@@ -1191,8 +1198,15 @@ end
 local function mineUnit(b, name, count, skipped, budget, trip)
     local left, got, spent, stalled = count, 0, 0, 0
     local spare = if count and trip.exact and dropsItself(name) then count else 0
-    local empty = 0
+    local empty, lost = 0, false
     while true do
+        if lost then
+            -- The drops did not arrive: go on at a block that is not beside water or lava, if there is one.
+            lost = false
+            local ready, problem, _, moved = nearVisible(b, name, name, table.clone(skipped), "only")
+            if ready == nil then return false, problem end
+            if moved then trip.home = nil end
+        end
         local known = knownDrops(b)
         local before = if spare > 0 then carried(b) else nil
         local ok, why, broken, elapsed, exhausted, refused = mineBatch(b, name, left, budget)
@@ -1215,6 +1229,7 @@ local function mineUnit(b, name, count, skipped, budget, trip)
                     local again = math.clamp(broken - gained, 0, spare)
                     spare -= again
                     left += again
+                    lost = again > 0
                 end
             end
             if left then
@@ -1228,7 +1243,7 @@ local function mineUnit(b, name, count, skipped, budget, trip)
         -- With a place to go back to, a block that cannot be reached from the last drop is only
         -- skipped for good once going back is ruled out: it may be in reach from there.
         local tried = if trip.home then table.clone(skipped) else skipped
-        local ready, problem, none, moved = nearVisible(b, name, name, tried)
+        local ready, problem, none, moved = nearVisible(b, name, name, tried, "first")
         if ready == nil then return false, problem end
         local returned = false
         if ready then

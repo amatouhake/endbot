@@ -643,7 +643,7 @@ class DispatchTests(unittest.TestCase):
                 return callback()
 
         class World:
-            def reachable_block(self, identity_id, block_type, reach, area=None):
+            def reachable_block(self, identity_id, block_type, reach, area=None, dry=False):
                 world_calls.append(("reachable_block", identity_id, block_type, reach))
                 return [1, 64, 2]
 

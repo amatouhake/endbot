@@ -350,6 +350,8 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - `mine` with a count also mines as many blocks again as did not arrive in the inventory, up to the count once more in
   all. It does not for leaves, glass, ice and sculk, when no drop was seen, or once nothing has arrived twice in a
   row. If blocks for this run out, the step still succeeds, because the count itself was mined.
+- `mine` leaves blocks beside water or lava for last, because their drops float away or burn. When drops did not
+  arrive, it goes on at a visible block away from them, if one of the nearest three can be walked to.
 - `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
   at night (13000-22999) ends at once without mining. `full` means all 36
   main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as
@@ -768,7 +770,7 @@ World queries read BDS and count as operations toward the rate limit.
 | --- | --- |
 | `bot:target()` | `kind` (`"block"`, `"entity"` or nil), `distance`, and `block = {x, y, z, face, type}` or `entity = {runtimeId, type}`: the nearer hit within 6 blocks of the Bot's eyes, ignoring players |
 | `bot:block(x, y, z)` | `{x, y, z, type, states, reachable}`, plus `reachCode` and, for `blocked`, `obstruction` when not reachable; `"~"`/`"~-1"` strings are relative to the Bot; any loaded position |
-| `bot:blocks("oak_log", {limit=10})` | `{type, radius, blocks}`; `blocks` lists `{x, y, z, distance, reachable}` nearest the Bot first, only blocks a player could see (no x-ray, see below), within a sphere of 8 around the Bot; limit 1-64 |
+| `bot:blocks("oak_log", {limit=10})` | `{type, radius, blocks}`; `blocks` lists `{x, y, z, distance, reachable, besideLiquid}` (`besideLiquid`: water or lava touches it, so its drop may be lost) nearest the Bot first, only blocks a player could see (no x-ray, see below), within a sphere of 8 around the Bot; limit 1-64 |
 | `bot:blocks("oak_log", {area=area.sphere(5, x, y, z)})` | `{type, area, blocks}`: the same query narrowed to an [area](#areas), for example around a treetop; never past 16 blocks from the Bot |
 
 `blocks(type, x, y, z)` and `{radius = r}` were removed; calling them fails with a message naming

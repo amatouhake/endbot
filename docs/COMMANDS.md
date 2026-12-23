@@ -1028,7 +1028,8 @@ after a restart, end a revoked player's leftover inputs with `stop`.
 Block types:
 
 - `destroy oak_log count 10` (or `continuous`/`for`) is a continuous mining loop: it turns to the nearest visible
-  block of that type for each block and waits while none is in reach. It never walks.
+  block of that type for each block and waits while none is in reach. Blocks that touch water or lava come last,
+  because their drops are easily lost. It never walks.
 - Unknown block types are reported as such, and `destroy @…` points to `attack`.
 
 In Luau: `bot:interact("@cow")`, `bot:interact("chest")`, `bot:destroy("oak_log")`, `bot:attack("@zombie")`,

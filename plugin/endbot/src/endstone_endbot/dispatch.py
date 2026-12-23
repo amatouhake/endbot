@@ -135,10 +135,11 @@ class ServerThreadWorld:
     def block_info(self, identity_id, coordinates):
         return self._bridge.call(lambda: self._world.block_info(identity_id, coordinates))
 
-    def reachable_block(self, identity_id, block_type, reach, area=None, container=False):
-        if container:
+    def reachable_block(self, identity_id, block_type, reach, area=None, container=False, dry=False):
+        extra = {**({"container": True} if container else {}), **({"dry": True} if dry else {})}
+        if extra:
             return self._bridge.call(
-                lambda: self._world.reachable_block(identity_id, block_type, reach, area, container=True))
+                lambda: self._world.reachable_block(identity_id, block_type, reach, area, **extra))
         return self._bridge.call(lambda: self._world.reachable_block(identity_id, block_type, reach, area))
 
     def find_blocks(self, identity_id, block_type, limit, area=None):

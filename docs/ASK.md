@@ -80,6 +80,8 @@ barrel, `walk` for up to 600 seconds or forever, and `mine … until night|morni
 ([SCRIPTING.md](SCRIPTING.md)). For anything that has to be crafted or smelted the model writes one `make <item>`
 step, and Endbot works out the rest from the server's own recipes and the Bot's inventory and surroundings:
 gathering wood or ore (never by breaking a placed furnace, chest or other crafted block), crafting the table, sticks and other parts, fuel, smelting, waiting and collecting.
+When a crafting table or furnace is needed and none is in sight, the plan makes one and puts it down first
+(`place`). A plan of several steps is always shown for confirmation, so you see that step before anything is placed.
 Requests to give, drop or store everything stay as one step. The planner treats the main inventory as empty
 afterward, while `chain` decides at run time which item types are in the Bot's 36 main slots; armor and the offhand
 never move.
@@ -90,7 +92,8 @@ than 16 steps) is sent back to the model once with the reason; if the corrected 
 is refused with that reason. Apart from the run-time-resolved `everything` moves, a plan that the check is unsure
 about is refused rather than run.
 
-`llm` mode cannot place or build blocks, go to coordinates or named places, react to later events ("when you are
+`llm` mode can put down only a crafting table, furnace, chest or barrel, where the Bot finds room. It cannot place
+other blocks, build, go to coordinates or named places, react to later events ("when you are
 hungry"), affect the server or other players, or create items from nothing. The model refuses such requests or
 asks one question back, as a chat line in the player's language.
 

@@ -41,6 +41,7 @@ local ALIASES = {
     craft = "craft", ["作って"] = "craft", ["クラフト"] = "craft",
     put = "put", ["入れて"] = "put", ["しまって"] = "put",
     take = "take", ["取って"] = "take",
+    place = "place", ["置いて"] = "place", ["設置して"] = "place",
 }
 local lower = string.lower
 -- Names the item-moving skills treat as something other than one item type; none empties slots or armor.
@@ -48,6 +49,7 @@ local NOT_ITEMS = {all = true, stack = true, offhand = true, head = true, chest 
     everything = true}
 local EVERYTHING_WORDS = {everything = true, ["全部"] = true}
 local FURNACE_KINDS = {furnace = true, blast_furnace = true, smoker = true}
+local PLACEABLE = {crafting_table = true, furnace = true, chest = true, barrel = true}
 local FURNACE_SLOTS = {input = "1", fuel = "2", output = "3"}
 local FOODS = " bread cooked_beef cooked_porkchop cooked_chicken cooked_mutton cooked_rabbit cooked_cod"
     .. " cooked_salmon apple golden_apple enchanted_golden_apple carrot golden_carrot baked_potato cookie"
@@ -101,7 +103,7 @@ local function parseStep(text)
     local skill = ALIASES[lower(w[1])]
     if skill == nil then
         return nil, "unknown skill " .. w[1] .. " (stop, come, tp, hit, mine, give, look, jump, walk, hold,"
-            .. " drop, eat, wait, smelt, collect, craft, put, take)"
+            .. " drop, eat, wait, smelt, collect, craft, put, take, place)"
     end
     local rest = table.move(w, 2, #w, 1, {})
     if skill == "stop" or skill == "come" or skill == "tp" or skill == "look" or skill == "eat" then
@@ -149,6 +151,12 @@ local function parseStep(text)
         if not typeName(rest[1]) then return nil, "hold needs an item type" end
         if rest[2] ~= nil then return nil, "hold <item>" end
         return {skill = "hold", name = qualified(rest[1])}
+    elseif skill == "place" then
+        local kind = rest[1] and bare(rest[1])
+        if not PLACEABLE[kind or ""] or rest[2] ~= nil then
+            return nil, "place <crafting_table|furnace|chest|barrel>"
+        end
+        return {skill = "place", name = qualified(kind)}
     elseif skill == "wait" then
         if rest[1] == nil then return nil, "wait needs seconds or morning, noon, evening or night" end
         local word = lower(rest[1])
@@ -1211,6 +1219,83 @@ function skills.mine(b, step)
             if waited > DAY_TICKS + WAIT_SLICE then return false, "the time of day is not passing" end
         end
     end
+end
+
+-- Blocks a right-click uses, so nothing can be placed by clicking them.
+local USED_PARTS = {"chest", "table", "furnace", "smoker", "barrel", "door", "bed", "gate", "anvil", "shulker",
+    "hopper", "dispenser", "dropper", "crafter", "lectern", "loom", "cutter", "composter", "campfire", "cauldron",
+    "beacon", "jukebox", "noteblock", "grindstone", "pot", "cake", "brewing", "command", "frame", "repeater",
+    "comparator", "daylight", "respawn", "bell", "vault",
+    "dragon_egg"}
+local PLACE_CELLS = {}
+for dx = -2, 2 do
+    for dz = -2, 2 do
+        if dx ~= 0 or dz ~= 0 then table.insert(PLACE_CELLS, {dx, dz}) end
+    end
+end
+-- Two blocks away first: beside the Bot, its own body can be in the way.
+table.sort(PLACE_CELLS, function(a, c)
+    local function score(cell) return math.abs(cell[1] * cell[1] + cell[2] * cell[2] - 4) end
+    local as, cs = score(a), score(c)
+    if as ~= cs then return as < cs end
+    if a[1] ~= c[1] then return a[1] < c[1] end
+    return a[2] < c[2]
+end)
+local PLACE_ATTEMPTS = 6
+local TARGET_REFUSED = {not_a_target = true, out_of_reach = true, blocked = true}
+
+-- A cell that is free, with a floor that a click does not use and room above to open a lid. A chest is
+-- kept away from other chests: beside one it would become half of a double chest.
+local function placeable(b, name, x, y, z, seen)
+    local cell = typeAt(b, x, y, z, seen)
+    if cell ~= "air" and cell ~= "cave_air" and cell ~= "short_grass" then return false end
+    if not openCell(typeAt(b, x, y + 1, z, seen)) then return false end
+    local floor = typeAt(b, x, y - 1, z, seen)
+    if floor == nil or openCell(floor) or NOT_FLOOR[floor] then return false end
+    if floor ~= "bedrock" then
+        for _, part in USED_PARTS do
+            if string.find(floor, part, 1, true) then return false end
+        end
+    end
+    if name == "chest" then
+        for _, side in {{1, 0}, {-1, 0}, {0, 1}, {0, -1}} do
+            if typeAt(b, x + side[1], y, z + side[2], seen) == name then return false end
+        end
+    end
+    return true
+end
+
+function skills.place(b, step)
+    local s = b:status()
+    if not s.ok then return false, s.reason end
+    local at = s.data and s.data.position
+    if at == nil then return false, "the Bot's position is not known" end
+    local held = b:hold(step.name)
+    if not held.ok then return false, held.reason end
+    local name, seen, tried, problem = bare(step.name), {}, 0, nil
+    local x, y, z = math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)
+    for _, dy in {0, -1, 1} do
+        for _, side in PLACE_CELLS do
+            local cx, cy, cz = x + side[1], y + dy, z + side[2]
+            if placeable(b, name, cx, cy, cz, seen) then
+                tried += 1
+                local r = b:interact(cx, cy - 1, cz, {face = "up"})
+                if r.ok then
+                    for _ = 1, 4 do
+                        wait(5)
+                        if typeAt(b, cx, cy, cz) == name then return true end
+                    end
+                    problem = "the server did not accept it there"
+                elseif TARGET_REFUSED[r.code] then
+                    problem = r.reason
+                else
+                    return false, r.reason
+                end
+                if tried >= PLACE_ATTEMPTS then return false, "could not place " .. name .. " (" .. problem .. ")" end
+            end
+        end
+    end
+    return false, "no free place for " .. name .. " beside the Bot" .. (if problem then " (" .. problem .. ")" else "")
 end
 
 function skills.give(b, step)

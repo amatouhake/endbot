@@ -39,6 +39,7 @@ DIRECTIONS = {"forward": "forward", "back": "back", "left": "left", "right": "ri
               "前": "forward", "後ろ": "back", "左": "left", "右": "right"}
 FURNACE_KINDS = frozenset({"furnace", "blast_furnace", "smoker"})
 CONTAINER_KINDS = frozenset({"chest", "barrel"})
+PLACEABLE = frozenset({"crafting_table", "furnace", "chest", "barrel"})
 # Blocks `make` may mine although a recipe also gives them, because they generate in the ground. Any other
 # craftable block in sight (a furnace, a chest, planks) was placed by someone: `make` never breaks it.
 NATURAL_CRAFTABLE = frozenset({
@@ -70,6 +71,7 @@ ALIASES = {
     "craft": "craft", "作って": "craft", "クラフト": "craft",
     "put": "put", "入れて": "put", "しまって": "put",
     "take": "take", "取って": "take",
+    "place": "place", "置いて": "place", "設置して": "place",
 }
 
 FOODS = frozenset({
@@ -303,7 +305,7 @@ class _Step:
             if self.explicit_kind:
                 parts.extend(("from", self.kind or "furnace"))
             return " ".join(parts)
-        if self.skill == "hold":
+        if self.skill in {"hold", "place"}:
             parts.append(self.name or "")
             return " ".join(parts)
         if self.skill in {"mine", "give", "drop", "craft", "smelt", "put", "take"}:
@@ -363,6 +365,9 @@ class _State:
     # to tell whether an everything move certainly has nothing; planner choices still use upper.
     everything_upper: dict[str, int] = field(default_factory=dict)
     upper_total: int = 0
+    placed: dict[str, int] = field(default_factory=dict)  # stations the plan has put down and not mined again
+    # The most each item can be in the containers of a kind, for kinds of which the plan placed every one.
+    stored: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def copy(self) -> _State:
         return _State(
@@ -370,7 +375,8 @@ class _State:
             claimed=set(self.claimed), upper=dict(self.upper),
             components=dict(self.components), component_mass=dict(self.component_mass),
             consumption=dict(self.consumption), everything_upper=dict(self.everything_upper),
-            upper_total=self.upper_total,
+            upper_total=self.upper_total, placed=dict(self.placed),
+            stored={kind: dict(items) for kind, items in self.stored.items()},
         )
 
     def available(self, item: str) -> int:
@@ -539,6 +545,11 @@ def _parse_step(text: str, index: int) -> _Step:
                 raise _parse_problem(index, text, f"collect: unknown furnace kind {rest[1]}")
             explicit = True
         return _Step("collect", text, kind=kind, explicit_kind=explicit)
+
+    if skill == "place":
+        if len(rest) != 1 or _canon(rest[0]) not in PLACEABLE:
+            raise _parse_problem(index, text, "place <crafting_table|furnace|chest|barrel>")
+        return _Step("place", text, name=_canon(rest[0]))
 
     if skill not in {"mine", "give", "drop", "craft", "put", "take"}:
         raise _parse_problem(index, text, f"unknown skill {words[0]}")
@@ -789,8 +800,38 @@ class _Planner:
             position = end
         return plan
 
+    def _has(self, state: _State, station: str) -> bool:
+        """Whether a station is there to use: in sight, or put down by an earlier step."""
+        return station in self.reachable or state.placed.get(station, 0) > 0
+
     def _expand_make_group(self, group: list[_Step], first_index: int,
                            state: _State) -> tuple[list[_Step], _State]:
+        """Expand neighbouring ``make`` steps; when that cannot work, with a table or furnace placed first."""
+        try:
+            return self._expand_makes(group, first_index, state)
+        except PlanProblem as error:
+            problem = error
+        for stations in (("crafting_table",), ("furnace",), ("crafting_table", "furnace")):
+            if any(self._has(state, station) for station in stations):
+                continue
+            steps: list[_Step] = []
+            current = state
+            try:
+                for station in stations:
+                    text = f"place {station}"
+                    made, current = self._expand_makes([_Step("make", text, name=station, count=1)],
+                                                       first_index, current)
+                    place = _Step("place", text, name=station)
+                    steps.extend((*made, place))
+                    current = self._apply_checked(place, current, first_index)
+                made, current = self._expand_makes(group, first_index, current)
+            except PlanProblem:
+                continue
+            return [*steps, *made], current
+        raise problem
+
+    def _expand_makes(self, group: list[_Step], first_index: int,
+                      state: _State) -> tuple[list[_Step], _State]:
         best, best_state = self._run_make_group(group, first_index, state, {})
         best_needs = self._consumption_needs(best, state)
         boost = best_needs
@@ -1077,6 +1118,10 @@ class _Planner:
             if state.inventory.get(step.name or "", 0) <= 0:
                 raise _SimulationProblem(f"the Bot would have 0 {step.name} at that point")
             return state
+        if skill == "place":
+            self._consume(state, step.name or "", 1)
+            state.placed[step.name or ""] = state.placed.get(step.name or "", 0) + 1
+            return state
         if skill == "eat":
             foods = tuple(item for item in sorted(state.upper) if item in FOODS and state.upper[item] > 0)
             if not foods or self._guaranteed_items(state, foods) < 1:
@@ -1095,33 +1140,62 @@ class _Planner:
             if step.everything:
                 if state.upper_total <= 0:
                     raise _SimulationProblem(f"the Bot has nothing to {skill}")
-                if skill == "put" and (step.kind or "chest") not in self.reachable:
+                if skill == "put" and not self._has(state, step.kind or "chest"):
                     raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
+                if skill == "put":
+                    for item, possible in state.everything_upper.items():
+                        self._store(state, step.kind or "chest", item, possible)
                 self._empty_main_inventory(state)
                 return state
             item = step.name or ""
             count = state.inventory.get(item, 0) if step.all else step.count or 1
             if count <= 0 or state.inventory.get(item, 0) < count:
                 raise _SimulationProblem(f"the Bot would have {state.inventory.get(item, 0)} {item} at that point")
-            if skill == "put" and (step.kind or "chest") not in self.reachable:
+            if skill == "put" and not self._has(state, step.kind or "chest"):
                 raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
+            if skill == "put":
+                possible = state.everything_upper.get(item, 0) if step.all else count
+                self._store(state, step.kind or "chest", item, possible)
             if step.all:
                 self._move_all(state, item)
             else:
                 self._consume(state, item, count)
             return state
         if skill == "take":
-            if (step.kind or "chest") not in self.reachable:
+            if not self._has(state, step.kind or "chest"):
                 raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
             count = 1 if step.all else step.count or 1
-            self._add(state, step.name or "", count, upper_count=MAX_MAIN_ITEMS if step.all else count)
+            possible = MAX_MAIN_ITEMS
+            if (step.kind or "chest") not in self.reachable:
+                inside = state.stored.get(step.kind or "chest", {})
+                possible = inside.get(step.name or "", 0)
+                if possible < count:
+                    raise _SimulationProblem(
+                        f"the placed {step.kind or 'chest'} would hold {possible} {step.name} at that point")
+                inside[step.name or ""] = possible - count
+            self._add(state, step.name or "", count, upper_count=possible if step.all else count)
             return state
         raise _SimulationProblem(f"unknown skill {skill}")
 
+    def _store(self, state: _State, kind: str, item: str, possible: int) -> None:
+        """Note what went into a container the plan placed; what is in one that was there is not known."""
+        if kind not in self.reachable:
+            inside = state.stored.setdefault(kind, {})
+            inside[item] = inside.get(item, 0) + possible
+
     def _apply_mine(self, step: _Step, state: _State) -> _State:
         block = step.name or ""
-        if block not in self.visible:
+        placed = 0 if block in self.visible else state.placed.get(block, 0)
+        if block not in self.visible and not placed:
             raise _SimulationProblem(f"{block} is not visible nearby")
+        if placed and (step.count or 1) > placed:
+            raise _SimulationProblem(f"only {placed} {block} would be there at that point")
+        if placed and step.condition:
+            # `until night` at night mines nothing, so whether the block comes back is not known.
+            raise _SimulationProblem(f"mining a placed {block} needs a count, not a condition")
+        if placed and block in state.hearths:
+            # A burning furnace is another block (lit_furnace), and it burns on after the last item.
+            raise _SimulationProblem(f"the placed {block} may still be burning at that point")
         entry = BLOCKS.get(_qualified(block))
         if entry is not None and entry[2] is not None:
             tools = HARVEST[entry[2]]
@@ -1133,6 +1207,10 @@ class _Planner:
             item, each = drop
             gained = count * each
             self._add(state, item, gained, upper_count=MAX_MAIN_ITEMS if step.condition else gained)
+        if placed:
+            state.placed[block] = placed - count
+            # Which of several was mined is not known, so neither is what the ones left hold.
+            state.stored.pop(block, None)
         return state
 
     def _apply_craft(self, step: _Step, state: _State) -> _State:
@@ -1143,10 +1221,10 @@ class _Planner:
             data = self.book(item)
             if not data.crafting:
                 raise _SimulationProblem(f"no crafting recipe makes {item}")
-            if all(recipe.table for recipe in data.crafting) and "crafting_table" not in self.reachable:
+            if all(recipe.table for recipe in data.crafting) and not self._has(state, "crafting_table"):
                 raise _SimulationProblem(f"{item} needs a crafting table")
             raise _SimulationProblem(f"the Bot does not have the ingredients for {item}")
-        if choice.table and "crafting_table" not in self.reachable:
+        if choice.table and not self._has(state, "crafting_table"):
             raise _SimulationProblem(f"{item} needs a crafting table")
         batches = math.ceil(count / choice.makes)
         recipes = self.book(item).crafting
@@ -1169,7 +1247,7 @@ class _Planner:
 
     def _apply_smelt(self, step: _Step, state: _State) -> _State:
         kind = step.kind or "furnace"
-        if kind not in self.reachable:
+        if not self._has(state, kind):
             raise _SimulationProblem(f"no {kind} is visible nearby")
         source = step.name or ""
         count = step.count or 1
@@ -1195,7 +1273,7 @@ class _Planner:
 
     def _apply_collect(self, step: _Step, state: _State) -> _State:
         kind = step.kind or "furnace"
-        if kind not in self.reachable:
+        if not self._has(state, kind):
             raise _SimulationProblem(f"no {kind} is visible nearby")
         hearth = state.hearths.get(kind, _Hearth())
         if hearth.output_count <= 0 or hearth.output is None:
@@ -1206,7 +1284,7 @@ class _Planner:
 
     def _choose_craft(self, item: str, count: int, state: _State) -> _CraftChoice | None:
         for recipe in self.book(item).crafting:
-            if recipe.table and "crafting_table" not in self.reachable:
+            if recipe.table and not self._has(state, "crafting_table"):
                 continue
             batches = math.ceil(count / recipe.makes)
             if self._can_use_recipe(recipe, batches, state):
@@ -1287,7 +1365,7 @@ class _Planner:
         failures: list[_NoWay] = []
         data = self.book(item)
         for recipe in data.crafting:
-            if recipe.table and "crafting_table" not in self.reachable:
+            if recipe.table and not self._has(state, "crafting_table"):
                 continue
             try:
                 outcome = self._plan_craft(item, recipe, missing, state, (*path, item), depth)
@@ -1298,7 +1376,7 @@ class _Planner:
                 key = (len(outcome.steps), 0, outcome.preference, recipe.index)
                 candidates.append((key, outcome))
         for recipe in data.smelting:
-            if recipe.block not in self.reachable:
+            if not self._has(state, recipe.block):
                 continue
             try:
                 outcome = self._plan_smelt(item, recipe, missing, state, (*path, item), depth)
@@ -1320,10 +1398,10 @@ class _Planner:
                 candidates.append((key, outcome))
         if candidates:
             return min(candidates, key=lambda entry: entry[0])[1]
-        if data.crafting and all(recipe.table for recipe in data.crafting) and "crafting_table" not in self.reachable:
+        if data.crafting and all(recipe.table for recipe in data.crafting) and not self._has(state, "crafting_table"):
             raise _NoWay(item, f"{item} needs a crafting table")
         smelt_blocks = sorted({recipe.block for recipe in data.smelting})
-        if smelt_blocks and not any(block in self.reachable for block in smelt_blocks):
+        if smelt_blocks and not any(self._has(state, block) for block in smelt_blocks):
             raise _NoWay(item, f"{item} needs a visible {' or '.join(smelt_blocks)}")
         if failures:
             raise failures[0]
@@ -1456,7 +1534,7 @@ class _Planner:
         if state.available(item) > 0 or self._visible_drop(item, state):
             return True
         for recipe in self.book(item).crafting:
-            if recipe.table and "crafting_table" not in self.reachable:
+            if recipe.table and not self._has(state, "crafting_table"):
                 continue
             if all(self._ingredient_supported(ingredient, state) for ingredient in recipe.ingredients):
                 return True

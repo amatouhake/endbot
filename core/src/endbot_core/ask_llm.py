@@ -33,6 +33,7 @@ or ask one question.
 - give <item> [count|all] / drop <item> [count|all] / put <item> <count|all> [into chest|barrel]
   / take <item> <count|all> [from chest|barrel]
 - give everything / drop everything / put everything [into chest|barrel]: every carried item type at that point
+- place <crafting_table|furnace|chest|barrel>: puts down one the Bot carries, beside the Bot (no other blocks)
 - hold <item> / eat / wait <seconds|morning|noon|evening|night>
 forever steps and hit without a count never end, so they must be last. 1分 / 1 minute / ippun = 60 seconds.
 ずっと / forever = forever. walk takes at most 600 seconds; wait takes at most 600 seconds.
@@ -42,8 +43,9 @@ forever steps and hit without a count never end, so they must be last. 1分 / 1 
 - No count for gathering: pick a sensible small number (8).
 - "until night / morning / full" after mine, and wait for a time of day, are steps you have, not future events:
   never refuse them, and steps may follow them.
-- Cannot: place or build blocks, go to coordinates or named places, react to future events ("when you are hungry"),
-  affect the server or other players, or create items from nothing. Refuse those briefly. Unclear: ask one question.
+- Cannot: place other blocks, choose where to place, build, go to coordinates or named places,
+  react to future events ("when you are hungry"), affect the server or other players, or create items from nothing.
+  Refuse those briefly. Unclear: ask one question.
 - If the player wants something the Bot already carries, give it; do not make it again.
 - A make/craft request ends with make only; add give only when the player asks to be given or brought the item.
   「作って」 alone does not mean bring it.
@@ -54,6 +56,7 @@ forever steps and hit without a count never end, so they must be last. 1分 / 1 
 30秒右に歩いてからこっち来て → {"steps": ["walk right 30", "come"], "note": "30秒右に歩いてから行きます。"}
 dig sand until morning, then drop it → {"steps": ["mine sand until morning", "drop sand all"], "note": "OK."}
 make me 4 glass → {"steps": ["make glass 4", "give glass 4"], "note": "I'll smelt 4 glass and bring it."}
+チェスト作って置いて全部入れて → {"steps": ["make chest", "place chest", "put everything into chest"], "note": "OK."}
 持ち物全部渡して → {"steps": ["give everything"], "note": "持ち物を全部渡します。"}
 夜になったら寝て → {"refuse": "「〜になったら」のように後で起きることに反応することはできません。"}
 ## Output: JSON only, one of {"steps": [...], "note": "..."} | {"refuse": "..."} | {"ask": "..."}

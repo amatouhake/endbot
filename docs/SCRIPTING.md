@@ -348,8 +348,8 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
   drop, the Bot mines up to two blocks right above it to get in, but only blocks of the type being mined (for `dirt`,
   the grass on top too).
 - `mine` with a count also mines as many blocks again as did not arrive in the inventory, up to the count once more in
-  all. It does not for leaves, for blocks that drop nothing, or once nothing has arrived twice in a row. If blocks for
-  this run out, the step still succeeds, because the count itself was mined.
+  all. It does not for leaves, glass, ice and sculk, when no drop was seen, or once nothing has arrived twice in a
+  row. If blocks for this run out, the step still succeeds, because the count itself was mined.
 - `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
   at night (13000-22999) ends at once without mining. `full` means all 36
   main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as

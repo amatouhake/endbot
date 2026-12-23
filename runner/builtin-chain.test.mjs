@@ -1644,7 +1644,9 @@ test('mine makes up for the blocks that did not arrive, at most the count once m
     assert.deepEqual(batches(fake.calls), expected);
   }
   for (const [steps, lost, drops] of [
-    ['mine glass 6', [6], () => []],           // drops nothing
+    ['mine dirt 6', [6], () => []],            // no drop was seen
+    ['mine glass 6', [6], seen],               // drops nothing: what is seen is something else
+    ['mine packed_ice 6', [6], seen],
     ['mine oak_leaves 6', [5], seen],          // drops something now and then
   ]) {
     const fake = fakeBot({ lost, drops });

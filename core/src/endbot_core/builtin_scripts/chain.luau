@@ -1178,11 +1178,19 @@ local function carried(b)
     return total
 end
 
+-- Whether each block of this type drops something: leaves do only now and then, and glass, ice and sculk do
+-- not without Silk Touch. An item that floats by must not pass for a drop of theirs.
+local function dropsItself(name)
+    for _, part in {"leaves", "glass", "ice$", "sculk"} do
+        if string.find(name, part) then return false end
+    end
+    return true
+end
+
 -- Mines one count across as many walks as it takes. `exhausted` means no visible block remains.
 local function mineUnit(b, name, count, skipped, budget, trip)
     local left, got, spent, stalled = count, 0, 0, 0
-    -- Leaves drop something only now and then.
-    local spare = if count and trip.exact and not string.find(name, "leaves", 1, true) then count else 0
+    local spare = if count and trip.exact and dropsItself(name) then count else 0
     local empty = 0
     while true do
         local known = knownDrops(b)

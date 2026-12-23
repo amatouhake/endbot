@@ -213,6 +213,24 @@ class PlaceTests(unittest.TestCase):
             ["place crafting_table", "mine crafting_table 2"], world, recipes))
         self.assertIn("crafting_table is not visible nearby", problem(["mine crafting_table"], world, recipes))
 
+    def test_what_mining_a_placed_block_leaves_unknown_is_not_counted_on(self):
+        world = experiment_world(reachable=frozenset(), visible_blocks=frozenset(), inventory={
+            "crafting_table": 1, "chest": 2, "apple": 2, "furnace": 1, "sand": 1, "coal": 1, "wooden_pickaxe": 1})
+        recipes = recipes_with(STATION_RECIPES)
+        # At night `until night` mines nothing.
+        self.assertIn("needs a count", problem(
+            ["place crafting_table", "mine crafting_table until night", "give crafting_table 1"], world, recipes))
+        # A furnace that still burns is a lit_furnace.
+        self.assertIn("may still be burning", problem(
+            ["place furnace", "smelt sand 1 in furnace", "wait 11", "collect from furnace", "mine furnace"], world, recipes))
+        unused = ["place furnace", "mine furnace", "give furnace 1"]
+        self.assertEqual(expand(unused, world, recipes), unused)
+        # The chest that was mined may be the one with the apples.
+        self.assertIn("would hold 0 apple", problem(
+            ["place chest", "put apple 2", "place chest", "mine chest", "take apple 2"], world, recipes))
+        again = ["place chest", "place chest", "mine chest", "put apple 2", "take apple 2"]
+        self.assertEqual(expand(again, world, recipes), again)
+
     def test_make_places_a_table_only_when_none_is_there(self):
         world = experiment_world(reachable=frozenset(), inventory={"oak_planks": 12})
         recipes = recipes_with(STATION_RECIPES)

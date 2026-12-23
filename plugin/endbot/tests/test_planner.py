@@ -183,6 +183,36 @@ class PlaceTests(unittest.TestCase):
         for text in ("place dirt", "place", "place chest 1"):
             self.assertIn("place <crafting_table|furnace|chest|barrel>", problem([text], world, recipes_with()))
 
+    def test_a_placed_container_holds_only_what_the_plan_put_in(self):
+        world = experiment_world(reachable=frozenset(), inventory={"chest": 2, "apple": 1, "dirt": 5})
+        for steps in (["place chest", "take apple 1"], ["place chest", "take apple all"],
+                      ["place chest", "put apple 1", "take apple 2"],
+                      ["place chest", "put apple 1", "take apple 1", "take apple 1"],
+                      ["place chest", "put dirt all", "take dirt 6"]):
+            with self.subTest(steps=steps):
+                self.assertIn("the placed chest would hold", problem(steps, world, recipes_with()))
+        for steps in (["place chest", "put apple 1", "take apple 1", "give apple 1"],
+                      ["place chest", "put everything", "take dirt 5", "give dirt 5"],
+                      ["place chest", "put dirt all", "place chest", "take dirt all"]):
+            with self.subTest(steps=steps):
+                self.assertEqual(expand(steps, world, recipes_with()), steps)
+        there = experiment_world(reachable=frozenset({"chest"}), inventory={"chest": 1})
+        self.assertEqual(expand(["place chest", "take apple 2"], there, recipes_with()),
+                         ["place chest", "take apple 2"])
+
+    def test_a_placed_station_can_be_mined_back_and_is_then_gone(self):
+        world = experiment_world(reachable=frozenset(), inventory={"oak_planks": 16, "crafting_table": 1})
+        recipes = recipes_with(STATION_RECIPES)
+        self.assertEqual(
+            expand(["place crafting_table", "make chest", "mine crafting_table", "give crafting_table"],
+                   world, recipes),
+            ["place crafting_table", "craft chest 1", "mine crafting_table", "give crafting_table"])
+        self.assertIn("needs a crafting table", problem(
+            ["place crafting_table", "mine crafting_table", "craft chest 1"], world, recipes))
+        self.assertIn("only 1 crafting_table", problem(
+            ["place crafting_table", "mine crafting_table 2"], world, recipes))
+        self.assertIn("crafting_table is not visible nearby", problem(["mine crafting_table"], world, recipes))
+
     def test_make_places_a_table_only_when_none_is_there(self):
         world = experiment_world(reachable=frozenset(), inventory={"oak_planks": 12})
         recipes = recipes_with(STATION_RECIPES)

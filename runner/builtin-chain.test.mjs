@@ -2021,6 +2021,7 @@ test('place skips a floor a click uses, a covered cell and a cell beside another
   const { fake, clicks } = placeWorld({ cells: {
     '-2,63,0': 'minecraft:crafting_table',
     '0,65,-2': 'minecraft:stone',
+    '0,63,2': 'minecraft:dragon_egg',
     '0,64,3': 'minecraft:chest',
   } });
   const end = await startRun(source, { bot: 'Alice', steps: 'place chest' }, fake.options).done;

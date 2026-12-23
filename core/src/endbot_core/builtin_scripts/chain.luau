@@ -1225,7 +1225,8 @@ end
 local USED_PARTS = {"chest", "table", "furnace", "smoker", "barrel", "door", "bed", "gate", "anvil", "shulker",
     "hopper", "dispenser", "dropper", "crafter", "lectern", "loom", "cutter", "composter", "campfire", "cauldron",
     "beacon", "jukebox", "noteblock", "grindstone", "pot", "cake", "brewing", "command", "frame", "repeater",
-    "comparator", "daylight", "respawn", "bell", "vault"}
+    "comparator", "daylight", "respawn", "bell", "vault",
+    "dragon_egg"}
 local PLACE_CELLS = {}
 for dx = -2, 2 do
     for dz = -2, 2 do

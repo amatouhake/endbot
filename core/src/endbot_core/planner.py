@@ -365,7 +365,9 @@ class _State:
     # to tell whether an everything move certainly has nothing; planner choices still use upper.
     everything_upper: dict[str, int] = field(default_factory=dict)
     upper_total: int = 0
-    placed: frozenset[str] = frozenset()  # stations the plan has put down so far
+    placed: dict[str, int] = field(default_factory=dict)  # stations the plan has put down and not mined again
+    # The most each item can be in the containers of a kind, for kinds of which the plan placed every one.
+    stored: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def copy(self) -> _State:
         return _State(
@@ -373,7 +375,8 @@ class _State:
             claimed=set(self.claimed), upper=dict(self.upper),
             components=dict(self.components), component_mass=dict(self.component_mass),
             consumption=dict(self.consumption), everything_upper=dict(self.everything_upper),
-            upper_total=self.upper_total, placed=self.placed,
+            upper_total=self.upper_total, placed=dict(self.placed),
+            stored={kind: dict(items) for kind, items in self.stored.items()},
         )
 
     def available(self, item: str) -> int:
@@ -799,7 +802,7 @@ class _Planner:
 
     def _has(self, state: _State, station: str) -> bool:
         """Whether a station is there to use: in sight, or put down by an earlier step."""
-        return station in self.reachable or station in state.placed
+        return station in self.reachable or state.placed.get(station, 0) > 0
 
     def _expand_make_group(self, group: list[_Step], first_index: int,
                            state: _State) -> tuple[list[_Step], _State]:
@@ -1117,7 +1120,7 @@ class _Planner:
             return state
         if skill == "place":
             self._consume(state, step.name or "", 1)
-            state.placed |= {step.name or ""}
+            state.placed[step.name or ""] = state.placed.get(step.name or "", 0) + 1
             return state
         if skill == "eat":
             foods = tuple(item for item in sorted(state.upper) if item in FOODS and state.upper[item] > 0)
@@ -1139,6 +1142,9 @@ class _Planner:
                     raise _SimulationProblem(f"the Bot has nothing to {skill}")
                 if skill == "put" and not self._has(state, step.kind or "chest"):
                     raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
+                if skill == "put":
+                    for item, possible in state.everything_upper.items():
+                        self._store(state, step.kind or "chest", item, possible)
                 self._empty_main_inventory(state)
                 return state
             item = step.name or ""
@@ -1147,6 +1153,9 @@ class _Planner:
                 raise _SimulationProblem(f"the Bot would have {state.inventory.get(item, 0)} {item} at that point")
             if skill == "put" and not self._has(state, step.kind or "chest"):
                 raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
+            if skill == "put":
+                possible = state.everything_upper.get(item, 0) if step.all else count
+                self._store(state, step.kind or "chest", item, possible)
             if step.all:
                 self._move_all(state, item)
             else:
@@ -1156,14 +1165,31 @@ class _Planner:
             if not self._has(state, step.kind or "chest"):
                 raise _SimulationProblem(f"no {step.kind or 'chest'} is visible nearby")
             count = 1 if step.all else step.count or 1
-            self._add(state, step.name or "", count, upper_count=MAX_MAIN_ITEMS if step.all else count)
+            possible = MAX_MAIN_ITEMS
+            if (step.kind or "chest") not in self.reachable:
+                inside = state.stored.get(step.kind or "chest", {})
+                possible = inside.get(step.name or "", 0)
+                if possible < count:
+                    raise _SimulationProblem(
+                        f"the placed {step.kind or 'chest'} would hold {possible} {step.name} at that point")
+                inside[step.name or ""] = possible - count
+            self._add(state, step.name or "", count, upper_count=possible if step.all else count)
             return state
         raise _SimulationProblem(f"unknown skill {skill}")
 
+    def _store(self, state: _State, kind: str, item: str, possible: int) -> None:
+        """Note what went into a container the plan placed; what is in one that was there is not known."""
+        if kind not in self.reachable:
+            inside = state.stored.setdefault(kind, {})
+            inside[item] = inside.get(item, 0) + possible
+
     def _apply_mine(self, step: _Step, state: _State) -> _State:
         block = step.name or ""
-        if block not in self.visible:
+        placed = 0 if block in self.visible else state.placed.get(block, 0)
+        if block not in self.visible and not placed:
             raise _SimulationProblem(f"{block} is not visible nearby")
+        if placed and (step.count or 1) > placed:
+            raise _SimulationProblem(f"only {placed} {block} would be there at that point")
         entry = BLOCKS.get(_qualified(block))
         if entry is not None and entry[2] is not None:
             tools = HARVEST[entry[2]]
@@ -1175,6 +1201,12 @@ class _Planner:
             item, each = drop
             gained = count * each
             self._add(state, item, gained, upper_count=MAX_MAIN_ITEMS if step.condition else gained)
+        if placed:
+            left = 0 if step.condition else placed - count
+            state.placed[block] = left
+            if not left:
+                state.stored.pop(block, None)
+                state.hearths.pop(block, None)
         return state
 
     def _apply_craft(self, step: _Step, state: _State) -> _State:

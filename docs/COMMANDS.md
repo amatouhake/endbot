@@ -1279,6 +1279,7 @@ Example:
 Notes on `entities`:
 
 - `@<type>` lists one type, such as `entities @zombie`. The `@` is required, as everywhere an entity is named.
+- Dropped items are listed only when asked for, with `entities @item`; they are never a target.
 - `limit` is how many to list, from 1 to 64. A chat reply names the first 10 and counts the rest as `(+N)`; a
   script gets every entry.
 - One entity is [`entity @<type|id|nearest>`](#entities-and-vehicles); `entities` takes no id and no `nearest`.

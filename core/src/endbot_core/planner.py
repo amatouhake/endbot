@@ -39,6 +39,12 @@ DIRECTIONS = {"forward": "forward", "back": "back", "left": "left", "right": "ri
               "前": "forward", "後ろ": "back", "左": "left", "右": "right"}
 FURNACE_KINDS = frozenset({"furnace", "blast_furnace", "smoker"})
 CONTAINER_KINDS = frozenset({"chest", "barrel"})
+# Blocks `make` may mine although a recipe also gives them, because they generate in the ground. Any other
+# craftable block in sight (a furnace, a chest, planks) was placed by someone: `make` never breaks it.
+NATURAL_CRAFTABLE = frozenset({
+    "andesite", "blue_ice", "coarse_dirt", "diorite", "dripstone_block", "granite", "packed_ice", "red_sandstone",
+    "sandstone",
+})
 NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet", "everything"})
 
 # The first-word spellings chain accepts. The planner's output always uses the English one.
@@ -405,6 +411,12 @@ def _split_steps(steps: Sequence[str]) -> list[str]:
     return pieces
 
 
+def _container_kind(word: str) -> str | None:
+    """``chest`` or ``barrel`` after ``into``/``from``, with or without its namespace."""
+    kind = word.lower().removeprefix("minecraft:")
+    return kind if kind in CONTAINER_KINDS else None
+
+
 def _parse_step(text: str, index: int) -> _Step:
     words = text.split()
     first = words[0].lower()
@@ -535,8 +547,8 @@ def _parse_step(text: str, index: int) -> _Step:
         if skill == "put":
             if len(rest) == 1:
                 return _Step("put", text, kind="chest", everything=True)
-            if len(rest) == 3 and rest[1].lower() == "into" and rest[2].lower() in CONTAINER_KINDS:
-                return _Step("put", text, kind=rest[2].lower(), explicit_kind=True, everything=True)
+            if len(rest) == 3 and rest[1].lower() == "into" and _container_kind(rest[2]):
+                return _Step("put", text, kind=_container_kind(rest[2]), explicit_kind=True, everything=True)
             raise _parse_problem(index, text, "put everything [into chest|barrel]")
         raise _parse_problem(index, text, f"{skill} needs one item type, not {rest[0]}")
     if not rest or not _type_name(rest[0]):
@@ -570,10 +582,10 @@ def _parse_step(text: str, index: int) -> _Step:
         kind, explicit = "chest", False
         preposition = "into" if skill == "put" else "from"
         if len(rest) > 2:
-            if len(rest) != 4 or rest[2].lower() != preposition or rest[3].lower() not in CONTAINER_KINDS:
+            if len(rest) != 4 or rest[2].lower() != preposition or not _container_kind(rest[3]):
                 raise _parse_problem(index, text,
                                      f"{skill} <item> <count|all> [{preposition} chest|barrel]")
-            kind, explicit = rest[3].lower(), True
+            kind, explicit = _container_kind(rest[3]), True
         return _Step(skill, text, name=name, count=count, all=all_items, kind=kind, explicit_kind=explicit)
 
     all_items = len(rest) > 1 and rest[1].lower() == "all" and skill in {"give", "drop"}
@@ -1294,7 +1306,8 @@ class _Planner:
                 key = (len(outcome.steps), 1, outcome.preference, recipe.index)
                 candidates.append((key, outcome))
         try:
-            outcome = self._plan_mine(item, missing, state, (*path, item), depth)
+            outcome = self._plan_mine(item, missing, state, (*path, item), depth,
+                                      made=bool(data.crafting or data.smelting))
         except (_NoWay, _SimulationProblem) as error:
             if isinstance(error, _NoWay):
                 failures.append(error)
@@ -1546,7 +1559,7 @@ class _Planner:
         return names
 
     def _plan_mine(self, item: str, missing: int, state: _State,
-                   path: tuple[str, ...], depth: int) -> _Outcome | None:
+                   path: tuple[str, ...], depth: int, *, made: bool) -> _Outcome | None:
         choices = []
         failures = []
         for block in sorted(self.visible):
@@ -1554,7 +1567,7 @@ class _Planner:
             if mined is None:
                 continue
             drop, each = mined
-            if drop != item:
+            if drop != item or (block == item and made and item not in NATURAL_CRAFTABLE):
                 continue
             branch_steps: list[_Step] = []
             branch = state

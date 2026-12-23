@@ -75,6 +75,8 @@ export class BedrockSession extends EventEmitter {
     this.tickTimers = options.tickTimers ?? globalThis
     this.position = undefined
     this.entities = new Map()
+    // Dropped items, kept apart so they never become a target; only an `@item` listing reads them.
+    this.itemDrops = new Map()
     this.tick = 1n
     this.inputs = undefined
     this.disconnecting = false
@@ -513,7 +515,9 @@ export class BedrockSession extends EventEmitter {
   nearbyEntities ({ runtimeId, type, limit = ENTITY_LIST_LIMIT } = {}) {
     if (!this.position) return []
     const wanted = type === undefined ? undefined : (String(type).includes(':') ? String(type) : `minecraft:${type}`)
-    return [...this.entities.values()]
+    const listed = wanted === 'minecraft:item'
+      ? [...this.entities.values(), ...this.itemDrops.values()] : [...this.entities.values()]
+    return listed
       .filter(entity => entity.type !== 'minecraft:player')
       .filter(entity => (runtimeId === undefined || String(entity.runtimeId) === String(runtimeId)) &&
         (wanted === undefined || entity.type === wanted))
@@ -977,6 +981,7 @@ export class BedrockSession extends EventEmitter {
       this.inputs?.stopTargeted()
       this.vehicle = undefined
       this.entities.clear()
+      this.itemDrops.clear()
       this.dimension = packet.dimension
       this.position = vector(packet.position)
       this.horizontalVelocity = { x: 0, z: 0 }
@@ -1057,12 +1062,20 @@ export class BedrockSession extends EventEmitter {
         type: packet.entity_type ?? 'minecraft:player'
       }))
     }
+    this.#onPacket('add_item_entity', packet => this.itemDrops.set(String(packet.runtime_entity_id), {
+      runtimeId: packet.runtime_entity_id,
+      uniqueId: packet.entity_id_self,
+      position: vector(packet.position),
+      type: 'minecraft:item'
+    }))
     this.#onPacket('move_entity', packet => {
-      const entity = this.entities.get(String(packet.runtime_entity_id))
+      const id = String(packet.runtime_entity_id)
+      const entity = this.entities.get(id) ?? this.itemDrops.get(id)
       if (entity) entity.position = vector(packet.position)
     })
     this.#onPacket('move_entity_delta', packet => {
-      const entity = this.entities.get(String(packet.runtime_entity_id))
+      const id = String(packet.runtime_entity_id)
+      const entity = this.entities.get(id) ?? this.itemDrops.get(id)
       if (!entity) return
       // The packet's name is historical: its optional coordinates are absolute
       // in the current schema. Preserve omitted axes from the last update.
@@ -1102,8 +1115,10 @@ export class BedrockSession extends EventEmitter {
     this.#onPacket('remove_entity', packet => {
       const uniqueId = String(packet.entity_id_self)
       if (this.vehicle?.uniqueId === uniqueId) this.#leaveVehicle()
-      for (const [runtimeId, entity] of this.entities) {
-        if (String(entity.uniqueId) === uniqueId) this.entities.delete(runtimeId)
+      for (const known of [this.entities, this.itemDrops]) {
+        for (const [runtimeId, entity] of known) {
+          if (String(entity.uniqueId) === uniqueId) known.delete(runtimeId)
+        }
       }
     })
     this.#onPacket('inventory_content', packet => {

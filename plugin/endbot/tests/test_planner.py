@@ -418,6 +418,38 @@ class ReviewRegressionTests(unittest.TestCase):
             ["craft stick 4", "mine oak_log 1", "craft oak_planks 4", "craft widget 1"],
         )
 
+    def test_make_never_mines_a_placed_craftable_block(self):
+        def recipes(name):
+            if name == "furnace":
+                return {"item": "minecraft:furnace", "smelting": [],
+                        "crafting": [craft(1, [item("cobblestone", 8)], table=True)]}
+            if name == "granite":
+                return {"item": "minecraft:granite", "smelting": [], "crafting": [craft(1, [item("diorite", 1)])]}
+            return recipes_with()(name)
+
+        placed = frozenset({"furnace", "crafting_table", "chest", "stone", "oak_log", "granite"})
+        world = experiment_world(inventory={"cobblestone": 3, "wooden_pickaxe": 1}, visible_blocks=placed)
+        self.assertEqual(expand(["make furnace"], world, recipes), ["mine stone 5", "craft furnace 1"])
+        world = experiment_world(inventory={"oak_log": 4}, visible_blocks=placed)
+        self.assertEqual(expand(["make crafting_table"], world, recipes),
+                         ["craft oak_planks 4", "craft crafting_table 1"])
+        world = experiment_world(inventory={}, visible_blocks=frozenset({"crafting_table"}))
+        self.assertIn("cannot make crafting_table", problem(["make crafting_table"], world, recipes))
+        # Asking for the block by name still mines it, and a natural block may be mined to make it.
+        self.assertEqual(expand(["mine crafting_table 1"], world, recipes), ["mine crafting_table 1"])
+        world = experiment_world(inventory={"wooden_pickaxe": 1}, visible_blocks=placed)
+        self.assertEqual(expand(["make granite"], world, recipes), ["mine granite 1"])
+
+    def test_a_container_may_carry_its_namespace(self):
+        world = experiment_world(reachable=frozenset({"chest", "barrel"}))
+        self.assertEqual(expand(["put apple 1 into minecraft:chest"], world, recipes_with()),
+                         ["put apple 1 into chest"])
+        self.assertEqual(expand(["put everything into Minecraft:Barrel"], world, recipes_with()),
+                         ["put everything into barrel"])
+        self.assertEqual(expand(["take apple 1 from minecraft:barrel"], world, recipes_with()),
+                         ["take apple 1 from barrel"])
+        self.assertIn("chest|barrel", problem(["put apple 1 into minecraft:furnace"], world, recipes_with()))
+
     def test_chest_items_are_rendered_with_their_namespace_where_chain_requires_it(self):
         world = experiment_world(inventory={"chest": 2}, visible_blocks=frozenset())
         self.assertEqual(expand(["give minecraft:chest 1"], world, recipes_with()), ["give minecraft:chest 1"])

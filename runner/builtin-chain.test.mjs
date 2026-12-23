@@ -22,7 +22,7 @@ const furnaceSlots = ({ input = null, fuel = null, output = null } = {}) => [
 function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, eat = false,
   furnace = {}, putLimits = {}, putReasons = {}, take = {}, craft = null, containers = {},
   miningStatus = {}, after = {}, visibleBlocks = {}, onGoto = null, position = null,
-  blockTypeAt = null, drops = null } = {}) {
+  blockTypeAt = null, drops = null, lost = [] } = {}) {
   const calls = [];
   const jobWaits = [];
   const activeAfter = { ...after };
@@ -311,7 +311,11 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
             mining: { active: true, state: 'active', blocksBroken: 0, ...detail } }] : [];
           return { ok: false, code: 'timeout', reason: 'timeout', results };
         }
-        if (kind === 'mining' && destroying) addInventory(destroying.type, destroying.count);
+        // `lost` is how many of each batch in turn never reach the inventory.
+        if (kind === 'mining' && destroying?.type) {
+          const arrived = destroying.count - (lost.shift() ?? 0);
+          if (arrived > 0) addInventory(destroying.type, arrived);
+        }
         const results = kind === 'mining'
           ? [{ name: 'Alice', ok: true, code: 'ok', reason: end, mining: { state: mining, reason: end } }]
           : [{ name: 'Alice', ok: true, code: 'ok', reason: end }];
@@ -327,6 +331,8 @@ function fakeBot({ refuse = {}, ends = {}, mining = 'completed', slots = null, e
 }
 
 const ops = calls => calls.filter(call => call[0] !== 'wait');
+// Without the inventory reads by which `mine` counts what arrived.
+const acts = calls => ops(calls).filter(call => call[0] !== 'inventory');
 const firstMineWaits = () => calls => (
   calls.filter(call => call[0] === 'destroy').length === 1 ? 'timeout' : 'block count reached'
 );
@@ -361,7 +367,8 @@ test('runs every step in order, waiting for each one to end', async () => {
   assert.deepEqual(fake.calls, [
     ['goto', { target: 'me' }], ['wait', 'goto'],
     ['attack', { target: '@zombie', count: 3 }], ['wait', 'attack'],
-    ['destroy', { type: 'minecraft:oak_log', count: 10, tool: 'best' }], ['wait', 'mining'],
+    ['inventory', {}], ['destroy', { type: 'minecraft:oak_log', count: 10, tool: 'best' }], ['wait', 'mining'],
+    ['inventory', {}],
     ['goto', { target: 'me' }], ['wait', 'goto'], ['inventory', {}],
     ['drop', { selector: 'minecraft:oak_log', count: 10 }],
     ['stop', {}],
@@ -600,7 +607,7 @@ test('a step that never ends in time fails and leaves the stop to the run cleanu
     assert.equal(end.type, 'error');
     assert.match(end.message, message);
     // An explicit stop could end a newer command; cleanup stops only what this run still owns.
-    assert.deepEqual(ops(fake.calls).map(call => call[0]), [last]);
+    assert.deepEqual(acts(fake.calls).map(call => call[0]), [last]);
   }
 });
 
@@ -608,7 +615,7 @@ test('types are namespaced, so a type is never read as a command word', async ()
   const fake = fakeBot();
   const run = startRun(source, { bot: 'Alice', steps: 'mine once; mine Continuous 2' }, fake.options);
   assert.equal((await run.done).type, 'done');
-  assert.deepEqual(ops(fake.calls), [
+  assert.deepEqual(acts(fake.calls), [
     ['destroy', { type: 'minecraft:once', tool: 'best' }],
     ['destroy', { type: 'minecraft:continuous', count: 2, tool: 'best' }],
   ]);
@@ -1387,7 +1394,7 @@ test('mine walks to a visible block when nothing is in reach, then resumes minin
   const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
   assert.equal((await run.done).type, 'done');
   const search = { type: 'minecraft:birch_log', limit: 64, area: 'within 16' };
-  assert.deepEqual(ops(fake.calls), [
+  assert.deepEqual(acts(fake.calls), [
     ['destroy', { type: 'minecraft:birch_log', count: 1, tool: 'best' }],
     ['jobStop', 'mining'],
     ['blocks', search],
@@ -1428,7 +1435,7 @@ test('mine does not search or walk while blocks are already in reach', async () 
   const fake = fakeBot({ visibleBlocks: [{ x: 2, y: 64, z: 0, distance: 2, reachable: true }] });
   const run = startRun(source, { bot: 'Alice', steps: 'mine birch_log 1' }, fake.options);
   assert.equal((await run.done).type, 'done');
-  assert.deepEqual(ops(fake.calls), [
+  assert.deepEqual(acts(fake.calls), [
     ['destroy', { type: 'minecraft:birch_log', count: 1, tool: 'best' }],
   ]);
 });
@@ -1618,6 +1625,124 @@ test('drops that cannot be picked up do not fail mine or hold it up', async () =
   fake = fakeBot({ refuse: { entities: 'unavailable' }, drops: () => [] });
   run = startRun(source, { bot: 'Alice', steps: 'mine dirt 4' }, fake.options);
   assert.equal((await run.done).type, 'done');
+});
+
+test('mine makes up for the blocks that did not arrive, at most the count once more', async () => {
+  const batches = calls => calls.filter(call => call[0] === 'destroy').map(call => call[1].count);
+  const away = [dropAt('2', 30, 30)];
+  const seen = calls => (mined(calls) ? [...away, dropAt(String(calls.length), 3, 3)] : away);
+  for (const [lost, expected] of [
+    [[], [6]],
+    [[2], [6, 2]],
+    [[2, 1], [6, 2, 1]],
+    [[5, 4, 3], [6, 5, 1]],  // 6 more in all
+    [[6, 6], [6, 6]],        // nothing arrives twice: leave it
+  ]) {
+    const fake = fakeBot({ lost: [...lost], drops: seen });
+    const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 6' }, fake.options).done;
+    assert.equal(end.type, 'done', end.message);
+    assert.deepEqual(batches(fake.calls), expected);
+  }
+  for (const [steps, lost, drops] of [
+    ['mine dirt 6', [6], () => []],            // no drop was seen
+    ['mine glass 6', [6], seen],               // drops nothing: what is seen is something else
+    ['mine packed_ice 6', [6], seen],
+    ['mine oak_leaves 6', [5], seen],          // drops something now and then
+  ]) {
+    const fake = fakeBot({ lost, drops });
+    assert.equal((await startRun(source, { bot: 'Alice', steps }, fake.options).done).type, 'done');
+    assert.deepEqual(batches(fake.calls), [6]);
+  }
+});
+
+test('mine opens the way to a drop under its own kind of block, and through nothing else', async () => {
+  for (const [roof, name, dug] of [
+    [{ 66: 'minecraft:grass_block' }, 'dirt', [66]],
+    [{ 65: 'minecraft:dirt', 66: 'minecraft:grass_block' }, 'dirt', [65, 66]],
+    [{ 65: 'minecraft:dirt', 66: 'minecraft:chest' }, 'dirt', [65]],
+    [{ 65: 'minecraft:stone', 66: 'minecraft:dirt' }, 'dirt', []],
+    [{ 66: 'minecraft:grass_block' }, 'stone', []],
+  ]) {
+    const cells = new Map(Object.entries(roof));
+    let left = [dropAt('2', 3, 3)];
+    const fake = fakeBot({
+      drops: calls => (mined(calls) ? left : []),
+      blockTypeAt: (x, y) => (x === 3 && cells.get(String(y))) || (y < 64 ? 'minecraft:stone' : 'minecraft:air'),
+      refuse: { destroy(event) {
+        if (event.params.y !== undefined) cells.delete(String(event.params.y));
+        return null;
+      } },
+      onGoto(params) {
+        if (cells.size > 0 || params.x !== 3) return 'no_path';
+        left = [];
+        return null;
+      },
+    });
+    const end = await startRun(source, { bot: 'Alice', steps: `mine ${name}` }, fake.options).done;
+    assert.equal(end.type, 'done', end.message);
+    const opened = fake.calls.filter(call => call[0] === 'destroy' && call[1].y !== undefined).map(call => call[1].y);
+    assert.deepEqual(opened, dug, JSON.stringify(roof));
+    assert.equal(left.length, cells.size > 0 ? 1 : 0);
+  }
+});
+
+test('mine opens the way when a cell beside the drop is reached but too far to pick it up', async () => {
+  let roof = 'minecraft:dirt';
+  let left = [dropAt('2', 3, 3)];
+  const fake = fakeBot({
+    drops: calls => (mined(calls) ? left : []),
+    blockTypeAt: (x, y) => (x === 3 && y === 65 ? roof : y < 64 ? 'minecraft:stone' : 'minecraft:air'),
+    refuse: { destroy(event) {
+      if (event.params.y === 65) roof = 'minecraft:air';
+      return null;
+    } },
+    onGoto(params) {
+      if (params.x === 3) left = [];
+      return null;
+    },
+  });
+  const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt' }, fake.options).done;
+  assert.equal(end.type, 'done', end.message);
+  assert.equal(left.length, 0);
+  assert.equal(roof, 'minecraft:air');
+});
+
+test('stopping the Bot while it opens the way to a drop ends the run; a block that will not break does not', async () => {
+  for (const [state, reason, type] of [
+    ['canceled', 'stopped', 'error'],
+    ['canceled', 'target changed', 'error'],
+    ['failed', 'target moved out of reach', 'done'],
+  ]) {
+    let opening = false;
+    const fake = fakeBot({
+      drops: calls => (mined(calls) ? [dropAt('2', 3, 3)] : []),
+      blockTypeAt: (x, y) => (x === 3 && y === 65 ? 'minecraft:dirt' : y < 64 ? 'minecraft:stone' : 'minecraft:air'),
+      refuse: { destroy(event) {
+        opening = event.params.y !== undefined;
+        return null;
+      } },
+      ends: { goto: 'no_path' },
+    });
+    const { onWaitJob } = fake.options;
+    fake.options.onWaitJob = event => {
+      const answer = onWaitJob(event);
+      if (event.job.kind !== 'mining' || !opening) return answer;
+      const results = [{ name: 'Alice', ok: true, code: 'ok', reason, mining: { state, reason } }];
+      return { ok: true, code: 'ok', reason, results };
+    };
+    const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt; jump' }, fake.options).done;
+    assert.equal(end.type, type, reason);
+    if (type === 'error') assert.match(end.message, new RegExp(reason));
+    assert.equal(fake.calls.some(call => call[0] === 'jump'), type === 'done', reason);
+  }
+});
+
+test('mine makes up for drops that fell too far away to pick up', async () => {
+  const fake = fakeBot({ lost: [1], drops: calls => (mined(calls) ? [dropAt('2', 3, 12)] : []) });
+  const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 1' }, fake.options).done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(fake.calls.filter(call => call[0] === 'destroy').map(call => call[1].count), [1, 1]);
+  assert.deepEqual(walks(fake.calls), []);
 });
 
 test('a drop in a hole one block high is picked up from the cell beside it', async () => {

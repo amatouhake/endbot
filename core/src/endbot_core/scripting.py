@@ -539,10 +539,14 @@ class ScriptService:
 
         Under ``failures``, a ``destroy`` refused as ``not_a_target`` is not echoed (#186): ``block``/``blocks`` are
         reads, not reservations, so a target can vanish between the read and the swing. The script still gets the
-        refusal and its code.
+        refusal and its code. Nor is a ``craft`` refused because the recipe needs a table: a script that tries
+        the inventory grid first, as ``chain`` does, goes on at a table.
         """
         mode = self.config.replies
         if mode == "failures" and operation == "destroy" and result.code == "not_a_target":
+            return False
+        if (mode == "failures" and operation == "craft" and isinstance(result.data, dict)
+                and result.data.get("reason") == "needs_crafting_table"):
             return False
         return mode == "all" or (mode == "failures" and not result.accepted)
 

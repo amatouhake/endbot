@@ -344,7 +344,12 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 - After mining, the Bot walks to the drops that appeared while it mined and lie within 10 blocks, up to eight walks
   each time. Items that were already on the ground are left alone. When no more blocks can be mined from the last
   drop, it goes back to where it mined and looks again. This is best effort: a drop it cannot walk
-  to, or cannot pick up because the inventory is full, stays there and the step goes on.
+  to, or cannot pick up because the inventory is full, stays there and the step goes on. When no path leads to a
+  drop, the Bot mines up to two blocks right above it to get in, but only blocks of the type being mined (for `dirt`,
+  the grass on top too).
+- `mine` with a count also mines as many blocks again as did not arrive in the inventory, up to the count once more in
+  all. It does not for leaves, glass, ice and sculk, when no drop was seen, or once nothing has arrived twice in a
+  row. If blocks for this run out, the step still succeeds, because the count itself was mined.
 - `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
   at night (13000-22999) ends at once without mining. `full` means all 36
   main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as
@@ -534,6 +539,8 @@ Notes:
 
 - Under `failures`, a `destroy` refused as `not_a_target` is not echoed, because its target can vanish after the
   script read it ([targeting blocks](#targeting-blocks)). The script still receives the refusal.
+- Nor is a `craft` refused because the recipe needs a crafting table: a script can try the inventory first and go on
+  at a table.
 - The run's start and end lines, `log()` and the mining loop's start and stop notices are unaffected.
 - How a script's own `goto` ended is not echoed under any value: the script reads it from the job, and the server log
   keeps it.

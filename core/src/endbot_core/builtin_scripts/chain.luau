@@ -1036,7 +1036,8 @@ end
 
 -- Picks one drop up from its own cell or, when the Bot cannot stand there (a hole one block high) or
 -- stops just short, from a cell beside it, nearest first and at most one block lower. Returns whether
--- it was picked up, then why not, whether that was only a path failure, and whether the Bot got there.
+-- it was picked up, then why not, whether that was only a path failure, whether the Bot got to one of
+-- those cells, and whether that was the drop's own.
 local function pickUp(b, target)
     local at = target.position
     local x, y, z = math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)
@@ -1049,7 +1050,7 @@ local function pickUp(b, target)
         return dx * dx + dz * dz + (y - cell[2])
     end
     table.sort(cells, function(a, c) return far(a) < far(c) end)
-    local problem, tried, reached = "no standable cell", 0, false
+    local problem, tried, reached, inside = "no standable cell", 0, false, false
     for _, cell in cells do
         if tried >= PICKUP_CELLS then break end
         if standable(b, cell[1], cell[2], cell[3]) then
@@ -1058,6 +1059,7 @@ local function pickUp(b, target)
             if not ok and not path then return false, why, false, reached end
             if ok then
                 reached = true
+                if cell[1] == x and cell[2] == y and cell[3] == z then inside = true end
                 wait(PICKUP_WAIT)
                 if not dropLeft(b, target.runtimeId) then return true end
                 problem = "not picked up"
@@ -1066,7 +1068,7 @@ local function pickUp(b, target)
             end
         end
     end
-    return false, problem, true, reached
+    return false, problem, true, reached, inside
 end
 
 -- The runtime IDs of the drops around the Bot now, or nil when they cannot be read.
@@ -1078,19 +1080,57 @@ local function knownDrops(b)
     return known
 end
 
+-- Makes a way to a drop that no path leads to: in a hole one block high, or under an overhang that leaves
+-- no room to step down. Of the two blocks above it, it mines those of the type being mined (the grass on
+-- top counts as dirt) and nothing else. Returns whether it mined any, then why it was stopped, if it was:
+-- a block that merely would not break is left at that.
+local function openAbove(b, name, drop)
+    local at, wanted = drop.position, bare(name)
+    local x, y, z = math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)
+    local opened = false
+    for dy = 1, 2 do
+        local above = typeAt(b, x, y + dy, z)
+        if above == wanted or (above == "grass_block" and wanted == "dirt") then
+            local r = b:destroy(x, y + dy, z)
+            if not r.ok then return opened end
+            if r.job then
+                local w = await(r.job, 300)
+                if w == nil then
+                    r.job:stop()
+                    return opened
+                end
+                local ok, why = miningEnd(w)
+                if not ok then
+                    local mining = w.results and w.results[1] and w.results[1].mining
+                    if mining and mining.state == "failed" then return opened end
+                    return opened, why or "stopped"
+                end
+            end
+            opened = true
+        elseif not openCell(above) then
+            return opened
+        end
+    end
+    return opened
+end
+
 -- Walks to the drops the last batch left, nearest first: those near the place it mined from that
 -- `known`, read there before the batch, does not have. A drop first seen on the way is not one of
 -- them. Picking up is best effort: a drop without a path stays, and two drops in a row that
 -- are reached but not picked up (a full inventory) end it. Only a stopped or replaced walk fails. `trip.home` keeps
 -- the place the Bot left, because blocks seen from there can be out of sight from the last drop.
-local function collectDrops(b, known, trip)
+-- The third result says whether the batch dropped anything, near enough to pick up or not.
+local function collectDrops(b, name, known, trip)
     if known == nil then return true end
     wait(PICKUP_WAIT)
-    local fresh, misses = {}, 0
+    local fresh, misses, seen = {}, 0, false
     for _, drop in dropRows(b) or {} do
-        if not known[drop.runtimeId] and (drop.distance or 0) <= PICKUP_RADIUS then fresh[drop.runtimeId] = true end
+        if not known[drop.runtimeId] then
+            seen = true
+            if (drop.distance or 0) <= PICKUP_RADIUS then fresh[drop.runtimeId] = true end
+        end
     end
-    if next(fresh) == nil then return true end
+    if next(fresh) == nil then return true, nil, seen end
     if trip.home == nil then
         local s = b:status()
         local at = s.ok and s.data and s.data.position
@@ -1104,16 +1144,45 @@ local function collectDrops(b, known, trip)
                 break
             end
         end
-        if choice == nil then return true end
-        local ok, why, path, reached = pickUp(b, choice)
+        if choice == nil then return true, nil, true end
+        local ok, why, path, reached, inside = pickUp(b, choice)
+        if not ok and path and not inside then
+            local opened, stopped = openAbove(b, name, choice)
+            if stopped then return false, stopped end
+            if opened then
+                wait(PICKUP_WAIT)
+                if dropLeft(b, choice.runtimeId) then
+                    ok, why, path, reached = pickUp(b, choice)
+                else
+                    ok = true
+                end
+            end
+        end
         if not ok and not path then return false, why end
         fresh[choice.runtimeId] = nil
         if ok then
             misses = 0
         elseif reached then
             misses += 1
-            if misses >= 2 then return true end
+            if misses >= 2 then return true, nil, true end
         end
+    end
+    return true, nil, true
+end
+
+-- How many items the main inventory holds, or nil when it cannot be read.
+local function carried(b)
+    local inv = b:inventory()
+    if not inv.ok then return nil end
+    local _, total = mainUsage(inv)
+    return total
+end
+
+-- Whether each block of this type drops something: leaves do only now and then, and glass, ice and sculk do
+-- not without Silk Touch. An item that floats by must not pass for a drop of theirs.
+local function dropsItself(name)
+    for _, part in {"leaves", "glass", "ice$", "sculk"} do
+        if string.find(name, part) then return false end
     end
     return true
 end
@@ -1121,8 +1190,11 @@ end
 -- Mines one count across as many walks as it takes. `exhausted` means no visible block remains.
 local function mineUnit(b, name, count, skipped, budget, trip)
     local left, got, spent, stalled = count, 0, 0, 0
+    local spare = if count and trip.exact and dropsItself(name) then count else 0
+    local empty = 0
     while true do
         local known = knownDrops(b)
+        local before = if spare > 0 then carried(b) else nil
         local ok, why, broken, elapsed, exhausted, refused = mineBatch(b, name, left, budget)
         if not ok and not refused then return false, why end
         local progress = false
@@ -1131,19 +1203,32 @@ local function mineUnit(b, name, count, skipped, budget, trip)
             spent += elapsed
             progress = broken > 0
             if progress then
-                local picked, pickWhy = collectDrops(b, known, trip)
+                local picked, pickWhy, seen = collectDrops(b, name, known, trip)
                 if not picked then return false, pickWhy end
+                -- Drops can fall where the Bot cannot go. Mine as many again as did not arrive, up to twice
+                -- the count in all; blocks that drop nothing, and a Bot that gets nothing twice, are left at that.
+                local after = if before then carried(b) else nil
+                if after then
+                    local gained = after - before
+                    empty = if gained > 0 then 0 else empty + 1
+                    if empty >= 2 or (gained <= 0 and not seen) then spare = 0 end
+                    local again = math.clamp(broken - gained, 0, spare)
+                    spare -= again
+                    left += again
+                end
             end
-            if not exhausted then return true, nil, got, spent, false end
             if left then
                 left -= broken
                 if left <= 0 then return true, nil, got, spent, false end
+                if not exhausted then continue end
+            elseif not exhausted then
+                return true, nil, got, spent, false
             end
         end
         -- With a place to go back to, a block that cannot be reached from the last drop is only
         -- skipped for good once going back is ruled out: it may be in reach from there.
         local tried = if trip.home then table.clone(skipped) else skipped
-        local ready, problem, empty, moved = nearVisible(b, name, name, tried)
+        local ready, problem, none, moved = nearVisible(b, name, name, tried)
         if ready == nil then return false, problem end
         local returned = false
         if ready then
@@ -1158,7 +1243,9 @@ local function mineUnit(b, name, count, skipped, budget, trip)
                 returned = back
             end
             if not returned then
-                if empty then return true, nil, got, spent, true end
+                -- Only blocks to make up for lost drops are missing: the count itself is mined.
+                if count and got >= count then return true, nil, got, spent, false end
+                if none then return true, nil, got, spent, true end
                 return false, problem
             end
         end
@@ -1169,6 +1256,7 @@ local function mineUnit(b, name, count, skipped, budget, trip)
             stalled = 0
         else
             stalled += 1
+            if stalled >= 2 and count and got >= count then return true, nil, got, spent, false end
             if stalled >= 2 then return false, "a visible " .. bare(name) .. " stayed out of reach" end
         end
     end
@@ -1178,7 +1266,7 @@ function skills.mine(b, step)
     -- The best tool the Bot carries for each block, as `destroy ... tool best`.
     if not step.condition then
         local ok, why, _, _, exhausted = mineUnit(b, step.name, step.count, {},
-            600 + (step.count or 1) * 300, {})
+            600 + (step.count or 1) * 300, {exact = true})
         if not ok then return false, why end
         if exhausted then return false, "No " .. bare(step.name) .. " in sight within 16 blocks" end
         return true

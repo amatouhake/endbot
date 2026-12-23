@@ -703,6 +703,16 @@ class LifecycleTests(unittest.TestCase):
         self.host.config = replace(self.config, replies="all")
         self.assertTrue(self.host._reply_chat(gone, "destroy"))
 
+    def test_a_craft_that_needs_a_table_is_not_echoed_as_a_failure(self):
+        def refused(reason):
+            return CommandResult(True, ("no",), accepted=False, data={"reason": reason})
+
+        self.host.config = replace(self.config, replies="failures")
+        self.assertFalse(self.host._reply_chat(refused("needs_crafting_table"), "craft"))
+        self.assertTrue(self.host._reply_chat(refused("missing"), "craft"))
+        self.host.config = replace(self.config, replies="all")
+        self.assertTrue(self.host._reply_chat(refused("needs_crafting_table"), "craft"))
+
     def test_default_config_reports_failures_only(self):
         self.assertEqual(ScriptConfig.from_config({}).replies, "failures")
         self.assertEqual(ScriptConfig.from_config({"replies": "all"}).replies, "all")

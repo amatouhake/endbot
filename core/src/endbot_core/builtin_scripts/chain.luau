@@ -951,6 +951,7 @@ local function nearVisible(b, names, label, skipped)
             if ok then
                 walked = key
                 moved = true
+                search.failed = {}  -- a path may lead there from the new place
             elseif not path then
                 return nil, walkWhy
             else

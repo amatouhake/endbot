@@ -295,6 +295,7 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
 | `put <item> <count\|all> [into chest\|barrel]` | `入れて` `しまって` | Puts that many (max 3456), or all held of that item, into the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
 | `put everything [into chest\|barrel]` | `入れて 全部` `しまって 全部` | Puts every item type in the 36 main inventory slots into the nearest such container (default `chest`) | moved |
 | `take <item> <count\|all> [from chest\|barrel]` | `取って` | Takes that many (max 3456), or all it can, from the nearest such container (default `chest`); walks to a visible one within 16 blocks when none is in reach | moved |
+| `place <crafting_table\|furnace\|chest\|barrel>` | `置いて` `設置して` | Puts down one that the Bot carries, on a free cell within 2 blocks that it picks itself | the block is there |
 | `give <item> [count\|all]` | `渡して` `ちょうだい` | Comes to you, then drops that many of the item (default 1), or all held of it; holding fewer or failing to reach you gives nothing | dropped |
 | `give everything` | `渡して 全部` `ちょうだい 全部` | Comes to you, then drops every item type in the 36 main inventory slots | dropped |
 | `look` | `見て` `こっち見て` | Faces whoever started the run (`look me`) | at once |
@@ -323,6 +324,9 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
   finds none, they search visible station blocks up to 16 blocks away, nearest first, and walk to a standable cell
   from which one is in reach; a lit furnace, blast furnace or smoker counts as its kind. A path failure skips that
   station and another visible one may be tried. A walk stopped or replaced by another input ends the step instead.
+- `place` is an ordinary right-click in Survival. It uses a cell with a solid floor that a click does not open or
+  use and room above, and keeps a chest away from other chests so that it does not become a double chest. It then
+  checks that the block is there, trying up to 6 cells. The block stays: nothing picks it up again.
 - `put` checks what the main inventory holds before moving anything: holding none, or fewer than a number, moves
   nothing. A partial move (usually a full container) fails and names how many went in.
 - The `everything` moves read the 36 main inventory slots (hotbar included) when that step runs. The offhand and

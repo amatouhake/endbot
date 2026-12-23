@@ -161,6 +161,54 @@ class ReferenceExpansionTests(unittest.TestCase):
         self.assertEqual(message, 'step 1 "give diamond 10": the Bot would have 0 diamond at that point')
 
 
+STATION_RECIPES = {
+    "chest": {"crafting": [craft(1, [tag("planks", 8, PLANKS)], table=True)], "smelting": []},
+    "furnace": {"crafting": [craft(1, [tag("stone_materials", 8, ["cobblestone"])], table=True)], "smelting": []},
+}
+
+
+class PlaceTests(unittest.TestCase):
+    def test_a_placed_chest_can_be_used_by_the_steps_after_it(self):
+        world = experiment_world(reachable=frozenset(), inventory={"minecraft:chest": 1, "dirt": 5})
+        self.assertEqual(expand(["置いて minecraft:chest", "put everything into chest"], world, recipes_with()),
+                         ["place chest", "put everything into chest"])
+        self.assertIn("no chest is visible nearby",
+                      problem(["put dirt all", "place chest"], world, recipes_with()))
+        self.assertIn("no barrel is visible nearby",
+                      problem(["place chest", "put dirt all into barrel"], world, recipes_with()))
+
+    def test_place_uses_up_the_block_and_takes_only_the_four_stations(self):
+        world = experiment_world(reachable=frozenset(), inventory={"chest": 1, "dirt": 5})
+        self.assertIn("the Bot would have 0 chest", problem(["place chest", "place chest"], world, recipes_with()))
+        for text in ("place dirt", "place", "place chest 1"):
+            self.assertIn("place <crafting_table|furnace|chest|barrel>", problem([text], world, recipes_with()))
+
+    def test_make_places_a_table_only_when_none_is_there(self):
+        world = experiment_world(reachable=frozenset(), inventory={"oak_planks": 12})
+        recipes = recipes_with(STATION_RECIPES)
+        self.assertEqual(
+            expand(["make chest 1", "place chest"], world, recipes),
+            ["craft crafting_table 1", "place crafting_table", "craft chest 1", "place chest"])
+        carried = experiment_world(reachable=frozenset(), inventory={"oak_planks": 8, "crafting_table": 1})
+        self.assertEqual(expand(["make chest 1"], carried, recipes), ["place crafting_table", "craft chest 1"])
+        there = experiment_world(reachable=frozenset({"crafting_table"}), inventory={"oak_planks": 8})
+        self.assertEqual(expand(["make chest 1"], there, recipes), ["craft chest 1"])
+        self.assertEqual(expand(["make stick 4"], carried, recipes), ["craft stick 4"])
+
+    def test_make_places_a_table_and_a_furnace_when_it_needs_both(self):
+        world = experiment_world(
+            reachable=frozenset(), inventory={"oak_planks": 4, "cobblestone": 8, "sand": 1, "coal": 1})
+        self.assertEqual(
+            expand(["make glass 1"], world, recipes_with(STATION_RECIPES)),
+            ["craft crafting_table 1", "place crafting_table", "craft furnace 1", "place furnace",
+             "smelt sand 1 in furnace", "wait 10", "collect from furnace"])
+
+    def test_a_make_that_no_station_helps_keeps_its_first_reason(self):
+        world = experiment_world(reachable=frozenset(), inventory={}, visible_blocks=frozenset({"oak_log"}))
+        self.assertEqual(problem(["make diamond 1"], world, recipes_with()),
+                         'step 1 "make diamond 1": no way to get diamond')
+
+
 class ChoiceTests(unittest.TestCase):
     def test_a_tag_prefers_an_item_already_held_even_when_a_visible_log_could_make_another(self):
         world = experiment_world(inventory={"birch_planks": 2, "coal": 1})

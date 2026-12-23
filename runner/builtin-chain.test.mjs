@@ -1962,3 +1962,81 @@ test('the built-in source fits the hard source cap with room to spare', () => {
   // The store reads built-ins with CRLF turned into LF, so a Windows checkout's line endings do not count.
   assert.ok(Buffer.byteLength(source.replace(/\r\n/g, '\n')) < 64 * 1024);
 });
+
+// A small world for `place`: clicking the top of a floor puts the held block on it unless `refused` says no.
+function placeWorld({ cells = {}, refused = () => false, interact = null } = {}) {
+  const world = new Map(Object.entries(cells));
+  const clicks = [];
+  const at = (x, y, z) => world.get(`${x},${y},${z}`) ?? (y < 64 ? 'minecraft:grass_block' : 'minecraft:air');
+  const fake = fakeBot({
+    blockTypeAt: at,
+    refuse: {
+      interact(event) {
+        const { x, y, z } = event.params;
+        clicks.push([x, y, z]);
+        const answer = interact?.(clicks.length);
+        if (answer) return answer;
+        if (!refused(x, y, z)) world.set(`${x},${y + 1},${z}`, world.placing);
+        return null;
+      },
+    },
+  });
+  world.placing = 'minecraft:chest';
+  return { fake, clicks };
+}
+
+test('place holds the block, clicks a floor two blocks away and checks that it is there', async () => {
+  for (const text of ['place chest', '置いて minecraft:chest', '設置して CHEST']) {
+    const { fake, clicks } = placeWorld();
+    const end = await startRun(source, { bot: 'Alice', steps: text }, fake.options).done;
+    assert.equal(end.type, 'done', end.message);
+    assert.deepEqual(clicks, [[-2, 63, 0]]);
+    assert.ok(ops(fake.calls).findIndex(call => call[0] === 'hold') < ops(fake.calls).findIndex(call => call[0] === 'interact'));
+    assert.equal(ops(fake.calls).find(call => call[0] === 'interact')[1].face, 'up');
+  }
+});
+
+test('place skips a floor a click uses, a covered cell and a cell beside another chest', async () => {
+  const { fake, clicks } = placeWorld({ cells: {
+    '-2,63,0': 'minecraft:crafting_table',
+    '0,65,-2': 'minecraft:stone',
+    '0,64,3': 'minecraft:chest',
+  } });
+  const end = await startRun(source, { bot: 'Alice', steps: 'place chest' }, fake.options).done;
+  assert.equal(end.type, 'done', end.message);
+  assert.deepEqual(clicks, [[2, 63, 0]]);
+});
+
+test('place tries the next cell when the server does not take one, and gives up after six', async () => {
+  const once = placeWorld({ refused: x => x === -2 });
+  assert.equal((await startRun(source, { bot: 'Alice', steps: 'place chest' }, once.fake.options).done).type, 'done');
+  assert.equal(once.clicks.length, 2);
+  const never = placeWorld({ refused: () => true });
+  const end = await startRun(source, { bot: 'Alice', steps: 'place chest' }, never.fake.options).done;
+  assert.equal(end.type, 'error');
+  assert.match(end.message, /could not place chest/);
+  assert.equal(never.clicks.length, 6);
+});
+
+test('place goes on after a target refusal but ends on any other one', async () => {
+  const blocked = placeWorld({ interact: n => (n === 1 ? { code: 'blocked', reason: 'hidden' } : null) });
+  assert.equal((await startRun(source, { bot: 'Alice', steps: 'place chest' }, blocked.fake.options).done).type, 'done');
+  assert.equal(blocked.clicks.length, 2);
+  const revoked = placeWorld({ interact: () => ({ code: 'unauthorized', reason: 'revoked' }) });
+  const end = await startRun(source, { bot: 'Alice', steps: 'place chest' }, revoked.fake.options).done;
+  assert.match(end.message, /revoked/);
+  assert.equal(revoked.clicks.length, 1);
+});
+
+test('place takes only the four stations and no count, and needs room', async () => {
+  for (const text of ['place', 'place dirt', 'place chest 2']) {
+    const { fake } = placeWorld();
+    const end = await startRun(source, { bot: 'Alice', steps: text }, fake.options).done;
+    assert.equal(end.type, 'error');
+    assert.match(end.message, /place <crafting_table\|furnace\|chest\|barrel>/);
+    assert.deepEqual(fake.calls, []);
+  }
+  const full = fakeBot({ blockTypeAt: () => 'minecraft:stone' });
+  const end = await startRun(source, { bot: 'Alice', steps: 'place barrel' }, full.options).done;
+  assert.match(end.message, /no free place for barrel beside the Bot/);
+});

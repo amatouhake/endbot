@@ -531,6 +531,8 @@ Notes:
 - Under `failures`, a `destroy` refused as `not_a_target` is not echoed, because its target can vanish after the
   script read it ([targeting blocks](#targeting-blocks)). The script still receives the refusal.
 - The run's start and end lines, `log()` and the mining loop's start and stop notices are unaffected.
+- How a script's own `goto` ended is not echoed under any value: the script reads it from the job, and the server log
+  keeps it.
 - Scripts cannot change the policy.
 
 ### Logging and waiting

@@ -119,6 +119,7 @@ class LlmClientTests(unittest.TestCase):
         self.assertEqual(generation["responseMimeType"], "application/json")
         schema = generation["responseSchema"]
         self.assertEqual(set(schema["properties"]), {"steps", "note", "refuse", "ask"})
+        self.assertEqual(schema["propertyOrdering"], ["steps", "note", "refuse", "ask"])
 
     def test_gemma_requests_carry_no_response_mime_type_or_schema(self) -> None:
         self.generate(model="gemma-3-12b-it")

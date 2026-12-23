@@ -1,4 +1,4 @@
-<!-- source: docs/SCRIPTING.md bd3a3660c09a61042b13fc66776e11c001c19f27 -->
+<!-- source: docs/SCRIPTING.md 75ea89fc4c8abc2d1f2dcd2342302f7dc9b076ce -->
 
 <a id="luau-scripting-reference"></a>
 # Luau スクリプトのリファレンス
@@ -451,6 +451,7 @@ assert(r.ok, r.reason)
 
 - `failures` では、`not_a_target` で拒否された `destroy` は出しません。スクリプトが読んだ後に、対象が消えることがあるからです ([ブロックの狙い方](#targeting-blocks))。スクリプトはそれでも拒否を受け取ります。
 - 実行の開始と終了の行、`log()`、採掘ループの開始と停止の通知は影響を受けません。
+- スクリプト自身の `goto` がどう終わったかは、どの値でもチャットに出ません。スクリプトはジョブから結果を読み、サーバーのログにも残ります。
 - スクリプトから方針は変えられません。
 
 <a id="logging-and-waiting"></a>

@@ -164,6 +164,12 @@ RENDERERS = {"job.ended": _job_ended, "job.waiting": _job_waiting, "run.log": _r
              "trigger.blocked": _trigger_blocked}
 
 
+def log_only(event: Event) -> bool:
+    """Whether chat leaves this Event out: a script reads how its own walks end, and one step can take many."""
+    return (event.kind == "job.ended" and event.data.get("job") == "goto"
+            and getattr(event.to, "kind", None) == "run")
+
+
 def render(event: Event, sink: str, lang: str | None = None) -> tuple[str, ...]:
     """The lines ``sink`` ("chat" or "log") shows for ``event``; the log is always English."""
     lang = "en" if sink == "log" else lang or _language(event.to)

@@ -7,8 +7,7 @@ prints the ``endbot_runtime_ready`` line, and answers the control protocol
 
 - ``FAKE_RUNTIME_STARTS_FILE``: append one line per start (restart counting);
 - ``FAKE_RUNTIME_CRASH_ON_START``: ``all`` or a 1-based start number: that run
-  exits with code 3 shortly after becoming ready;
-- ``FAKE_RUNTIME_CRASH_DELAY``: seconds between ready and the crash (default 0.05).
+  exits with code 3 shortly after becoming ready.
 """
 
 from __future__ import annotations
@@ -129,7 +128,9 @@ def main(argv: list[str]) -> int:
         flush=True,
     )
     if _should_crash(start_number):
-        time.sleep(float(os.environ.get("FAKE_RUNTIME_CRASH_DELAY", "0.05")))
+        # Long enough for the supervisor to read the ready line on a busy machine: an exit it sees first
+        # is a failed start, not a crash.
+        time.sleep(0.5)
         print(f"fake runtime: crashing after ready (start {start_number})", flush=True)
         return 3
     return _serve(config, token)

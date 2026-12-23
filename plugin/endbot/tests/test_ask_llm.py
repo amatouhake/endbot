@@ -59,7 +59,9 @@ class ContextTests(unittest.TestCase):
         self.assertIn("A make/craft request ends with make only", text)
         self.assertIn("「作って」 alone does not mean bring it", text)
         self.assertIn('持ち物全部渡して → {"steps": ["give everything"]', text)
-        self.assertIn("write it as minecraft:chest / minecraft:barrel", text)
+        self.assertIn("write it as minecraft:chest /\n  minecraft:barrel", text)
+        self.assertIn("After into/from write plain chest or barrel", text)
+        self.assertIn("are steps you have, not future events", text)
         self.assertLess(text.index("## Context"), text.index("## Request"))
         encoded = text.split("## Context\n", 1)[1].split("\n\n## Request", 1)[0]
         self.assertEqual(json.loads(encoded), context)

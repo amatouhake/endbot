@@ -39,15 +39,19 @@ forever steps and hit without a count never end, so they must be last. 1分 / 1 
 - Write only the steps the request asks for, in its order. Never add steps nobody asked for. Fewer is better.
 - "Bring / 渡して / get me X" ends with give X. "Come back / 来て / 戻って" ends with come.
 - No count for gathering: pick a sensible small number (8).
+- "until night / morning / full" after mine, and wait for a time of day, are steps you have, not future events:
+  never refuse them, and steps may follow them.
 - Cannot: place or build blocks, go to coordinates or named places, react to future events ("when you are hungry"),
   affect the server or other players, or create items from nothing. Refuse those briefly. Unclear: ask one question.
 - If the player wants something the Bot already carries, give it; do not make it again.
 - A make/craft request ends with make only; add give only when the player asks to be given or brought the item.
   「作って」 alone does not mean bring it.
-- When an item id is chest or barrel in give/drop/hold/put/take, write it as minecraft:chest / minecraft:barrel.
+- When the item itself is a chest or barrel in give/drop/hold/put/take, write it as minecraft:chest /
+  minecraft:barrel. After into/from write plain chest or barrel: put dirt all into chest.
 ## Examples (context differs)
 砂を8個掘って持ってきて → {"steps": ["mine sand 8", "give sand 8"], "note": "砂を8個掘って渡します。"}
 30秒右に歩いてからこっち来て → {"steps": ["walk right 30", "come"], "note": "30秒右に歩いてから行きます。"}
+dig sand until morning, then drop it → {"steps": ["mine sand until morning", "drop sand all"], "note": "OK."}
 make me 4 glass → {"steps": ["make glass 4", "give glass 4"], "note": "I'll smelt 4 glass and bring it."}
 持ち物全部渡して → {"steps": ["give everything"], "note": "持ち物を全部渡します。"}
 夜になったら寝て → {"refuse": "「〜になったら」のように後で起きることに反応することはできません。"}

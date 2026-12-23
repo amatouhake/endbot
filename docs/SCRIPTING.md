@@ -337,6 +337,10 @@ Separate steps with `;` or new lines (at most 16). Each step is a skill and its 
   farther back are tried. A failed walk, or one that does not bring the block into reach, skips that block. Mining
   stops when no visible block of the type remains; when visible blocks remain but none can be reached, the step fails
   with that reason. A walk stopped or replaced by another input ends the step instead.
+- After mining, the Bot walks to the drops that appeared while it mined and lie within 10 blocks, up to eight walks
+  each time. Items that were already on the ground are left alone. When no more blocks can be mined from the last
+  drop, it goes back to where it mined and looks again. This is best effort: a drop it cannot walk
+  to, or cannot pick up because the inventory is full, stays there and the step goes on.
 - `mine ... until` mines up to four blocks in a batch and checks its condition between batches. `until night` started
   at night (13000-22999) ends at once without mining. `full` means all 36
   main inventory slots are occupied and the last batch added nothing (a block may drop something else, such as

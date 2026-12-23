@@ -79,7 +79,7 @@ A plan uses the built-in `chain` steps, including `craft`, `smelt`, `collect`, `
 barrel, `walk` for up to 600 seconds or forever, and `mine … until night|morning|full`
 ([SCRIPTING.md](SCRIPTING.md)). For anything that has to be crafted or smelted the model writes one `make <item>`
 step, and Endbot works out the rest from the server's own recipes and the Bot's inventory and surroundings:
-gathering wood or ore, crafting the table, sticks and other parts, fuel, smelting, waiting and collecting.
+gathering wood or ore (never by breaking a placed furnace, chest or other crafted block), crafting the table, sticks and other parts, fuel, smelting, waiting and collecting.
 Requests to give, drop or store everything stay as one step. The planner treats the main inventory as empty
 afterward, while `chain` decides at run time which item types are in the Bot's 36 main slots; armor and the offhand
 never move.

@@ -1093,6 +1093,26 @@ test('nearby entities filter by id or type before the list limit', async t => {
   assert.deepEqual(session.nearbyEntities({ runtimeId: '51' }).map(entity => entity.type), ['minecraft:sheep'])
 })
 
+test('dropped items are listed only as @item, follow moves and leave when picked up', async t => {
+  const { session, client, add } = await entitySession(t, [])
+  add(20n, 'minecraft:cow', { x: 0, y: 64, z: 2 })
+  const drop = (id, z) => client.emit('add_item_entity', {
+    runtime_entity_id: id, entity_id_self: -id, position: { x: 0, y: 64, z } })
+  drop(70n, 3)
+  drop(71n, 40)
+  assert.deepEqual(session.nearbyEntities().map(entity => entity.runtimeId), ['20'])
+  assert.deepEqual(session.nearbyEntities({ type: 'item' }).map(entity => [entity.runtimeId, entity.type]),
+    [['70', 'minecraft:item']])
+  assert.throws(() => session.interactEntity({ type: 'item' }))
+  client.emit('move_entity_delta', { runtime_entity_id: 71n, z: 1 })
+  client.emit('move_entity', { runtime_entity_id: 70n, position: { x: 0, y: 64, z: 5 } })
+  assert.deepEqual(session.nearbyEntities({ type: 'item' }).map(entity => entity.runtimeId), ['71', '70'])
+  client.emit('remove_entity', { entity_id_self: -71n })
+  assert.deepEqual(session.nearbyEntities({ type: 'item' }).map(entity => entity.runtimeId), ['70'])
+  client.emit('change_dimension', { dimension: 1, position: { x: 0, y: 64, z: 0 }, respawn: false })
+  assert.deepEqual(session.nearbyEntities({ type: 'item' }), [])
+})
+
 test('nearby entities list up to a given limit, nearest first, after the type filter', async t => {
   const { session, add } = await entitySession(t, [])
   for (let index = 0; index < 12; index++) add(BigInt(40 + index), 'minecraft:sheep', { x: index, y: 64, z: 1 })

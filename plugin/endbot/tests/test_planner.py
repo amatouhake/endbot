@@ -440,6 +440,16 @@ class ReviewRegressionTests(unittest.TestCase):
         world = experiment_world(inventory={"wooden_pickaxe": 1}, visible_blocks=placed)
         self.assertEqual(expand(["make granite"], world, recipes), ["mine granite 1"])
 
+    def test_make_mines_a_natural_block_that_is_also_smelted(self):
+        def recipes(name):
+            if name == "smooth_basalt":
+                return {"item": "minecraft:smooth_basalt", "crafting": [], "smelting": [smelt("furnace", "basalt")]}
+            return recipes_with()(name)
+
+        world = experiment_world(inventory={"stone_pickaxe": 1}, visible_blocks=frozenset({"smooth_basalt"}),
+                                 reachable=frozenset())
+        self.assertEqual(expand(["make smooth_basalt 1"], world, recipes), ["mine smooth_basalt 1"])
+
     def test_a_container_may_carry_its_namespace(self):
         world = experiment_world(reachable=frozenset({"chest", "barrel"}))
         self.assertEqual(expand(["put apple 1 into minecraft:chest"], world, recipes_with()),

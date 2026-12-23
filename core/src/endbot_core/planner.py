@@ -42,8 +42,11 @@ CONTAINER_KINDS = frozenset({"chest", "barrel"})
 # Blocks `make` may mine although a recipe also gives them, because they generate in the ground. Any other
 # craftable block in sight (a furnace, a chest, planks) was placed by someone: `make` never breaks it.
 NATURAL_CRAFTABLE = frozenset({
-    "andesite", "blue_ice", "coarse_dirt", "diorite", "dripstone_block", "granite", "packed_ice", "red_sandstone",
-    "sandstone",
+    "amethyst_block", "andesite", "blue_ice", "bone_block", "coarse_dirt", "diorite", "dripstone_block", "granite",
+    "magma", "mossy_cobblestone", "nether_wart_block", "packed_ice", "red_sandstone", "sandstone", "smooth_basalt",
+    # Badlands layers; `hardened_clay` is plain terracotta.
+    "brown_terracotta", "hardened_clay", "light_gray_terracotta", "orange_terracotta", "red_terracotta",
+    "white_terracotta", "yellow_terracotta",
 })
 NOT_ITEMS = frozenset({"all", "stack", "offhand", "head", "chest", "legs", "feet", "everything"})
 

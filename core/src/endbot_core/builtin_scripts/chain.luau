@@ -1004,9 +1004,18 @@ local function dropRows(b)
     return (r.data and r.data.entities) or {}
 end
 
--- Walks to where the Bot can pick the drop up: its own cell or, when the Bot cannot stand there (a
--- hole one block high), a cell beside it, nearest first and at most one block lower.
-local function walkToDrop(b, at)
+local function dropLeft(b, id)
+    for _, drop in dropRows(b) or {} do
+        if drop.runtimeId == id then return true end
+    end
+    return false
+end
+
+-- Picks one drop up from its own cell or, when the Bot cannot stand there (a hole one block high) or
+-- stops just short, from a cell beside it, nearest first and at most one block lower. Returns whether
+-- it was picked up, then why not, whether that was only a path failure, and whether the Bot got there.
+local function pickUp(b, target)
+    local at = target.position
     local x, y, z = math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)
     local cells = {{x, y, z}}
     for _, side in {{1, 0}, {-1, 0}, {0, 1}, {0, -1}} do
@@ -1017,57 +1026,80 @@ local function walkToDrop(b, at)
         return dx * dx + dz * dz + (y - cell[2])
     end
     table.sort(cells, function(a, c) return far(a) < far(c) end)
-    local problem, tried = "no standable cell", 0
+    local problem, tried, reached = "no standable cell", 0, false
     for _, cell in cells do
         if tried >= PICKUP_CELLS then break end
         if standable(b, cell[1], cell[2], cell[3]) then
             tried += 1
             local ok, why, path = tryWalk(b, cell)
-            if ok or not path then return ok, why, path end
-            problem = why
+            if not ok and not path then return false, why, false, reached end
+            if ok then
+                reached = true
+                wait(PICKUP_WAIT)
+                if not dropLeft(b, target.runtimeId) then return true end
+                problem = "not picked up"
+            else
+                problem = why
+            end
         end
     end
-    return false, problem, true
+    return false, problem, true, reached
 end
 
--- Walks to the drops that appeared since `known` was read, nearest first. Drops that were already
--- there are left alone. Picking up is best effort: a drop without a path stays, and two walks in a
--- row that pick nothing up (a full inventory) end it. Only a stopped or replaced walk fails.
-local function collectDrops(b, known)
+-- The runtime IDs of the drops around the Bot now, or nil when they cannot be read.
+local function knownDrops(b)
+    local rows = dropRows(b)
+    if rows == nil then return nil end
+    local known = {}
+    for _, drop in rows do known[drop.runtimeId] = true end
+    return known
+end
+
+-- Walks to the drops the last batch left, nearest first: those near the place it mined from that
+-- `known`, read there before the batch, does not have. A drop first seen on the way is not one of
+-- them. Picking up is best effort: a drop without a path stays, and two drops in a row that
+-- are reached but not picked up (a full inventory) end it. Only a stopped or replaced walk fails. `trip.home` keeps
+-- the place the Bot left, because blocks seen from there can be out of sight from the last drop.
+local function collectDrops(b, known, trip)
     if known == nil then return true end
     wait(PICKUP_WAIT)
-    local misses = 0
+    local fresh, misses = {}, 0
+    for _, drop in dropRows(b) or {} do
+        if not known[drop.runtimeId] and (drop.distance or 0) <= PICKUP_RADIUS then fresh[drop.runtimeId] = true end
+    end
+    if next(fresh) == nil then return true end
+    if trip.home == nil then
+        local s = b:status()
+        local at = s.ok and s.data and s.data.position
+        if at then trip.home = {math.floor(at.x), math.floor(at.y + 0.25), math.floor(at.z)} end
+    end
     for _ = 1, PICKUP_WALKS do
         local choice = nil
         for _, drop in dropRows(b) or {} do
-            if not known[drop.runtimeId] and drop.position and (drop.distance or 0) <= PICKUP_RADIUS then
+            if fresh[drop.runtimeId] and drop.position then
                 choice = drop
                 break
             end
         end
         if choice == nil then return true end
-        local ok, why, path = walkToDrop(b, choice.position)
+        local ok, why, path, reached = pickUp(b, choice)
         if not ok and not path then return false, why end
-        if ok then wait(PICKUP_WAIT) end
-        local left = false
-        for _, drop in dropRows(b) or {} do
-            if drop.runtimeId == choice.runtimeId then left = true end
-        end
-        if left then
-            known[choice.runtimeId] = true
-            if ok then misses += 1 end
-            if misses >= 2 then return true end
-        else
+        fresh[choice.runtimeId] = nil
+        if ok then
             misses = 0
+        elseif reached then
+            misses += 1
+            if misses >= 2 then return true end
         end
     end
     return true
 end
 
 -- Mines one count across as many walks as it takes. `exhausted` means no visible block remains.
-local function mineUnit(b, name, count, skipped, budget, known)
+local function mineUnit(b, name, count, skipped, budget, trip)
     local left, got, spent, stalled = count, 0, 0, 0
     while true do
+        local known = knownDrops(b)
         local ok, why, broken, elapsed, exhausted, refused = mineBatch(b, name, left, budget)
         if not ok and not refused then return false, why end
         local progress = false
@@ -1076,7 +1108,7 @@ local function mineUnit(b, name, count, skipped, budget, known)
             spent += elapsed
             progress = broken > 0
             if progress then
-                local picked, pickWhy = collectDrops(b, known)
+                local picked, pickWhy = collectDrops(b, known, trip)
                 if not picked then return false, pickWhy end
             end
             if not exhausted then return true, nil, got, spent, false end
@@ -1087,11 +1119,24 @@ local function mineUnit(b, name, count, skipped, budget, known)
         end
         local ready, problem, empty, moved = nearVisible(b, name, name, skipped)
         if ready == nil then return false, problem end
-        if not ready then
-            if empty then return true, nil, got, spent, true end
-            return false, problem
+        local returned = false
+        if ready then
+            if moved then trip.home = nil end
+        else
+            -- Picking up may have led the Bot out of sight of the rest: look again from where it mined.
+            local home = trip.home
+            trip.home = nil
+            if home ~= nil then
+                local back, backWhy, path = tryWalk(b, home)
+                if not back and not path then return false, backWhy end
+                returned = back
+            end
+            if not returned then
+                if empty then return true, nil, got, spent, true end
+                return false, problem
+            end
         end
-        if moved or progress then
+        if moved or progress or returned then
             stalled = 0
         else
             stalled += 1
@@ -1100,19 +1145,11 @@ local function mineUnit(b, name, count, skipped, budget, known)
     end
 end
 
-local function knownDrops(b)
-    local rows = dropRows(b)
-    if rows == nil then return nil end
-    local known = {}
-    for _, drop in rows do known[drop.runtimeId] = true end
-    return known
-end
-
 function skills.mine(b, step)
     -- The best tool the Bot carries for each block, as `destroy ... tool best`.
     if not step.condition then
         local ok, why, _, _, exhausted = mineUnit(b, step.name, step.count, {},
-            600 + (step.count or 1) * 300, knownDrops(b))
+            600 + (step.count or 1) * 300, {})
         if not ok then return false, why end
         if exhausted then return false, "No " .. bare(step.name) .. " in sight within 16 blocks" end
         return true
@@ -1127,7 +1164,7 @@ function skills.mine(b, step)
         -- Already night (13000-22999): the condition holds, so the step is done.
         if needed == 0 or (step.condition == "night" and now >= 13000 and now < 23000) then return true end
     end
-    local before, skipped, known = nil, {}, knownDrops(b)
+    local before, skipped, trip = nil, {}, {}
     while true do
         if step.condition == "full" then
             local inv = b:inventory()
@@ -1136,7 +1173,7 @@ function skills.mine(b, step)
             if used >= 36 and before ~= nil and total <= before then return true end
             before = total
         end
-        local ok, why, count, elapsed, exhausted = mineUnit(b, step.name, MINE_BATCH, skipped, 1800, known)
+        local ok, why, count, elapsed, exhausted = mineUnit(b, step.name, MINE_BATCH, skipped, 1800, trip)
         if not ok then return false, why end
         mined += count
         waited += elapsed

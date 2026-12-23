@@ -1564,7 +1564,7 @@ test('drops that cannot be picked up do not fail mine or hold it up', async () =
   let fake = fakeBot({ drops: calls => (mined(calls) ? left : []) });
   let run = startRun(source, { bot: 'Alice', steps: 'mine dirt 4' }, fake.options);
   assert.equal((await run.done).type, 'done');
-  assert.equal(walks(fake.calls).length, 2);  // a full inventory: two fruitless walks end it
+  assert.equal(walks(fake.calls).length, 4);  // a full inventory: two drops, two cells each, end it
 
   fake = fakeBot({ drops: calls => (mined(calls) ? left : []), ends: { goto: 'no_path' } });
   run = startRun(source, { bot: 'Alice', steps: 'mine dirt 4' }, fake.options);
@@ -1586,6 +1586,50 @@ test('a drop in a hole one block high is picked up from the cell beside it', asy
   const run = startRun(source, { bot: 'Alice', steps: 'mine dirt' }, fake.options);
   assert.equal((await run.done).type, 'done');
   assert.deepEqual(walks(fake.calls), [{ x: 2, y: 64, z: 0 }]);
+});
+
+test('mine leaves items it first sees after walking to the block', async () => {
+  const block = { x: 13, y: 64, z: 0, distance: 13, reachable: false };
+  const old = dropAt('9', 17, 5);  // too far from the start to be listed there
+  const fake = fakeBot({
+    visibleBlocks: [block],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    drops: () => (block.reachable ? [old] : []),
+    onGoto() { block.reachable = true; },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine iron_ore 1' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(walks(fake.calls), [{ x: 12, y: 64, z: 0 }]);
+});
+
+test('mine returns to where it mined when picking up led it away from the other blocks', async () => {
+  // One ore in reach to the west, one 14 blocks east: from the western drop the eastern one is not listed.
+  let at = 0;
+  let left = [dropAt('2', -4, 4)];
+  const east = () => ({ x: 14, y: 64, z: 0, distance: 14 - at, reachable: at > 8 });
+  const fake = fakeBot({
+    visibleBlocks: () => (at < -2 ? [] : [east()]),
+    miningStatus: () => ({ state: 'waiting', blocksBroken: left.length }),
+    ends: { mining: () => (at > 8 ? 'block count reached' : 'timeout') },
+    drops: calls => (calls.some(call => call[0] === 'jobStop') ? left : []),
+    onGoto(params) { at = params.x; if (at === -4) left = []; },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine iron_ore 2' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(walks(fake.calls).map(walk => walk.x), [-4, 0, 13]);
+});
+
+test('a drop just out of reach from the first cell is picked up from the next one', async () => {
+  let left = [{ ...dropAt('2', 3, 3), position: { x: 3.1, y: 64, z: 0.4 } }];
+  const fake = fakeBot({
+    drops: calls => (mined(calls) ? left : []),
+    blockTypeAt: (x, y) => (y < 64 || (x === 3 && y === 65) ? 'minecraft:stone' : 'minecraft:air'),
+    onGoto(params) { if (params.x !== 2) left = []; },
+  });
+  const run = startRun(source, { bot: 'Alice', steps: 'mine dirt' }, fake.options);
+  assert.equal((await run.done).type, 'done');
+  assert.deepEqual(walks(fake.calls), [{ x: 2, y: 64, z: 0 }, { x: 4, y: 64, z: 0 }]);
 });
 
 test('a stopped walk to a drop ends mine', async () => {

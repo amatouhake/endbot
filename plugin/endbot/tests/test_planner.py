@@ -222,7 +222,8 @@ class PlaceTests(unittest.TestCase):
             ["place crafting_table", "mine crafting_table until night", "give crafting_table 1"], world, recipes))
         # A furnace that still burns is a lit_furnace.
         self.assertIn("may still be burning", problem(
-            ["place furnace", "smelt sand 1 in furnace", "wait 11", "collect from furnace", "mine furnace"], world, recipes))
+            ["place furnace", "smelt sand 1 in furnace", "wait 11", "collect from furnace", "mine furnace"],
+            world, recipes))
         unused = ["place furnace", "mine furnace", "give furnace 1"]
         self.assertEqual(expand(unused, world, recipes), unused)
         # The chest that was mined may be the one with the apples.

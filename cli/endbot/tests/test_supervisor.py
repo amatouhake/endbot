@@ -330,7 +330,7 @@ class SupervisionPolicyTests(SupervisorTestCase):
         self.assertFalse(record["unclean"])
 
     def test_runtime_crash_restarts_with_backoff(self) -> None:
-        self.set_env(FAKE_RUNTIME_CRASH_ON_START="1", FAKE_RUNTIME_CRASH_DELAY="0.1")
+        self.set_env(FAKE_RUNTIME_CRASH_ON_START="1")
         self.start_supervisor()
         self.wait_for("runtime is back")
         self.assertTrue(any("restarting the runtime" in line for line in self.echo_lines))
@@ -339,7 +339,7 @@ class SupervisionPolicyTests(SupervisorTestCase):
         self.assertEqual(self.starts(), 2)
 
     def test_runtime_crash_gives_up_after_five_failures_and_stops_bds(self) -> None:
-        self.set_env(FAKE_RUNTIME_CRASH_ON_START="all", FAKE_RUNTIME_CRASH_DELAY="0.02")
+        self.set_env(FAKE_RUNTIME_CRASH_ON_START="all")
         self.start_supervisor(self.options(restart_initial_backoff=0.02, restart_max_backoff=0.05))
         self.assertEqual(self.join(), 1)
         self.assertTrue(any("giving up" in line for line in self.echo_lines))

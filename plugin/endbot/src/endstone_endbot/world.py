@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from itertools import islice
 from time import perf_counter_ns
 from uuid import UUID
 
@@ -807,28 +808,57 @@ class EndstoneWorld:
         return ((5, 4), (1, 0), (3, 2))[axis][0 if offsets[axis] > 0 else 1]
 
     def reachable_block(self, identity_id: str, block_type: str, reach: float, area: dict | None = None,
-                        container: bool = False) -> list[int]:
+                        container: bool = False, dry: bool = False) -> list[int]:
         """The nearest block of a type the Bot can see and reach (any part of a facing side); x-ray never.
 
         ``area`` (BOT-027) only narrows the candidates; reach and sight stay the same. ``container`` treats a lit
         furnace, blast furnace or smoker as its unlit type (it is the same container); destroying keeps exact ids.
+        ``dry`` takes one beside water or lava, where its drop would be lost, only when there is no other.
         """
         bot = self._bot(identity_id)
         self._known_block(block_type)
         location = bot.location
         eye = [float(location.x), float(location.y) + EYE_HEIGHT, float(location.z)]
-        candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX,
-                                self._area(area, location),
+        area = self._area(area, location)
+        candidates = self._find(location, block_type, math.ceil(reach) + 1, SEARCH_LIMIT_MAX, area,
                                 FURNACE_TYPE_FORMS.get(block_type) if container else None)
         candidates.sort(key=lambda entry: math.dist(eye, (entry["x"] + 0.5, entry["y"] + 0.5, entry["z"] + 0.5)))
+        beside_liquid = None
         for entry in candidates:
             # find_blocks already applied the one targeting rule (REACH); a shorter reach narrows it.
             cell = [entry["x"], entry["y"], entry["z"]]
             if entry["reachable"] and (reach >= REACH or self._visible_point(
                     location.dimension, eye, cell, reach) is not None):
-                return cell
+                if not dry or not self._beside_liquid(location.dimension, cell):
+                    return cell
+                beside_liquid = beside_liquid or cell
+        if beside_liquid is not None:
+            if len(candidates) == SEARCH_LIMIT_MAX:
+                return self._dry_beyond(location, eye, block_type, reach, area, candidates) or beside_liquid
+            return beside_liquid
         raise LocalizedError("No {block} in sight within {reach} blocks",
                              block=block_type.removeprefix("minecraft:"), reach=f"{reach:g}")
+
+    def _dry_beyond(self, location, eye, block_type: str, reach: float, area: dict | None,
+                    checked: list[dict]) -> list[int] | None:
+        """The nearest reachable cell no liquid touches, past the ``checked`` ones a full candidate list held.
+
+        Tries at most SEARCH_LIMIT_MAX lines of sight, as the list before it did.
+        """
+        seen = {(entry["x"], entry["y"], entry["z"]) for entry in checked}
+        rest = [[entry["x"], entry["y"], entry["z"]] for entry in self._scan_candidates(
+            location, math.ceil(reach) + 1, None, area, block_type.__eq__)]
+        rest = sorted((cell for cell in rest if tuple(cell) not in seen),
+                      key=lambda cell: math.dist(eye, [value + 0.5 for value in cell]))
+        dry = (cell for cell in rest if not self._beside_liquid(location.dimension, cell))
+        return next((cell for cell in islice(dry, SEARCH_LIMIT_MAX)
+                     if self._visible_point(location.dimension, eye, cell, min(reach, REACH)) is not None), None)
+
+    @staticmethod
+    def _beside_liquid(dimension, cell) -> bool:
+        """Whether water or lava touches the cell: what drops there floats away or burns."""
+        return any(str(dimension.get_block_at(*(cell[index] + side[index] for index in range(3))).type)
+                   in NON_FLOOR_BLOCKS for side in NEIGHBOURS_BY_FACE)
 
     @classmethod
     def _reach(cls, dimension, eye, cell, faces=None) -> dict:
@@ -1080,7 +1110,8 @@ class EndstoneWorld:
                 corners = [[(bounds[0] if corner >> axis & 1 else bounds[1])[axis] + 0.5 for axis in range(3)]
                            for corner in range(8)]
                 radius = min(BLOCKS_RANGE, math.ceil(max(math.dist(feet, corner) for corner in corners) + 1))
-        return self._find(location, block_type, radius, limit, area)
+        return [{**entry, "besideLiquid": self._beside_liquid(location.dimension, [entry[axis] for axis in "xyz"])}
+                for entry in self._find(location, block_type, radius, limit, area)]
 
     def _scan_candidates(self, location, radius: int, limit: int | None, area: dict | None,
                          wanted: Callable[[str], bool]) -> list[dict]:

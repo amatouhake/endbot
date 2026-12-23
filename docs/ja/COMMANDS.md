@@ -1,4 +1,4 @@
-<!-- source: docs/COMMANDS.md ed4e5a79c3d385676fbfae56bce9e939af32d333 -->
+<!-- source: docs/COMMANDS.md fe9bdb962ad5ef8ceb928624a1c4dc408db9e62a -->
 
 <a id="endbot-commands"></a>
 # Endbot のコマンド
@@ -898,7 +898,7 @@ endbotd がランタイムの制御リースを更新し始めたあと、endbot
 
 ブロックの種類:
 
-- `destroy oak_log count 10` (または `continuous`/`for`) は連続採掘です。1 ブロックごとに、見えているその種類のいちばん近いブロックのほうを向き、届く範囲になければ待ちます。歩くことはありません。
+- `destroy oak_log count 10` (または `continuous`/`for`) は連続採掘です。1 ブロックごとに、見えているその種類のいちばん近いブロックのほうを向き、届く範囲になければ待ちます。水か溶岩に接したブロックは、落ちた物を失いやすいので最後に回します。歩くことはありません。
 - 不明なブロックの種類はそのように報告され、`destroy @…` は `attack` を案内します。
 
 Luau では `bot:interact("@cow")`、`bot:interact("chest")`、`bot:destroy("oak_log")`、`bot:attack("@zombie")`、`bot:interact({ mode = "continuous", count = 16 })`、`bot:interact("chest", { interval = 20 })` です。

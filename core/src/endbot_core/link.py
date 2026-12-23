@@ -355,9 +355,9 @@ def resolve_mining_batch(world, requests: list[dict]) -> list[dict]:
             if block_type is not None:
                 try:
                     if area is None:
-                        cell = world.reachable_block(identity, block_type, 6.0)
+                        cell = world.reachable_block(identity, block_type, 6.0, dry=True)
                     else:
-                        cell = world.reachable_block(identity, block_type, 6.0, area=area)
+                        cell = world.reachable_block(identity, block_type, 6.0, area=area, dry=True)
                     target = {**world.resolve_mining(identity, {"coordinates": cell}, None), "turn": True}
                 except ValueError:
                     target = None

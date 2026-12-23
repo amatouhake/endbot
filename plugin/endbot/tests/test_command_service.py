@@ -345,7 +345,7 @@ class CommandServiceTests(unittest.TestCase):
         self.service.execute(["Alice", "destroy", "oak_log", "count", "5"], source)
         seen = {"cell": None}
 
-        def reachable_block(identity, block_type, reach):
+        def reachable_block(identity, block_type, reach, dry=False):
             if seen["cell"] is None:
                 raise ValueError("No oak_log in sight within 5 blocks")
             return seen["cell"]
@@ -1460,7 +1460,7 @@ class ResolverWorld:
     def __init__(self):
         self.calls = []
 
-    def reachable_block(self, identity_id, block_type, reach):
+    def reachable_block(self, identity_id, block_type, reach, dry=False):
         self.calls.append(("reachable_block", identity_id, block_type, reach))
         if identity_id == "no-sight":
             raise LocalizedError("No {block} in sight within {reach} blocks", block=block_type, reach=reach)

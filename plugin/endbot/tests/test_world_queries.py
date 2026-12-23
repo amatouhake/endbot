@@ -556,6 +556,36 @@ class SelectorTests(unittest.TestCase):
         self.assertNotIn("face", parse_command(["Alice", "interact", "1", "64", "2"]).parameters)
         self.assertEqual(parse_command(["Alice", "attack"]).operation, "action")
 
+    def test_mining_takes_a_block_beside_water_or_lava_last(self):
+        log = Block("minecraft:oak_log")
+        for liquid in ("water", "flowing_water", "lava"):
+            for side in ((1, 65, 3), (0, 64, 3), (0, 66, 3), (0, 65, 4)):
+                blocks = {(0, 65, 3): log, (-3, 65, 3): log, side: Block(f"minecraft:{liquid}")}
+                with self.subTest(liquid=liquid, side=side):
+                    there = world(blocks)
+                    target = (BOT["identityId"], "minecraft:oak_log", 6.0)
+                    self.assertEqual(there.reachable_block(*target), [0, 65, 3])
+                    self.assertEqual(there.reachable_block(*target, dry=True), [-3, 65, 3])
+                    self.assertEqual({(row["x"], row["besideLiquid"]) for row in there.find_blocks(
+                        BOT["identityId"], "minecraft:oak_log", 64)}, {(0, True), (-3, False)})
+        only = world({(0, 65, 3): log, (1, 65, 3): Block("minecraft:water")})
+        self.assertEqual(only.reachable_block(BOT["identityId"], "minecraft:oak_log", 6.0, dry=True), [0, 65, 3])
+
+    def test_mining_finds_a_dry_block_behind_a_full_list_of_wet_ones(self):
+        # A pond one block deep with a dirt bed: more wet dirt than the nearest-first list holds.
+        cells = [(x, z) for x in range(-6, 7) for z in range(-6, 7) if (x, z) != (0, 0)]
+        blocks = {**{(x, 62, z): Block("minecraft:dirt") for x, z in cells},
+                  **{(x, 63, z): Block("minecraft:water") for x, z in cells},
+                  (0, 63, 0): Block("minecraft:stone")}
+        target = (BOT["identityId"], "minecraft:dirt", 6.0)
+        self.assertEqual(world(blocks).reachable_block(*target, dry=True)[1], 62)  # only wet ones: still mined
+        blocks[(0, 65, 6)] = Block("minecraft:dirt")
+        self.assertEqual(world(blocks).reachable_block(*target, dry=True), [0, 65, 6])
+        self.assertEqual(world(blocks).reachable_block(*target)[1], 62)
+        self.assertEqual(len(world(blocks).find_blocks(BOT["identityId"], "minecraft:dirt", 64)), 64)
+        area = {"within": None, "except": [{"shape": "box", "from": [0, 65, 6], "to": [0, 65, 6]}]}
+        self.assertEqual(world(blocks).reachable_block(*target, area=area, dry=True)[1], 62)
+
     def test_reachable_block_needs_line_of_sight_and_known_types(self):
         from endbot_core.i18n import LocalizedError
 

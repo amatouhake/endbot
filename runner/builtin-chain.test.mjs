@@ -1737,6 +1737,87 @@ test('stopping the Bot while it opens the way to a drop ends the run; a block th
   }
 });
 
+test('mine goes on away from water when drops did not arrive, and at the water when nothing else is there', async () => {
+  const wet = { x: 2, y: 64, z: 0, distance: 2, reachable: true, besideLiquid: true };
+  const dry = { x: 9, y: 64, z: 0, distance: 9, reachable: false, besideLiquid: false };
+  const run = async (visibleBlocks, options = {}) => {
+    const away = [dropAt('2', 30, 30)];
+    const fake = fakeBot({
+      visibleBlocks,
+      position: { x: 0, y: 64, z: 0 },
+      drops: calls => (mined(calls) ? [...away, dropAt(String(calls.length), 40, 12)] : away),
+      onGoto() {
+        for (const block of visibleBlocks) if (block === dry) block.reachable = true;
+        return null;
+      },
+      ...options,
+    });
+    const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 3' }, fake.options).done;
+    assert.equal(end.type, 'done', end.message);
+    return { walks: walks(fake.calls), batches: fake.calls.filter(call => call[0] === 'destroy').map(c => c[1].count) };
+  };
+  let result = await run([wet, dry], { lost: [3] });
+  assert.equal(result.walks.length, 1);
+  assert.ok(Math.abs(result.walks[0].x - dry.x) <= 5);
+  assert.deepEqual(result.batches, [3, 3]);
+  dry.reachable = false;
+  result = await run([wet, dry]);  // everything arrived: no reason to leave
+  assert.deepEqual(result, { walks: [], batches: [3] });
+  result = await run([wet], { lost: [2] });
+  assert.deepEqual(result, { walks: [], batches: [3, 2] });
+});
+
+test('mine goes back to the water when no other block came into reach, after three walks at most', async () => {
+  const wet = { x: 2, y: 64, z: 0, distance: 2, reachable: true, besideLiquid: true };
+  const dry = [[0, 8], [10, 0], [0, -12], [-14, 0]].map(([x, z]) => (
+    { x, y: 64, z, distance: Math.hypot(x, z), reachable: false, besideLiquid: false }));
+  const start = { x: 0.5, y: 64, z: 0.5 };
+  for (const [reaches, blocked, tried, back] of [
+    [null, null, 3, true],    // none comes into reach
+    [12, null, 3, false],     // the third does, after two walks that did not help
+    [12, 8, 3, false],        // the same when no path led to the first
+  ]) {
+    for (const block of dry) block.reachable = false;
+    wet.reachable = true;
+    const visited = [];
+    const away = (block, params) => Math.hypot(block.x - params.x, block.z - params.z);
+    const near = params => dry.reduce((a, c) => (away(c, params) < away(a, params) ? c : a));
+    const fake = fakeBot({
+      visibleBlocks: [wet, ...dry], position: start, lost: [1],
+      drops: calls => (mined(calls) ? [dropAt(String(calls.length), 40, 12)] : []),
+      onGoto(params) {
+        if (params.x === 0 && params.z === 0) { wet.reachable = true; visited.push('home'); return null; }
+        const block = near(params);
+        if (block.distance === blocked) { visited.push(`no path ${block.distance}`); return 'no_path'; }
+        wet.reachable = false;
+        block.reachable = block.distance === reaches;
+        visited.push(block.distance);
+        return null;
+      },
+    });
+    const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 2' }, fake.options).done;
+    assert.equal(end.type, 'done', end.message);
+    const blocks = new Set(visited.filter(v => v !== 'home').map(v => String(v).replace('no path ', '')));
+    assert.equal(blocks.size, tried, JSON.stringify(visited));
+    assert.equal(visited.at(-1) === 'home', back, JSON.stringify(visited));
+    assert.deepEqual(fake.calls.filter(call => call[0] === 'destroy').map(call => call[1].count), [2, 1]);
+  }
+});
+
+test('mine walks to a farther block before one beside water', async () => {
+  const wet = { x: 7, y: 64, z: 0, distance: 7, reachable: false, besideLiquid: true };
+  const dry = { x: 0, y: 64, z: 12, distance: 12, reachable: false, besideLiquid: false };
+  const fake = fakeBot({
+    visibleBlocks: [wet, dry],
+    miningStatus: { state: 'waiting', blocksBroken: 0 },
+    ends: { mining: firstMineWaits() },
+    onGoto() { dry.reachable = true; return null; },
+  });
+  const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 1' }, fake.options).done;
+  assert.equal(end.type, 'done', end.message);
+  assert.ok(walks(fake.calls)[0].z >= 7, JSON.stringify(walks(fake.calls)));
+});
+
 test('mine makes up for drops that fell too far away to pick up', async () => {
   const fake = fakeBot({ lost: [1], drops: calls => (mined(calls) ? [dropAt('2', 3, 12)] : []) });
   const end = await startRun(source, { bot: 'Alice', steps: 'mine dirt 1' }, fake.options).done;

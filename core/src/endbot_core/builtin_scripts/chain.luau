@@ -1117,7 +1117,10 @@ local function mineUnit(b, name, count, skipped, budget, trip)
                 if left <= 0 then return true, nil, got, spent, false end
             end
         end
-        local ready, problem, empty, moved = nearVisible(b, name, name, skipped)
+        -- With a place to go back to, a block that cannot be reached from the last drop is only
+        -- skipped for good once going back is ruled out: it may be in reach from there.
+        local tried = if trip.home then table.clone(skipped) else skipped
+        local ready, problem, empty, moved = nearVisible(b, name, name, tried)
         if ready == nil then return false, problem end
         local returned = false
         if ready then
@@ -1135,6 +1138,9 @@ local function mineUnit(b, name, count, skipped, budget, trip)
                 if empty then return true, nil, got, spent, true end
                 return false, problem
             end
+        end
+        if not returned then
+            for key in tried do skipped[key] = true end
         end
         if moved or progress or returned then
             stalled = 0
